@@ -412,7 +412,7 @@ y no confundirlos con lo que se arrastra de meses anteriores:
   subido como asset aparte) sí.
 - **Etiqueta** en cada creativo del modal del concepto: «Nuevo del ciclo»,
   «De 1–30 nov» o «Versión corregida».
-- **Mover de ciclo a mano** (admin/subadmin): el selector «Cuenta en…» de cada
+- **Mover de ciclo a mano** (admin/subadmin): el selector «Producido en…» de cada
   creativo cambia el ciclo de origen de su versión original y lo registra
   también en ese ciclo (no lo quita de los ciclos donde ya aparece). Acción
   `setAssetOriginCycle`. Útil cuando se produjo a fin de mes y se subió al inicio

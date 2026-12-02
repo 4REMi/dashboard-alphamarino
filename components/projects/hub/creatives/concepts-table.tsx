@@ -307,14 +307,14 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
             </span>
             {onMoveCycle && cycleOptions && cycleOptions.length > 1 && (
               <select
-                aria-label="Ciclo en el que cuenta este creativo"
-                title="Ciclo en el que cuenta como creativo nuevo"
+                aria-label="Ciclo en que se produjo este creativo"
+                title="Ciclo en que se produjo. Ahí suma para la meta de creativos nuevos."
                 value={piece.versions[0].cycle_id ?? ""}
                 onChange={(e) => { if (e.target.value && e.target.value !== piece.versions[0].cycle_id) onMoveCycle(e.target.value) }}
                 className="h-6 max-w-full rounded border border-border bg-background px-1 text-[10px] text-muted-foreground"
               >
                 {!piece.versions[0].cycle_id && <option value="">Sin ciclo</option>}
-                {cycleOptions.map((o) => <option key={o.id} value={o.id}>Cuenta en {o.label}</option>)}
+                {cycleOptions.map((o) => <option key={o.id} value={o.id}>Producido en {o.label}</option>)}
               </select>
             )}
           </div>
