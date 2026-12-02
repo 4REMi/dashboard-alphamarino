@@ -122,7 +122,7 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, v
   const highlightId = menu?.cycleId ?? null
 
   return (
-    <div className="rounded-xl border border-border bg-card">
+    <div id="historial-ciclos" className="scroll-mt-4 rounded-xl border border-border bg-card">
       <div className="px-5 py-4 border-b border-border flex items-start gap-3">
         <div className="flex-1">
           <h3 className="font-semibold text-sm text-foreground">Historial de Ciclos</h3>

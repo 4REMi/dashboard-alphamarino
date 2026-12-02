@@ -341,4 +341,6 @@ resultados y desglose por canal) y, para admin/subadmin, «Editar resumen» (ven
 con el editor por canal) y «Hacer repaso» / «Corregir lo que pasó al siguiente
 ciclo». El ciclo que se está viendo queda con borde y arriba aparece «Volver al ciclo
 activo». Por teclado, el primer día de cada ciclo entra al orden de tabulación. El
-Creative Tracker sigue al ciclo de la URL aunque antes se haya cambiado su selector.
+Creative Tracker ya no tiene desplegable de ciclo en la vista de tabla: muestra «Ciclo …» y
+«Cambiar ciclo ↑», que sube al historial. Solo la vista «Mapa» (pantalla completa, donde no
+se ve el historial) conserva su selector.

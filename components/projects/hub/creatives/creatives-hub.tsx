@@ -179,9 +179,18 @@ export function CreativesHub({
 
   return (
     <div className="space-y-4">
-      {/* Cycle selector */}
+      {/* Ciclo que se está viendo. Se cambia desde el Historial de Ciclos (arriba),
+          que mueve toda la página; aquí solo se indica. El mapa (pantalla
+          completa) conserva su selector porque desde ahí no se ve el historial. */}
       <div className="flex items-center gap-3 flex-wrap">
-        {cycleSelector}
+        {selectedCycle && (
+          <span className="inline-flex items-center gap-2 text-sm">
+            <span className="text-muted-foreground">Ciclo</span>
+            <span className="font-medium text-foreground">{formatCycleRange(selectedCycle.start_date, selectedCycle.end_date)}</span>
+            {selectedCycle.is_active && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">Activo</span>}
+          </span>
+        )}
+        <a href="#historial-ciclos" className="text-xs font-medium text-primary hover:underline">Cambiar ciclo ↑</a>
 
         {isLoading && (
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
