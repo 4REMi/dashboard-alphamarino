@@ -90,13 +90,37 @@ export async function attachServiceOfferToProject(projectId: string, offerId: st
   if (!isAdminOrSubadmin(profile.role)) throw new Error("Permission denied")
 
   const admin = createAdminClient()
-  const { error } = await admin.from("project_service_offers").insert({
-    project_id: projectId,
-    service_offer_id: offerId,
-    added_by: profile.id,
-  })
+  // Si la oferta ya estuvo en el proyecto (se quitó por error y se vuelve a
+  // agregar), sigue contando desde su primer periodo: así no se pierden los
+  // periodos pasados. El historial de una oferta quitada se conserva.
+  const { data: prev } = await admin.from("project_deliverable_periods")
+    .select("period_start").eq("project_id", projectId).eq("service_offer_id", offerId)
+    .neq("period_label", "Único").order("period_start").limit(1)
+  const startsOn = (prev?.[0]?.period_start as string | undefined) ?? null
+  const row: Record<string, unknown> = { project_id: projectId, service_offer_id: offerId, added_by: profile.id }
+  let { error } = await admin.from("project_service_offers").insert(startsOn ? { ...row, starts_on: startsOn } : row)
+  // Sin la migración 133 todavía: se adjunta igual, contando desde hoy.
+  if (error && startsOn && /starts_on/.test(error.message)) ({ error } = await admin.from("project_service_offers").insert(row))
   if (error) throw error
   revalidateProject(projectId)
+}
+
+// "Cuenta desde" de una oferta adjunta: regresa (o adelanta) el primer periodo
+// en que cuentan sus entregables, para poder registrar periodos pasados (p. ej.
+// si la oferta se agregó tarde). null = desde el día en que se adjuntó.
+export async function setServiceOfferStartDate(projectId: string, offerId: string, startsOn: string | null, actingProfileId?: string): Promise<{ error?: string }> {
+  assertActingProfile(actingProfileId)
+  const profile = await requireProfile(actingProfileId)
+  if (!isAdminOrSubadmin(profile.role)) throw new Error("Permission denied")
+  if (startsOn !== null && !/^\d{4}-\d{2}-\d{2}$/.test(startsOn)) return { error: "Fecha no válida." }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from("project_service_offers")
+    .update({ starts_on: startsOn })
+    .eq("project_id", projectId).eq("service_offer_id", offerId)
+  if (error) return { error: /starts_on/.test(error.message) ? "Falta correr la migración 133 en Supabase." : "No se pudo guardar la fecha." }
+  revalidateProject(projectId)
+  return {}
 }
 
 export async function detachServiceOfferFromProject(projectId: string, offerId: string, actingProfileId?: string): Promise<void> {
@@ -211,6 +235,8 @@ export interface ScopeOverview {
   lines: ScopeLine[]
   // Filas de todos los periodos listados + hitos únicos.
   rows: ProjectDeliverablePeriod[]
+  // Desde cuándo cuenta cada oferta adjunta (id de oferta → AAAA-MM-DD).
+  offerStarts: Record<string, string>
 }
 
 const MAX_PERIODS = 12
@@ -257,7 +283,8 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
     supabase.from("project_service_offers").select("*, service_offer:service_offers(*)").eq("project_id", projectId).order("created_at"),
     supabase.from("project_custom_deliverables").select("*").eq("project_id", projectId).order("created_at"),
     supabase.from("paid_media_cycles").select("start_date, end_date").eq("project_id", projectId),
-    supabase.from("project_service_offers").select("service_offer_id, created_at").eq("project_id", projectId),
+    // "*": incluye starts_on si ya corrió la migración 133, sin romper si no.
+    supabase.from("project_service_offers").select("*").eq("project_id", projectId),
   ])
   if (attachedErr) throw attachedErr
   if (customErr) throw customErr
@@ -268,7 +295,12 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
 
   const lines: ScopeLine[] = []
   const since = new Map<string, string>() // desde cuándo cuenta cada línea
-  const attachedAt = new Map((attachRows ?? []).map((r) => [r.service_offer_id as string, (r.created_at as string).slice(0, 10)]))
+  // Desde cuándo cuenta cada oferta: la fecha "Cuenta desde" que se haya fijado
+  // (starts_on, migración 133) o, si no, el día en que se adjuntó.
+  const attachedAt = new Map((attachRows ?? []).map((r) => [
+    r.service_offer_id as string,
+    ((r as { starts_on?: string | null }).starts_on ?? (r.created_at as string)).slice(0, 10),
+  ]))
   for (const row of attached) {
     const offer = row.service_offer
     if (!offer) continue
@@ -287,7 +319,8 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
     lines.push({ key: d.id, offerId: null, offerName: null, customId: d.id, text: d.text, fullText: d.text, cadence: d.cadence, quantity: d.quantity })
     since.set(d.id, d.created_at.slice(0, 10))
   }
-  if (lines.length === 0) return { rule, ruleIsDefault: isDefault, hasCycles, periods: [], lines, rows: [] }
+  const offerStarts = Object.fromEntries(attachedAt)
+  if (lines.length === 0) return { rule, ruleIsDefault: isDefault, hasCycles, periods: [], lines, rows: [], offerStarts }
 
   const today = todayIso()
   const earliest = [...since.values()].reduce((a, b) => (a < b ? a : b))
@@ -395,6 +428,7 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
     periods: visible.map((p) => ({ ...p, isCurrent: p.start <= today && today <= p.end })),
     lines,
     rows,
+    offerStarts,
   }
 }
 

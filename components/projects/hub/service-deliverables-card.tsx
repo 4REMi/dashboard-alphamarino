@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import {
   getAvailableServiceOffers, attachServiceOfferToProject, detachServiceOfferFromProject,
   addCustomDeliverable, deleteCustomDeliverable, getScopeOverview, setScopePeriodRule,
-  updateDeliverableFulfilled, updatePeriodExpectedQuantity, updatePeriodText,
+  updateDeliverableFulfilled, updatePeriodExpectedQuantity, updatePeriodText, setServiceOfferStartDate,
   type ScopeOverview, type ScopeLine,
 } from "@/lib/actions/service-deliverables"
 import type { ServiceOffer, ProjectDeliverablePeriod, DeliverableCadence } from "@/lib/types"
@@ -233,6 +233,7 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props
                 // Siempre visible: antes solo aparecía al pasar el mouse y no se encontraba (ni existía en pantallas táctiles).
                 className="rounded-full p-0.5 text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive transition-colors"
               ><X className="w-3 h-3" /></button>
+              <OfferStartControl projectId={projectId} offerId={o.id} startsOn={data.offerStarts?.[o.id] ?? null} onSaved={refresh} />
             </span>
           ))}
           <button onClick={openPicker} className="inline-flex items-center gap-1 text-primary hover:underline"><Plus className="w-3 h-3" />Oferta</button>
@@ -516,5 +517,53 @@ function RuleDialog({ projectId, data, onClose, onSaved }: { projectId: string; 
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// «Cuenta desde» de una oferta adjunta. Mover la fecha hacia atrás vuelve a
+// generar los periodos pasados (para poder registrarlos); lo que ya se había
+// marcado en ellos se conserva.
+function OfferStartControl({ projectId, offerId, startsOn, onSaved }: { projectId: string; offerId: string; startsOn: string | null; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(startsOn ?? "")
+  const [error, setError] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+  const label = startsOn
+    ? new Date(startsOn + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })
+    : "—"
+
+  if (!editing) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <button type="button" onClick={() => { setValue(startsOn ?? ""); setEditing(true); setError(null) }}
+          title="Desde qué fecha cuentan los entregables de esta oferta. Muévela hacia atrás para registrar periodos pasados."
+          className="ml-1 border-l border-border pl-1.5 text-muted-foreground hover:text-foreground">
+          desde {label}
+        </button>
+        {error && <span className="text-destructive">{error}</span>}
+      </span>
+    )
+  }
+  return (
+    <form
+      className="ml-1 inline-flex items-center gap-1 border-l border-border pl-1.5"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!value) return
+        startTransition(async () => {
+          const r = await setServiceOfferStartDate(projectId, offerId, value).catch(() => ({ error: "No se pudo guardar la fecha." }))
+          if (r.error) { setError(r.error); setEditing(false) }
+          else { setEditing(false); setError(null); onSaved() }
+        })
+      }}
+    >
+      <label htmlFor={`start-${offerId}`} className="text-muted-foreground">Cuenta desde</label>
+      <input id={`start-${offerId}`} type="date" value={value} onChange={(e) => setValue(e.target.value)} required
+        className="h-6 rounded border border-border bg-background px-1 text-[11px]" />
+      <button type="submit" disabled={isPending || !value} className="rounded bg-primary px-1.5 py-0.5 font-medium text-primary-foreground disabled:opacity-50">
+        {isPending ? "…" : "Guardar"}
+      </button>
+      <button type="button" onClick={() => setEditing(false)} className="px-1 text-muted-foreground hover:text-foreground">Cancelar</button>
+    </form>
   )
 }
