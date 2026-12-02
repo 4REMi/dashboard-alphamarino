@@ -7,7 +7,7 @@ import type { AdCloneLine } from "@/lib/types"
 import { ANGLE_GUIDE } from "@/lib/constants/creatives"
 import { BriefReferences } from "@/components/share/brief-references"
 import { BriefNotes } from "@/components/share/brief-notes"
-import { BriefContext, type BriefBrain } from "@/components/share/brief-context"
+import { BriefStory, type BriefBrain } from "@/components/share/brief-story"
 import { BrandMark } from "@/components/share/portal/brand-mark"
 
 interface Props {
@@ -154,7 +154,7 @@ export default async function ShareBriefPage({ params }: Props) {
           editable={canEdit}
         />
 
-        <BriefContext concept={concept} line={line} brain={brain as BriefBrain | null} />
+        <BriefStory concept={concept} line={line} brain={brain as BriefBrain | null} brandLogoUrl={clienteLogoUrl} />
 
         {references.length > 0 ? (
           <BriefReferences references={references} briefId={canEdit ? brief.id : undefined} projectId={canEdit ? brief.project_id : undefined} editable={canEdit} />

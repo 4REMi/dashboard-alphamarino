@@ -54,7 +54,7 @@ export function BriefReferences({ references, briefId, projectId, editable = fal
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null
-      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable)) return
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable || t.closest?.("[data-story]"))) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === "ArrowRight" && idx < references.length - 1) setSelectedId(references[idx + 1].id)
       else if (e.key === "ArrowLeft" && idx > 0) setSelectedId(references[idx - 1].id)
@@ -104,7 +104,7 @@ export function BriefReferences({ references, briefId, projectId, editable = fal
   const hasMedia = !isText && !!(ref.videoSrc || ref.thumbSrc)
 
   return (
-    <section className="space-y-4">
+    <section id="referencias" className="scroll-mt-20 space-y-4">
       {/* Resumen + acciones */}
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-2 text-[15px] font-semibold tracking-tight text-p-ink">Referencias <span className="font-medium text-p-mute">{references.length}</span></h2>
