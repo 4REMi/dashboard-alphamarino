@@ -134,11 +134,6 @@ export default async function ShareBriefPage({ params }: Props) {
           )}
           <h1 className="text-[26px] font-semibold leading-tight tracking-tight sm:text-[34px]" style={{ fontFamily: "var(--font-heading)" }}>{title}</h1>
           <div className="mt-3.5 flex flex-wrap items-center gap-2">
-            {line && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-p-line bg-p-surface px-3 py-1.5 text-[12px] font-semibold text-p-ink">
-                <i className="h-2 w-2 rounded-full" style={{ background: line.color ?? "#9aa1ad" }} />{line.name}
-              </span>
-            )}
             {angleEntry && (
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-p-navy px-3 py-1.5 text-[12px] font-semibold text-white"><span>{angleEntry.emoji}</span>{concept?.angle_type}</span>
             )}
@@ -159,7 +154,7 @@ export default async function ShareBriefPage({ params }: Props) {
           editable={canEdit}
         />
 
-        <BriefContext concept={concept} line={line} brain={brain as BriefBrain | null} brandLogoUrl={clienteLogoUrl} />
+        <BriefContext concept={concept} line={line} brain={brain as BriefBrain | null} />
 
         {references.length > 0 ? (
           <BriefReferences references={references} briefId={canEdit ? brief.id : undefined} projectId={canEdit ? brief.project_id : undefined} editable={canEdit} />
