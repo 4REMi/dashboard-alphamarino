@@ -64,6 +64,8 @@ export interface PortalData {
   projectId:        string
   clienteNombre:    string
   logoUrl:          string | null
+  // Logo de la marca del cliente (Brand Brain); si hay, el portal se co-brandea.
+  clienteLogoUrl:   string | null
   cicloActualLabel: string | null
   diasRestantes:    number | null
   // Solo lo que el cliente necesita saber: cuánto se ha invertido en el ciclo.

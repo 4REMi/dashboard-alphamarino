@@ -24,7 +24,7 @@ export default async function ShareConceptsPage({ params }: Props) {
     supabase
       .from("projects")
       .select(`name, brand_brain_id, customer:customers(name, company),
-                brand_brain:brand_brains(brand_lines(id, name, color, position))`)
+                brand_brain:brand_brains(logo_url, logo_square_url, logo_horizontal_url, brand_lines(id, name, color, position))`)
       .eq("id", projectId)
       .single(),
     supabase
@@ -74,6 +74,9 @@ export default async function ShareConceptsPage({ params }: Props) {
   const clientName  = customer?.company || customer?.name || null
   const projectName = project.name
   const logoUrl     = settingsRes.data?.logo_url ?? null
+  // Logo del cliente (su Brand Brain), mismo orden de preferencia que Ad Lab.
+  const brainLogos  = (project as { brand_brain?: { logo_url?: string | null; logo_square_url?: string | null; logo_horizontal_url?: string | null } | null }).brand_brain
+  const clienteLogoUrl = brainLogos?.logo_square_url ?? brainLogos?.logo_url ?? brainLogos?.logo_horizontal_url ?? null
 
   const cycles       = cyclesRes.data ?? []
   const activeCycle  = cycles.find((c) => c.is_active) ?? null
@@ -266,6 +269,7 @@ export default async function ShareConceptsPage({ params }: Props) {
     projectId,
     clienteNombre: clientName ?? projectName,
     logoUrl,
+    clienteLogoUrl,
     cicloActualLabel: activeCycle ? formatCycleRange(activeCycle.start_date, activeCycle.end_date) : null,
     diasRestantes: activeCycle ? Math.max(0, Math.round((Date.parse(activeCycle.end_date) - Date.parse(today)) / 86_400_000)) : null,
     metricas,

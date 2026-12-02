@@ -66,13 +66,20 @@ export function PortalApp({ data }: { data: PortalData }) {
       <header className="sticky top-0 z-30 border-b border-p-line bg-p-bg/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-3 px-4 sm:px-6">
           <button onClick={() => go({ name: "home" })} className="flex min-w-0 items-center gap-2.5" aria-label="Ir al inicio">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-p-navy text-[12px] font-bold text-white">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {data.logoUrl ? <img src={data.logoUrl} alt="" className="h-full w-full object-contain" /> : "A"}
-            </span>
-            <span className="truncate text-[14px] font-semibold tracking-tight">Alpha Marino</span>
-            <span className="hidden text-p-faint sm:inline">/</span>
-            <span className="hidden truncate text-[13px] text-p-mute sm:inline">{data.clienteNombre}</span>
+            <LogoTile src={data.logoUrl} fallback="A" label="Alpha Marino" />
+            <span className="hidden text-[14px] font-semibold tracking-tight sm:inline">Alpha Marino</span>
+            {data.clienteLogoUrl ? (
+              <>
+                <span className="text-[15px] font-light text-p-faint" aria-hidden>×</span>
+                <LogoTile src={data.clienteLogoUrl} fallback={data.clienteNombre.slice(0, 1).toUpperCase()} label={data.clienteNombre} />
+                <span className="hidden max-w-[220px] truncate text-[14px] font-semibold tracking-tight md:inline">{data.clienteNombre}</span>
+              </>
+            ) : (
+              <>
+                <span className="hidden text-p-faint sm:inline">/</span>
+                <span className="truncate text-[13px] text-p-mute">{data.clienteNombre}</span>
+              </>
+            )}
           </button>
           <div className="ml-auto flex items-center gap-3">
             {totals.total > 0 && (
@@ -146,6 +153,20 @@ export function PortalApp({ data }: { data: PortalData }) {
       {review && <ReviewMode portal={portal} queue={review.queue} startIndex={review.start} onClose={closeReview} />}
       <Toast message={portal.toast} onClose={portal.dismissToast} />
     </div>
+  )
+}
+
+/** Logo sobre una ficha clara: un logo oscuro o azul no se pierde como sobre fondo navy. */
+function LogoTile({ src, fallback, label }: { src: string | null; fallback: string; label: string }) {
+  const [failed, setFailed] = useState(false)
+  const show = src && !failed
+  return (
+    <span className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl text-[12px] font-bold ${show ? "bg-white p-1 ring-1 ring-p-line" : "bg-p-navy text-white"}`}>
+      {show ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={label} onError={() => setFailed(true)} className="h-full w-full object-contain" />
+      ) : fallback}
+    </span>
   )
 }
 
