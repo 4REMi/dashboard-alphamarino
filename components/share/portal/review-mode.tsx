@@ -130,7 +130,13 @@ export function ReviewMode({ portal, queue, startIndex = 0, onClose }: {
         </button>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13px] font-semibold">{current ? current.concepto.nombre || "Concepto" : "Revisión terminada"}</p>
-          <p className="truncate text-[11px] text-white/55">{current ? current.servicio.nombre : `${total} pieza${total === 1 ? "" : "s"} revisada${total === 1 ? "" : "s"}`}</p>
+          {current ? (
+            <p className="flex items-center gap-1.5 truncate text-[11.5px] font-medium text-white/75">
+              <i className="h-2 w-2 shrink-0 rounded-full" style={{ background: current.servicio.color ?? "#9aa1ad" }} />{current.servicio.nombre}
+            </p>
+          ) : (
+            <p className="truncate text-[11px] text-white/55">{`${total} pieza${total === 1 ? "" : "s"} revisada${total === 1 ? "" : "s"}`}</p>
+          )}
         </div>
         {current && <span className="text-[12px] font-semibold tabular-nums text-white/70">{idx + 1} / {total}</span>}
       </div>
@@ -180,6 +186,11 @@ export function ReviewMode({ portal, queue, startIndex = 0, onClose }: {
           {/* Panel de decisión */}
           <div className="flex shrink-0 flex-col gap-4 rounded-t-3xl bg-p-surface px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5 text-p-ink lg:overflow-y-auto lg:rounded-none lg:px-7 lg:py-7">
             <div>
+              {/* De qué línea de producto es: lo primero que lee el cliente en el panel. */}
+              <p className="mb-2.5 flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-p-ink-2">
+                <i className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: current.servicio.color ?? "#9aa1ad" }} />
+                <span className="truncate">{current.servicio.nombre}</span>
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 {current.concepto.angulo && (
                   <span className="rounded-md bg-p-navy px-2 py-0.5 text-[10.5px] font-semibold text-white">{current.concepto.angleEmoji ? `${current.concepto.angleEmoji} ` : ""}{current.concepto.angulo}</span>
