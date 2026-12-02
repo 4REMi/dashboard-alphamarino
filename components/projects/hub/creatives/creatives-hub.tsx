@@ -46,6 +46,16 @@ export function CreativesHub({
     setSelectedCycleId(id)
     router.replace(id ? `?ciclo=${id}#creative-tracker` : "#creative-tracker", { scroll: false })
   }
+  // El estado se inicializa una sola vez. En un proyecto recién creado el
+  // primer ciclo aparece DESPUÉS (router.refresh), así que selectedCycleId
+  // se quedaba en null y ConceptsTable ocultaba "Nuevo concepto" (exige
+  // cycleId). Si no hay selección válida entre los ciclos, tomar el que toca.
+  useEffect(() => {
+    if (selectedCycleId && cycles.some((c) => c.id === selectedCycleId)) return
+    const next = (initialCycleId && cycles.some((c) => c.id === initialCycleId) ? initialCycleId : null) ?? activeCycle?.id ?? null
+    if (next !== selectedCycleId) setSelectedCycleId(next)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cycles, initialCycleId])
   const [concepts, setConcepts] = useState<CreativeConcept[]>(initialConcepts)
   const [assets, setAssets]     = useState<CreativeAsset[]>(initialAssets)
   const [briefs, setBriefs]     = useState<CreativeBrief[]>([])

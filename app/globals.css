@@ -155,8 +155,14 @@
   --sidebar-border: #263140;
 }
 
-* {
-  border-color: var(--border);
+/* En @layer base: una regla SIN capa le gana a todas las utilidades de
+   Tailwind (que viven en capas), así que `border-transparent`,
+   `border-[#d1dce8]`, etc. nunca aplicaban y el borde salía con --border
+   (casi negro en modo oscuro, incluso en el panel de cliente, que es claro). */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 }
 
 body {

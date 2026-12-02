@@ -339,7 +339,8 @@ function EditableScript({ briefId, adId, initialLines, hadClientFeedback, compar
               value={line.adapted}
               onChange={(e) => updateLine(i, e.target.value)}
               rows={1}
-              className="w-full resize-none bg-transparent border border-transparent hover:border-indigo-200 focus:border-indigo-400 rounded-lg -mx-2 px-2 py-0.5 text-[15px] leading-relaxed text-gray-900 focus:outline-none transition-colors"
+              style={{ outline: "none", boxShadow: "none" }}
+              className="w-full resize-none bg-transparent border border-transparent hover:border-indigo-200 focus:border-indigo-400 rounded-lg -mx-2 px-2 py-0.5 text-[15px] leading-relaxed text-gray-900 outline-none focus:outline-none focus-visible:outline-none focus:ring-0 transition-colors"
             />
           </ScriptLine>
         ))}
