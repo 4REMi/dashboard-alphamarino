@@ -25,6 +25,8 @@ interface CreativesHubProps {
   projectBrandBrainId?: string
   // «Referencias en el panel» del proyecto (migración 131).
   portalShowReferences?: boolean
+  // Meta de creativos nuevos por ciclo (migración 132).
+  newCreativesGoal?: number | null
 }
 
 export function CreativesHub({
@@ -39,6 +41,7 @@ export function CreativesHub({
   brandLines = [],
   projectBrandBrainId,
   portalShowReferences = false,
+  newCreativesGoal = null,
 }: CreativesHubProps) {
   const activeCycle = cycles.find((c) => c.is_active) ?? cycles[0] ?? null
   // Lo que eligió el usuario; el ciclo que se usa se calcula abajo.
@@ -206,6 +209,9 @@ export function CreativesHub({
         portalShowReferences={portalShowReferences}
         // Ajuste del proyecto: no depende de que el ciclo esté activo.
         canConfigurePortal={isAdminOrSubadmin}
+        isProjectAdmin={isAdminOrSubadmin}
+        newCreativesGoal={newCreativesGoal}
+        cycleOptions={cycles.map((c) => ({ id: c.id, label: formatCycleRange(c.start_date, c.end_date) }))}
       />
     </div>
   )

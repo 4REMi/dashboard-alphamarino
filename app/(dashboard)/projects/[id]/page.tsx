@@ -410,6 +410,7 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
                 brandLines={brandLines as any[]}
                 projectBrandBrainId={project.brand_brain_id ?? undefined}
                 portalShowReferences={!!(project as { client_portal_show_references?: boolean | null }).client_portal_show_references}
+                newCreativesGoal={(project as { new_creatives_goal?: number | null }).new_creatives_goal ?? null}
               />
               {/* Historial de Meta (importar creativos de campañas pasadas) —
                   temporalmente quitado de la interfaz: la importación de video

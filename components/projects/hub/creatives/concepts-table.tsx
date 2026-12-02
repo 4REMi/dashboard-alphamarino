@@ -3,13 +3,13 @@
 import { useRouter } from "next/navigation"
 import { BrandLineInfoIcon, BrandLineChip } from "@/components/projects/hub/creatives/brand-line-info"
 import { ScriptQuickView } from "./script-quick-view"
-import { useEffect, useState, useTransition } from "react"
+import { useEffect, useMemo, useState, useTransition } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ConceptModal } from "./concept-modal"
 import { AssetModal } from "./asset-modal"
-import { generateCreativeConcepts, confirmAIDrafts, deleteConcept, bulkDeleteConcepts, deleteBrief, deleteAsset, toggleClientVisible, updateBriefTitle, setAssetBrief, moveAssetsToConcept, setAssetInternalApproval, autoApproveBriefScripts } from "@/lib/actions/creatives"
+import { generateCreativeConcepts, confirmAIDrafts, deleteConcept, bulkDeleteConcepts, deleteBrief, deleteAsset, toggleClientVisible, updateBriefTitle, setAssetBrief, moveAssetsToConcept, setAssetInternalApproval, autoApproveBriefScripts, setAssetOriginCycle } from "@/lib/actions/creatives"
 import { CONCEPT_STATUS_COLORS, AWARENESS_LABELS, ANGLE_GUIDE, PRODUCTION_STATUS_COLORS, VERDICT_COLORS } from "@/lib/constants/creatives"
 import type { CreativeConcept, CreativeAsset, CreativeBrief, BrandLine, AdCloneLine } from "@/lib/types"
 import type { AIDraftConcept } from "@/lib/actions/creatives"
@@ -20,6 +20,8 @@ import { QuickScriptModal } from "./quick-script-modal"
 import { Plus, Sparkles, Check, X, Loader2, Star, ArrowUpRight, Pencil, Trash2, Link2, FileText, Upload, ChevronDown, Film, ImageIcon, Eye, EyeOff, MessageSquare, Clock, Radio, AlertTriangle, ArrowRightLeft, Share2, ScanSearch } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { PortalReferencesToggle } from "./portal-references-toggle"
+import { isNewInCycle } from "@/lib/utils/new-creatives"
+import { NewCreativesCounter } from "./new-creatives-counter"
 import { PlatformIcon } from "@/components/ui/platform-icon"
 import { ConceptAnalysisModal } from "@/components/ad-lab/concept-analysis-modal"
 import { toAnalysis } from "@/components/projects/hub/creatives/classify-uploader"
@@ -160,6 +162,12 @@ const FUNNEL_COLORS: Record<string, string> = {
 }
 
 interface ConceptsTableProps {
+  // Ciclos del proyecto (para «De oct…» y mover un creativo de ciclo).
+  cycleOptions?: { id: string; label: string }[]
+  // Meta de creativos nuevos por ciclo del proyecto (migración 132). null = sin meta.
+  newCreativesGoal?: number | null
+  // Admin/subadmin aunque el ciclo esté cerrado (ajustes del proyecto).
+  isProjectAdmin?: boolean
   // «Referencias en el panel» (ajuste del proyecto) y si quien ve puede cambiarlo.
   portalShowReferences?: boolean
   canConfigurePortal?: boolean
@@ -228,7 +236,7 @@ function assetStatus(a: CreativeAsset): { label: string; detail: string } {
   return { label: "En revisión del cliente", detail: "El cliente lo ve y aún no responde." }
 }
 
-export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onNewVersion, onApprove }: {
+export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onNewVersion, onApprove, cycleTag, cycleOptions, onMoveCycle }: {
   piece: AssetPiece
   live: AssetMetaLinkStatus | undefined
   canManage: boolean
@@ -236,6 +244,11 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
   onOpen: () => void
   onNewVersion: () => void
   onApprove?: (approved: boolean) => void
+  // "Nuevo del ciclo" o de qué ciclo viene (ver lib/utils/new-creatives.ts).
+  cycleTag?: { isNew: boolean; label: string } | null
+  cycleOptions?: { id: string; label: string }[]
+  // Mover a mano el ciclo en el que cuenta la pieza (admin/subadmin).
+  onMoveCycle?: (cycleId: string) => void
 }) {
   const a = piece.current
   const thumb = assetThumbUrl(a)
@@ -287,6 +300,25 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
           <p className="text-xs font-medium">{status.label}</p>
           <p className="text-[11px] text-muted-foreground">{status.detail}</p>
         </div>
+        {cycleTag && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", cycleTag.isNew ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" : "bg-muted text-muted-foreground")}>
+              {cycleTag.isNew ? "Nuevo del ciclo" : cycleTag.label}
+            </span>
+            {onMoveCycle && cycleOptions && cycleOptions.length > 1 && (
+              <select
+                aria-label="Ciclo en el que cuenta este creativo"
+                title="Ciclo en el que cuenta como creativo nuevo"
+                value={piece.versions[0].cycle_id ?? ""}
+                onChange={(e) => { if (e.target.value && e.target.value !== piece.versions[0].cycle_id) onMoveCycle(e.target.value) }}
+                className="h-6 max-w-full rounded border border-border bg-background px-1 text-[10px] text-muted-foreground"
+              >
+                {!piece.versions[0].cycle_id && <option value="">Sin ciclo</option>}
+                {cycleOptions.map((o) => <option key={o.id} value={o.id}>Cuenta en {o.label}</option>)}
+              </select>
+            )}
+          </div>
+        )}
         {needsChanges && a.client_feedback && (
           <div className="text-xs bg-background/70 border-l-2 border-red-300 rounded-r px-2.5 py-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap leading-snug">
             <span className="block text-[10px] font-semibold text-muted-foreground mb-0.5">Lo que pidió el cliente</span>
@@ -340,7 +372,12 @@ function ConceptDetailModal({
   allConcepts = [],
   brandLine = null,
   onLineSaved,
+  cycleId,
+  cycleOptions = [],
+  canMoveCycle = false,
 }: {
+  cycleOptions?: { id: string; label: string }[]
+  canMoveCycle?: boolean
   brandLine?: BrandLine | null
   onLineSaved: (l: BrandLine) => void
   allConcepts?: CreativeConcept[]
@@ -406,6 +443,24 @@ function ConceptDetailModal({
   }
 
   const pieces = buildPieces(conceptAssets)
+  const [cycleError, setCycleError] = useState<string | null>(null)
+  const cycleLabel = (id: string | null) => cycleOptions.find((o) => o.id === id)?.label ?? null
+  function tagFor(p: AssetPiece): { isNew: boolean; label: string } | null {
+    if (!cycleId) return null
+    if (isNewInCycle(p, cycleId)) return { isNew: true, label: "" }
+    const origin = p.versions[0]
+    if (origin.revises_asset_id) return { isNew: false, label: "Versión corregida" }
+    const l = cycleLabel(origin.cycle_id)
+    return { isNew: false, label: l ? `De ${l}` : "Sin ciclo" }
+  }
+  function moveCycle(p: AssetPiece, toCycleId: string) {
+    setCycleError(null)
+    startTransition(async () => {
+      const r = await setAssetOriginCycle(p.versions[0].id, projectId, toCycleId).catch(() => ({ error: "No se pudo mover el creativo de ciclo." }))
+      if (r.error) setCycleError(r.error)
+      else onRefresh()
+    })
+  }
   const briefGroups = [
     ...conceptBriefs.map((b) => ({
       key: b.id,
@@ -723,6 +778,7 @@ function ConceptDetailModal({
             </div>
 
             <div className="p-4 space-y-6">
+              {cycleError && <p className="text-xs text-destructive">{cycleError}</p>}
               {briefGroups.length === 0 && <p className={fEmpty}>Crea un brief primero — cada asset sale de uno.</p>}
               {briefGroups.map((g) => (
                 <div key={g.key}>
@@ -748,6 +804,9 @@ function ConceptDetailModal({
                           onNewVersion={() => onNewAsset({ briefId: p.current.brief_id, revisesAssetId: p.current.id })}
                           canApprove={isAdminOrSubadmin}
                           onApprove={(ok) => approveAssets([p.current.id], ok)}
+                          cycleTag={tagFor(p)}
+                          cycleOptions={cycleOptions}
+                          onMoveCycle={canMoveCycle && !p.versions[0].revises_asset_id ? (id) => moveCycle(p, id) : undefined}
                         />
                       ))}
                     </div>
@@ -1237,7 +1296,13 @@ function MecanismoCell({
 
 // ── Main table ───────────────────────────────────────────────────────────────
 
-export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleId, isAdminOrSubadmin, canManageAssets = isAdminOrSubadmin, onRefresh, onUpdateAsset, assetLinkStatus, brandBrains = [], brandLines: brandLinesProp = [], projectBrandBrainId, portalShowReferences = false, canConfigurePortal = false }: ConceptsTableProps) {
+export function ConceptsTable({ concepts: allConcepts, assets: allAssets, briefs = [], projectId, cycleId, isAdminOrSubadmin, canManageAssets = isAdminOrSubadmin, onRefresh, onUpdateAsset, assetLinkStatus, brandBrains = [], brandLines: brandLinesProp = [], projectBrandBrainId, portalShowReferences = false, canConfigurePortal = false, cycleOptions = [], newCreativesGoal = null, isProjectAdmin = false }: ConceptsTableProps) {
+  // Creativos nuevos del ciclo (regla en lib/utils/new-creatives.ts) y filtro «Solo nuevos».
+  const [onlyNew, setOnlyNew] = useState(false)
+  const newPieces = useMemo(() => buildPieces(allAssets).filter((p) => isNewInCycle(p, cycleId)), [allAssets, cycleId])
+  const newAssetIds = useMemo(() => new Set(newPieces.flatMap((p) => p.versions.map((v) => v.id))), [newPieces])
+  const assets = useMemo(() => (onlyNew ? allAssets.filter((a) => newAssetIds.has(a.id)) : allAssets), [onlyNew, allAssets, newAssetIds])
+  const concepts = useMemo(() => (onlyNew ? allConcepts.filter((c) => assets.some((a) => a.concept_id === c.id)) : allConcepts), [onlyNew, allConcepts, assets])
   // Líneas editadas desde aquí (tooltip/ficha): se ven al instante; router.refresh() trae las del servidor.
   const router = useRouter()
   const [editedLines, setEditedLines] = useState<Record<string, BrandLine>>({})
@@ -1498,6 +1563,16 @@ export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleI
             {copied ? "¡Link copiado!" : "Panel del cliente"}
           </Button>
           {canConfigurePortal && <PortalReferencesToggle projectId={projectId} initial={portalShowReferences} />}
+          {cycleId && (
+            <NewCreativesCounter
+              projectId={projectId}
+              count={newPieces.length}
+              goal={newCreativesGoal}
+              canEditGoal={isProjectAdmin}
+              onlyNew={onlyNew}
+              onToggleOnlyNew={() => setOnlyNew((v) => !v)}
+            />
+          )}
           {isAdminOrSubadmin && cycleId && (
             <Button size="sm" className="text-xs" onClick={() => setCreateForLineId(null)}>
               <Plus className="w-3.5 h-3.5 mr-1" />Nuevo concepto
@@ -1670,6 +1745,8 @@ export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleI
           allConcepts={concepts}
           brandLine={brandLines.find((l) => l.id === detailConcept.brand_line_id) ?? null}
           onLineSaved={onLineSaved}
+          cycleOptions={cycleOptions}
+          canMoveCycle={isProjectAdmin}
         />
       )}
 

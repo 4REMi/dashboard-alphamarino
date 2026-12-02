@@ -3,7 +3,7 @@
 import { WRITING_RULES } from "@/lib/ai/writing-tics"
 import { resolveSavedAdMedia } from "@/lib/ad-lab/saved-ad-media"
 import { normalizeScriptMap, nextScriptKey, patchSetScriptLines, patchRemoveReference, patchScriptTitle, patchApproveScripts, SCRIPT_VARIANT_SEEDS, type BriefScriptsRow } from "@/lib/briefs/scripts-core"
-import { requireSessionOrTrusted } from "@/lib/auth/guards"
+import { requireSessionOrTrusted, requireRole } from "@/lib/auth/guards"
 import { CONCEPT_NAME_RULE } from "@/lib/ai/concept-naming"
 
 import { getProjectContext, contextBlock } from "@/lib/project-context"
@@ -1759,4 +1759,34 @@ export async function moveAssetsToConcept(assetIds: string[], projectId: string,
     if (error) throw error
   }
   revalidateProject(projectId)
+}
+
+// ── Creativos nuevos del ciclo ───────────────────────────────────────────────
+// Un creativo cuenta como nuevo en el ciclo donde nació su versión original
+// (creative_assets.cycle_id). A veces se produce a fin de mes y se sube al
+// inicio del siguiente: esto mueve su ciclo de origen a mano y lo registra
+// también en ese ciclo (sin quitarlo de los ciclos donde ya aparece).
+export async function setAssetOriginCycle(assetId: string, projectId: string, cycleId: string): Promise<{ error?: string }> {
+  await requireRole(["admin", "subadmin"])
+  const supabase = await createClient()
+  const { data: cycle } = await supabase.from("paid_media_cycles").select("id").eq("id", cycleId).eq("project_id", projectId).maybeSingle()
+  if (!cycle) return { error: "Ese ciclo no es de este proyecto." }
+  const { error } = await supabase.from("creative_assets").update({ cycle_id: cycleId }).eq("id", assetId).eq("project_id", projectId)
+  if (error) return { error: "No se pudo mover el creativo de ciclo." }
+  await supabase.from("creative_asset_cycles")
+    .upsert({ asset_id: assetId, cycle_id: cycleId, project_id: projectId }, { onConflict: "asset_id,cycle_id", ignoreDuplicates: true })
+    .then(() => {}, () => {})
+  revalidateProject(projectId)
+  return {}
+}
+
+// Meta de creativos nuevos por ciclo del proyecto (migración 132). null = sin meta.
+export async function setNewCreativesGoal(projectId: string, goal: number | null): Promise<{ error?: string }> {
+  await requireRole(["admin", "subadmin"])
+  const value = goal === null || !Number.isFinite(goal) ? null : Math.max(0, Math.round(goal))
+  const supabase = await createClient()
+  const { error } = await supabase.from("projects").update({ new_creatives_goal: value }).eq("id", projectId)
+  if (error) return { error: error.message.includes("new_creatives_goal") ? "Falta correr la migración 132 en Supabase." : "No se pudo guardar la meta." }
+  revalidateProject(projectId)
+  return {}
 }

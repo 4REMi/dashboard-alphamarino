@@ -400,3 +400,26 @@ Para distinguir líneas parecidas (mismo cliente, servicios casi iguales) antes 
 - Componentes: `components/projects/hub/creatives/brand-line-info.tsx` (`BrandLineInfoIcon`, `BrandLineChip`, `BrandLineDialog`). El grupo "General" no tiene línea, así que no lleva ℹ. No expuesto por MCP (ya existen `editar_brand_line` / `detalle_brand_brain`).
 
 **Línea de marca en el brief:** `creative_briefs.brand_line_id` se hereda del concepto al crear el brief (`createBrief`). Si está vacío (briefs viejos o creados cuando el concepto aún no tenía línea), `getBriefByToken` y la generación con IA (`generateBriefContent`, `generateReferenceScript`) usan la del concepto. La migración `130_backfill_brief_brand_line.sql` rellena los briefs existentes; hay que correrla en Supabase.
+
+## Creativos nuevos del ciclo (2026-12-02)
+
+Para cumplir el mínimo mensual de creativos de paid media (distinto por cliente)
+y no confundirlos con lo que se arrastra de meses anteriores:
+- **Regla** (`lib/utils/new-creatives.ts`): una pieza (versión original + sus
+  correcciones) es **nueva** en el ciclo donde nació su versión original
+  (`creative_assets.cycle_id` de la original). Las versiones corregidas
+  (`revises_asset_id`) **no** cuentan; una variante nueva (otro gancho/corte
+  subido como asset aparte) sí.
+- **Etiqueta** en cada creativo del modal del concepto: «Nuevo del ciclo»,
+  «De 1–30 nov» o «Versión corregida».
+- **Mover de ciclo a mano** (admin/subadmin): el selector «Cuenta en…» de cada
+  creativo cambia el ciclo de origen de su versión original y lo registra
+  también en ese ciclo (no lo quita de los ciclos donde ya aparece). Acción
+  `setAssetOriginCycle`. Útil cuando se produjo a fin de mes y se subió al inicio
+  del siguiente.
+- **Contador** junto a «Panel del cliente»: «Creativos nuevos: 3 de 4» (verde
+  si se cumplió, ámbar si falta). Tocarlo filtra el tracker a **solo nuevos**.
+  La meta es por proyecto (`projects.new_creatives_goal`, migración 132; lápiz
+  para editarla, vacío = sin meta; acción `setNewCreativesGoal`).
+- Pendiente: mostrarlo en el repaso de cierre y llenar con este conteo el
+  entregable correspondiente de «Alcance del servicio».
