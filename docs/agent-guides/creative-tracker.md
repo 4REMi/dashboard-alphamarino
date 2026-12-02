@@ -25,7 +25,15 @@ entre sí:
 
 ## Portal del cliente (`/share/concepts/[projectId]`)
 
-Rediseño 2026-09-26 (`components/share/client-portal-app.tsx` + `portal-parts.tsx`):
+**Revamp 2026-12-02** (`components/share/portal/`; los datos los sigue armando `app/share/concepts/[projectId]/page.tsx`, sin cambios):
+- **Un solo layout responsivo** (`portal-app.tsx`): barra superior con progreso y botón "Revisar (n)"; navegación lateral en escritorio, barra inferior en celular; el botón "atrás" del navegador cierra la revisión/concepto en vez de salir del portal. Tokens de color propios `p-*` en `globals.css` (valores literales: el modo oscuro del sistema no afecta al portal).
+- **Portada = "qué te toca hoy"** (`home.tsx`): héroe con el conteo de piezas por revisar y "Empezar revisión", carrusel de pendientes, resultados de Meta del ciclo, "El equipo está ajustando" (con el comentario del cliente), conceptos y aprobadas.
+- **Modo revisión** (`review-mode.tsx`): pantalla completa, una pieza a la vez, segmentos de progreso clicables, volver a una pieza anterior y cambiar la decisión, atajos (← → · A aprobar · C cambios · Esc), resumen final. La cola es una foto de lo pendiente al abrir.
+- **Pedir cambios** (`feedback-form.tsx`): motivos rápidos combinables por tipo de pieza + detalle opcional; se manda como un solo texto a `client_feedback`.
+- **Guardado robusto** (`use-portal.ts`): decisión optimista; si el servidor falla se revierte esa pieza y sale un aviso (antes se quedaba "aprobada" sin guardarse).
+- Sin avisos/recordatorios al cliente (decisión de producto). Pendiente fase 2: comentarios sobre el segundo/punto de la pieza, línea de tiempo de versiones por pieza, sección de reportes.
+
+Rediseño 2026-09-26 (histórico; los archivos `client-portal-app.tsx`, `portal-parts.tsx` y `pieza-card.tsx` ya no existen):
 - **Portada = resumen del ciclo** (escritorio y celular): fechas y días restantes,
   **métricas de Meta del ciclo** (inversión, resultados según el objetivo, costo por
   resultado, impresiones, clics — el cliente sí las ve), barra de aprobadas / en

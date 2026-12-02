@@ -1,6 +1,6 @@
 "use client"
 
-import type { Concepto } from "@/components/share/client-portal-app"
+import type { Concepto } from "@/components/share/portal/types"
 
 const FUNNEL_BG: Record<string, string> = { TOF: "#f0f9ff", MOF: "#f5f3ff", BOF: "#ecfdf5" }
 const FUNNEL_FG: Record<string, string> = { TOF: "#0369a1", MOF: "#6d28d9", BOF: "#047857" }

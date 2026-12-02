@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { ANGLE_GUIDE, AWARENESS_LABELS } from "@/lib/constants/creatives"
-import { ClientPortalApp, type PortalData, type Servicio, type Concepto, type Pieza } from "@/components/share/client-portal-app"
+import { PortalApp } from "@/components/share/portal/portal-app"
+import type { PortalData, Servicio, Concepto, Pieza } from "@/components/share/portal/types"
 import type { AdCloneLine } from "@/lib/types"
 import { formatCycleRange } from "@/lib/utils"
 
@@ -282,11 +283,11 @@ export default async function ShareConceptsPage({ params }: Props) {
 
   if (servicios.length === 0) {
     return (
-      <div className="min-h-screen bg-[#f5f6fa] flex items-center justify-center px-6 text-center">
-        <p className="text-sm text-slate-400">Sin contenido disponible por el momento.</p>
+      <div className="min-h-dvh bg-p-bg flex items-center justify-center px-6 text-center">
+        <p className="text-sm text-p-mute">Sin contenido disponible por el momento.</p>
       </div>
     )
   }
 
-  return <ClientPortalApp data={data} />
+  return <PortalApp data={data} />
 }

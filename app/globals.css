@@ -55,6 +55,36 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* ── Portal del cliente ─────────────────────────────
+   Tokens propios y con valores literales (no dependen de :root/.dark),
+   para que el portal se vea igual sin importar el tema del dashboard. */
+@theme {
+  --color-p-bg: #f6f6f3;
+  --color-p-surface: #ffffff;
+  --color-p-sunken: #efeee9;
+  --color-p-ink: #12151c;
+  --color-p-ink-2: #3a4150;
+  --color-p-mute: #667085;
+  --color-p-faint: #9aa1ad;
+  --color-p-line: #e8e6df;
+  --color-p-navy: #0e1b3d;
+  --color-p-navy-2: #17295a;
+  --color-p-accent: #2748c9;
+  --color-p-accent-soft: #e9eefc;
+  --color-p-amber: #9a4d07;
+  --color-p-amber-dot: #f59e0b;
+  --color-p-amber-soft: #fff6e0;
+  --color-p-amber-line: #f3d98c;
+  --color-p-rose: #a12a2a;
+  --color-p-rose-dot: #ef4444;
+  --color-p-rose-soft: #fdeeee;
+  --color-p-rose-line: #f5c4c4;
+  --color-p-green: #0b6b4b;
+  --color-p-green-dot: #10b981;
+  --color-p-green-soft: #e8f7f0;
+  --color-p-green-line: #b4e5d0;
+}
+
 :root {
   /* ── Base palette ─────────────────────────────── */
   --background: #f0f4f8;
