@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import {
   getAvailableServiceOffers, attachServiceOfferToProject, detachServiceOfferFromProject,
   addCustomDeliverable, deleteCustomDeliverable, getScopeOverview, setScopePeriodRule,
-  updateDeliverableFulfilled, updatePeriodExpectedQuantity, updatePeriodText, setServiceOfferStartDate,
+  updateDeliverableFulfilled, updatePeriodExpectedQuantity, updatePeriodText,
   type ScopeOverview, type ScopeLine,
 } from "@/lib/actions/service-deliverables"
 import type { ServiceOffer, ProjectDeliverablePeriod, DeliverableCadence } from "@/lib/types"
@@ -29,6 +29,9 @@ interface Props {
   // canMark: admin/subadmin OR manage_tasks — marcar entregado.
   canManage: boolean
   canMark: boolean
+  // Ciclo elegido en el historial de ciclos (?ciclo=…). Si es un ciclo
+  // pasado, la tarjeta abre ese periodo para revisar/marcar sus entregables.
+  focus?: { start: string; end: string; label: string; isActive: boolean } | null
 }
 
 type OfferOption = Pick<ServiceOffer, "id" | "category" | "name" | "deliverables">
@@ -60,7 +63,7 @@ function tone(pct: number, isCurrent: boolean, empty: boolean) {
 const rowTone = (r: ProjectDeliverablePeriod) =>
   r.fulfilled_quantity >= r.expected_quantity ? "bg-emerald-500" : r.fulfilled_quantity > 0 ? "bg-amber-400" : "bg-muted-foreground/30"
 
-export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props) {
+export function ServiceDeliverablesCard({ projectId, canManage, canMark, focus = null }: Props) {
   const [data, setData] = useState<ScopeOverview | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null) // period start
@@ -70,12 +73,31 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props
   const [showRule, setShowRule] = useState(false)
   const [isPending, startTransition] = useTransition()
 
-  function refresh() {
-    getScopeOverview(projectId)
-      .then((d) => { setData(d); setLoadError(null) })
+  // Con un ciclo pasado elegido, se pide ese periodo (aunque quede fuera de los
+  // 12 visibles) y se abre. backfill = registrar en ese periodo lo que falta.
+  const focusPast = focus && !focus.isActive ? focus : null
+  const [backfilling, setBackfilling] = useState(false)
+  // backfillStart: registrar lo que falta en el periodo que empieza ahí (el que se está viendo).
+  function refresh(backfillStart?: string) {
+    const backfill = typeof backfillStart === "string"
+    const focusDate = backfill ? backfillStart : focusPast?.start
+    getScopeOverview(projectId, undefined, focusDate ? { focusDate, backfill } : undefined)
+      .then((d) => {
+        setData(d)
+        setLoadError(null)
+        // Se queda en el periodo que se estaba viendo (o en el del ciclo elegido).
+        setSelected((prev) => (backfill && d.focusStart ? d.focusStart : focusPast && d.focusStart && !prev ? d.focusStart : prev))
+      })
       .catch((e) => setLoadError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBackfilling(false))
   }
-  useEffect(() => { refresh() }, [projectId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Al cambiar el ciclo elegido arriba, se abre su periodo (o el actual si es el activo).
+  const [prevFocusStart, setPrevFocusStart] = useState(focusPast?.start ?? null)
+  if ((focusPast?.start ?? null) !== prevFocusStart) {
+    setPrevFocusStart(focusPast?.start ?? null)
+    setSelected(null)
+  }
+  useEffect(() => { refresh() }, [projectId, focusPast?.start]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const current = data?.periods.find((p) => p.isCurrent) ?? data?.periods[data.periods.length - 1] ?? null
   const period = data?.periods.find((p) => p.start === selected) ?? current
@@ -90,6 +112,12 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props
   const continuous = (data?.lines ?? []).filter((l) => l.cadence === "continuous")
   const selectedRows = period ? periodRows(period.start) : []
   const summary = completion(selectedRows)
+  // Entregables mensuales vigentes que este periodo pasado no tiene registrados
+  // (su oferta o entregable se agregó después).
+  const missingInPeriod = viewingPast && period
+    ? (data?.lines ?? []).filter((l) => !l.removed && l.cadence === "monthly" && !selectedRows.some((r) => r.deliverable_key === l.key))
+    : []
+  const missingOffers = [...new Set(missingInPeriod.map((l) => l.offerName ?? "Entregables personalizados"))]
 
   function mark(row: ProjectDeliverablePeriod, next: number) {
     setData((d) => d && { ...d, rows: d.rows.map((r) => (r.id === row.id ? { ...r, fulfilled_quantity: next, marked_late: r.marked_late || viewingPast } : r)) })
@@ -190,8 +218,24 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props
 
           {viewingPast && (
             <div className="mx-5 mb-3 flex items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-              Viendo un periodo pasado — lo que marques queda como &quot;marcado después&quot;.
-              <button onClick={() => setSelected(null)} className="ml-auto font-medium hover:underline">Volver al actual</button>
+              Viendo el periodo {period?.label} — lo que marques queda como &quot;marcado después&quot;.
+              {!focusPast && <button onClick={() => setSelected(null)} className="ml-auto font-medium hover:underline">Volver al actual</button>}
+            </div>
+          )}
+
+          {missingInPeriod.length > 0 && (
+            <div className="mx-5 mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+              <span className="text-foreground">
+                Este periodo no tiene registrados {missingInPeriod.length} entregable{missingInPeriod.length === 1 ? "" : "s"} de <b className="font-semibold">{missingOffers.join(", ")}</b> (se agregó después).
+              </span>
+              {canManage ? (
+                <button onClick={() => { if (!period) return; setBackfilling(true); refresh(period.start) }} disabled={backfilling}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60">
+                  {backfilling && <Loader2 className="w-3 h-3 animate-spin" />}Registrarlos en este periodo
+                </button>
+              ) : (
+                <span className="ml-auto text-muted-foreground">Un admin puede registrarlos.</span>
+              )}
             </div>
           )}
 
@@ -233,7 +277,6 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props
                 // Siempre visible: antes solo aparecía al pasar el mouse y no se encontraba (ni existía en pantallas táctiles).
                 className="rounded-full p-0.5 text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive transition-colors"
               ><X className="w-3 h-3" /></button>
-              <OfferStartControl projectId={projectId} offerId={o.id} startsOn={data.offerStarts?.[o.id] ?? null} onSaved={refresh} />
             </span>
           ))}
           <button onClick={openPicker} className="inline-flex items-center gap-1 text-primary hover:underline"><Plus className="w-3 h-3" />Oferta</button>
@@ -517,53 +560,5 @@ function RuleDialog({ projectId, data, onClose, onSaved }: { projectId: string; 
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  )
-}
-
-// «Cuenta desde» de una oferta adjunta. Mover la fecha hacia atrás vuelve a
-// generar los periodos pasados (para poder registrarlos); lo que ya se había
-// marcado en ellos se conserva.
-function OfferStartControl({ projectId, offerId, startsOn, onSaved }: { projectId: string; offerId: string; startsOn: string | null; onSaved: () => void }) {
-  const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(startsOn ?? "")
-  const [error, setError] = useState<string | null>(null)
-  const [isPending, startTransition] = useTransition()
-  const label = startsOn
-    ? new Date(startsOn + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })
-    : "—"
-
-  if (!editing) {
-    return (
-      <span className="inline-flex items-center gap-1">
-        <button type="button" onClick={() => { setValue(startsOn ?? ""); setEditing(true); setError(null) }}
-          title="Desde qué fecha cuentan los entregables de esta oferta. Muévela hacia atrás para registrar periodos pasados."
-          className="ml-1 border-l border-border pl-1.5 text-muted-foreground hover:text-foreground">
-          desde {label}
-        </button>
-        {error && <span className="text-destructive">{error}</span>}
-      </span>
-    )
-  }
-  return (
-    <form
-      className="ml-1 inline-flex items-center gap-1 border-l border-border pl-1.5"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!value) return
-        startTransition(async () => {
-          const r = await setServiceOfferStartDate(projectId, offerId, value).catch(() => ({ error: "No se pudo guardar la fecha." }))
-          if (r.error) { setError(r.error); setEditing(false) }
-          else { setEditing(false); setError(null); onSaved() }
-        })
-      }}
-    >
-      <label htmlFor={`start-${offerId}`} className="text-muted-foreground">Cuenta desde</label>
-      <input id={`start-${offerId}`} type="date" value={value} onChange={(e) => setValue(e.target.value)} required
-        className="h-6 rounded border border-border bg-background px-1 text-[11px]" />
-      <button type="submit" disabled={isPending || !value} className="rounded bg-primary px-1.5 py-0.5 font-medium text-primary-foreground disabled:opacity-50">
-        {isPending ? "…" : "Guardar"}
-      </button>
-      <button type="button" onClick={() => setEditing(false)} className="px-1 text-muted-foreground hover:text-foreground">Cancelar</button>
-    </form>
   )
 }

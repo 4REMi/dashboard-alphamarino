@@ -46,6 +46,13 @@ export function CreativesHub({
   const activeCycle = cycles.find((c) => c.is_active) ?? cycles[0] ?? null
   // Lo que eligió el usuario; el ciclo que se usa se calcula abajo.
   const [pickedCycleId, setPickedCycleId] = useState<string | null>(initialCycleId ?? activeCycle?.id ?? null)
+  // Si el ciclo de la página cambia desde fuera (p. ej. «Ver este ciclo» en el
+  // historial de ciclos), el tracker lo sigue.
+  const [prevInitialCycleId, setPrevInitialCycleId] = useState(initialCycleId)
+  if (initialCycleId !== prevInitialCycleId) {
+    setPrevInitialCycleId(initialCycleId)
+    setPickedCycleId(initialCycleId ?? activeCycle?.id ?? null)
+  }
   // En un proyecto recién creado el primer ciclo aparece DESPUÉS (router.refresh):
   // si lo elegido no es un ciclo válido, se usa el de la URL o el activo. Antes
   // quedaba en null y ConceptsTable ocultaba "Nuevo concepto" (exige cycleId).

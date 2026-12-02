@@ -105,24 +105,6 @@ export async function attachServiceOfferToProject(projectId: string, offerId: st
   revalidateProject(projectId)
 }
 
-// "Cuenta desde" de una oferta adjunta: regresa (o adelanta) el primer periodo
-// en que cuentan sus entregables, para poder registrar periodos pasados (p. ej.
-// si la oferta se agregó tarde). null = desde el día en que se adjuntó.
-export async function setServiceOfferStartDate(projectId: string, offerId: string, startsOn: string | null, actingProfileId?: string): Promise<{ error?: string }> {
-  assertActingProfile(actingProfileId)
-  const profile = await requireProfile(actingProfileId)
-  if (!isAdminOrSubadmin(profile.role)) throw new Error("Permission denied")
-  if (startsOn !== null && !/^\d{4}-\d{2}-\d{2}$/.test(startsOn)) return { error: "Fecha no válida." }
-
-  const admin = createAdminClient()
-  const { error } = await admin.from("project_service_offers")
-    .update({ starts_on: startsOn })
-    .eq("project_id", projectId).eq("service_offer_id", offerId)
-  if (error) return { error: /starts_on/.test(error.message) ? "Falta correr la migración 133 en Supabase." : "No se pudo guardar la fecha." }
-  revalidateProject(projectId)
-  return {}
-}
-
 export async function detachServiceOfferFromProject(projectId: string, offerId: string, actingProfileId?: string): Promise<void> {
   assertActingProfile(actingProfileId)
   const profile = await requireProfile(actingProfileId)
@@ -235,8 +217,8 @@ export interface ScopeOverview {
   lines: ScopeLine[]
   // Filas de todos los periodos listados + hitos únicos.
   rows: ProjectDeliverablePeriod[]
-  // Desde cuándo cuenta cada oferta adjunta (id de oferta → AAAA-MM-DD).
-  offerStarts: Record<string, string>
+  // Inicio del periodo enfocado (opts.focusDate), si se pidió uno.
+  focusStart: string | null
 }
 
 const MAX_PERIODS = 12
@@ -265,10 +247,17 @@ function resolveRule(
 // entró al proyecto hasta el periodo actual, y regresa todo para el
 // historial. Filas en 0 que ya no caen en la cuadrícula de periodos (ej.
 // se cambió la regla) se borran; las que tienen algo marcado se conservan.
-export async function getScopeOverview(projectId: string, actingProfileId?: string): Promise<ScopeOverview> {
+// opts.focusDate: ver el periodo que contiene esa fecha (p. ej. el ciclo
+// elegido en el historial), aunque sea anterior a los 12 visibles.
+// opts.backfill: registrar en ese periodo los entregables que no tenía porque
+// su oferta/entregable se agregó después (solo admin/subadmin).
+export async function getScopeOverview(projectId: string, actingProfileId?: string, opts?: { focusDate?: string; backfill?: boolean }): Promise<ScopeOverview> {
   assertActingProfile(actingProfileId)
   const profile = await requireProfile(actingProfileId)
   if (!can(profile, "view_service_deliverables")) throw new Error("Permission denied")
+  const focusDate = opts?.focusDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.focusDate) ? opts.focusDate : null
+  const backfill = !!opts?.backfill && !!focusDate
+  if (backfill && !isAdminOrSubadmin(profile.role)) throw new Error("Permission denied")
 
   // MCP (sin sesión): cliente admin, ya validado el permiso arriba.
   const supabase = actingProfileId ? createAdminClient() : await createClient()
@@ -286,6 +275,17 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
     // "*": incluye starts_on si ya corrió la migración 133, sin romper si no.
     supabase.from("project_service_offers").select("*").eq("project_id", projectId),
   ])
+  // Primer periodo que ya tiene cada línea: si ya hay historial anterior (se
+  // registró a mano, o la oferta se quitó y se volvió a agregar), la línea
+  // sigue contando desde ahí y esos periodos no se pierden.
+  const { data: existingStarts } = await supabase.from("project_deliverable_periods")
+    .select("deliverable_key, period_start").eq("project_id", projectId).neq("period_label", "Único")
+  const earliestRow = new Map<string, string>()
+  for (const r of (existingStarts ?? []) as { deliverable_key: string; period_start: string }[]) {
+    const prev = earliestRow.get(r.deliverable_key)
+    if (!prev || r.period_start < prev) earliestRow.set(r.deliverable_key, r.period_start)
+  }
+  const minDate = (...ds: (string | null | undefined)[]) => ds.filter((d): d is string => !!d).reduce((a, b) => (a < b ? a : b))
   if (attachedErr) throw attachedErr
   if (customErr) throw customErr
   const attached = (attachedData ?? []) as ProjectServiceOffer[]
@@ -295,8 +295,8 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
 
   const lines: ScopeLine[] = []
   const since = new Map<string, string>() // desde cuándo cuenta cada línea
-  // Desde cuándo cuenta cada oferta: la fecha "Cuenta desde" que se haya fijado
-  // (starts_on, migración 133) o, si no, el día en que se adjuntó.
+  // Desde cuándo cuenta cada oferta: starts_on (migración 133; se fija solo al
+  // volver a adjuntar una oferta que ya estuvo) o, si no, el día en que se adjuntó.
   const attachedAt = new Map((attachRows ?? []).map((r) => [
     r.service_offer_id as string,
     ((r as { starts_on?: string | null }).starts_on ?? (r.created_at as string)).slice(0, 10),
@@ -312,22 +312,24 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
       // Desde que se adjuntó la oferta o desde que se agregó la línea (lo
       // más reciente): una línea nueva no aparece en periodos pasados.
       const attached = attachedAt.get(offer.id) ?? todayIso()
-      since.set(d.id, d.added_at && d.added_at > attached ? d.added_at : attached)
+      since.set(d.id, minDate(d.added_at && d.added_at > attached ? d.added_at : attached, earliestRow.get(d.id), backfill && d.cadence === "monthly" ? focusDate : null))
     }
   }
   for (const d of customDeliverables) {
     lines.push({ key: d.id, offerId: null, offerName: null, customId: d.id, text: d.text, fullText: d.text, cadence: d.cadence, quantity: d.quantity })
-    since.set(d.id, d.created_at.slice(0, 10))
+    since.set(d.id, minDate(d.created_at.slice(0, 10), earliestRow.get(d.id), backfill && d.cadence === "monthly" ? focusDate : null))
   }
-  const offerStarts = Object.fromEntries(attachedAt)
-  if (lines.length === 0) return { rule, ruleIsDefault: isDefault, hasCycles, periods: [], lines, rows: [], offerStarts }
+  if (lines.length === 0) return { rule, ruleIsDefault: isDefault, hasCycles, periods: [], lines, rows: [], focusStart: null }
 
   const today = todayIso()
-  const earliest = [...since.values()].reduce((a, b) => (a < b ? a : b))
+  const earliest = minDate(...since.values(), focusDate)
   const allPeriods = computePeriods(rule, cycles ?? [], earliest, today, 6)
   const currentIdx = Math.max(0, allPeriods.findIndex((p) => p.start <= today && today <= p.end))
   const lastIdx = allPeriods.findIndex((p) => p.start <= today && today <= p.end) >= 0 ? currentIdx : allPeriods.length - 1
-  const visible = allPeriods.slice(Math.max(0, lastIdx - MAX_PERIODS + 1), lastIdx + 1)
+  const focusIdx = focusDate ? allPeriods.findIndex((p) => p.start <= focusDate && focusDate <= p.end) : -1
+  const focusStart = focusIdx >= 0 ? allPeriods[focusIdx].start : null
+  const windowStart = Math.max(0, lastIdx - MAX_PERIODS + 1)
+  const visible = allPeriods.slice(focusIdx >= 0 ? Math.min(windowStart, focusIdx) : windowStart, lastIdx + 1)
 
   const toUpsert: Record<string, unknown>[] = []
   const validStarts = new Map<string, Set<string>>()
@@ -428,7 +430,7 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
     periods: visible.map((p) => ({ ...p, isCurrent: p.start <= today && today <= p.end })),
     lines,
     rows,
-    offerStarts,
+    focusStart,
   }
 }
 

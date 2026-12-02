@@ -16,6 +16,9 @@ interface Props {
   canEdit: boolean
   // Miembros del proyecto (y admins) pueden reparar ciclos mal capturados.
   canRepair?: boolean
+  // Ciclo en el que está posicionada la página (?ciclo=…). Elegir otro mueve
+  // toda la página a ese ciclo: alcance del servicio, Creative Tracker y anuncios.
+  viewCycleId?: string | null
 }
 
 // Un color por ciclo (en orden cronológico) para distinguirlos en el
@@ -36,7 +39,11 @@ function fmtMoney(v: number | null) {
   return v === null ? "—" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`
 }
 
-export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair }: Props) {
+export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, viewCycleId = null }: Props) {
+  const router = useRouter()
+  const viewing = cycles.find((c) => c.id === viewCycleId) ?? null
+  const active = cycles.find((c) => c.is_active) ?? null
+  const goToCycle = (id: string) => router.push(`?ciclo=${id}`, { scroll: false })
   const [repairing, setRepairing] = useState(false)
   const today = new Date()
   const todayIso = isoDate(today.getFullYear(), today.getMonth(), today.getDate())
@@ -73,7 +80,13 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair }:
       <div className="px-5 py-4 border-b border-border flex items-start gap-3">
         <div className="flex-1">
           <h3 className="font-semibold text-sm text-foreground">Historial de Ciclos</h3>
-          <p className="text-xs text-muted-foreground">Últimos 12 meses. Pasa el cursor sobre un día para ver su ciclo.</p>
+          <p className="text-xs text-muted-foreground">Elige un ciclo con «Ver este ciclo» y toda la página se coloca en él: alcance del servicio, Creative Tracker y anuncios.</p>
+          {viewing && !viewing.is_active && (
+            <p className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-2.5 py-1 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              Viendo el ciclo <b className="font-semibold">{formatCycleRange(viewing.start_date, viewing.end_date)}</b>
+              {active && <button onClick={() => goToCycle(active.id)} className="font-semibold underline-offset-2 hover:underline">Volver al ciclo activo</button>}
+            </p>
+          )}
         </div>
         {canRepair && (
           <button onClick={() => setRepairing(true)} className="text-xs text-muted-foreground hover:text-foreground border border-border rounded-md px-2.5 py-1">
@@ -123,14 +136,15 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair }:
 
       <div className="border-t border-border divide-y divide-border">
         {[...ordered].reverse().map((cycle) => (
-          <CycleRow key={cycle.id} cycle={cycle} color={colorById.get(cycle.id)!} projectId={projectId} canEdit={canEdit} />
+          <CycleRow key={cycle.id} cycle={cycle} color={colorById.get(cycle.id)!} projectId={projectId} canEdit={canEdit}
+            isViewing={(viewing?.id ?? active?.id) === cycle.id} onView={() => goToCycle(cycle.id)} />
         ))}
       </div>
     </div>
   )
 }
 
-function CycleRow({ cycle, color, projectId, canEdit }: { cycle: PaidMediaCycle; color: string; projectId: string; canEdit: boolean }) {
+function CycleRow({ cycle, color, projectId, canEdit, isViewing, onView }: { cycle: PaidMediaCycle; color: string; projectId: string; canEdit: boolean; isViewing: boolean; onView: () => void }) {
   const router = useRouter()
   const [editing, setEditing] = useState(false)
   const [channels, setChannels] = useState<ChannelDraft[]>([])
@@ -163,7 +177,7 @@ function CycleRow({ cycle, color, projectId, canEdit }: { cycle: PaidMediaCycle;
   ]
 
   return (
-    <div className="px-5 py-3">
+    <div className={cn("px-5 py-3", isViewing && "bg-primary/[0.06]")}>
       <div className="flex items-center gap-3 flex-wrap">
         <button
           onClick={() => setOpen((v) => !v)}
@@ -177,6 +191,13 @@ function CycleRow({ cycle, color, projectId, canEdit }: { cycle: PaidMediaCycle;
         </button>
         {cycle.is_active && (
           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">Activo</span>
+        )}
+        {isViewing ? (
+          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary text-primary-foreground">Viendo este ciclo</span>
+        ) : (
+          <button onClick={onView} className="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-primary/40 text-primary hover:bg-primary/10">
+            Ver este ciclo
+          </button>
         )}
         {!cycle.is_active && cycle.review_pending && !cycle.next_cycle_id && (
           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">Repaso pendiente</span>

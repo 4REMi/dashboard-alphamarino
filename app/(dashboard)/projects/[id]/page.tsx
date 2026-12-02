@@ -254,11 +254,19 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
             juntas) según lo contratado en Servicios — no confundir con la
             sección "Entregables" de abajo, que es evidencia interna por
             tarea. Puramente interno: nada de esto se expone al cliente. ── */}
+        {/* ── Historial de ciclos (paid media): arriba, porque elegir un ciclo
+            coloca toda la página en él (?ciclo=…): alcance del servicio,
+            Creative Tracker, anuncios y campañas manuales. ── */}
+        {isPaidMedia && (cycles as PaidMediaCycle[]).length > 0 && (
+          <PaidMediaCycleHistory projectId={project.id} cycles={cycles as PaidMediaCycle[]} canEdit={isAdminOrSubadmin} canRepair={isAdminOrSubadmin || memberProfiles.some((m) => m.id === user!.id)} viewCycleId={viewCycle?.id ?? null} />
+        )}
+
         {canViewServiceDeliverables && (
           <ServiceDeliverablesCard
             projectId={project.id}
             canManage={isAdminOrSubadmin}
             canMark={isAdminOrSubadmin || canManageTasks}
+            focus={isPaidMedia && viewCycle ? { start: viewCycle.start_date, end: viewCycle.end_date, label: formatCycleRange(viewCycle.start_date, viewCycle.end_date), isActive: !!viewCycle.is_active } : null}
           />
         )}
 
@@ -457,9 +465,6 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
               </div>
             )}
 
-            {(cycles as PaidMediaCycle[]).length > 0 && (
-              <PaidMediaCycleHistory projectId={project.id} cycles={cycles as PaidMediaCycle[]} canEdit={isAdminOrSubadmin} canRepair={isAdminOrSubadmin || memberProfiles.some((m) => m.id === user!.id)} />
-            )}
 
             <div className="space-y-3">
               <h3 className="text-sm font-semibold">Configuración</h3>

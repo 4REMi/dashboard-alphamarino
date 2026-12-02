@@ -327,3 +327,12 @@ Se guarda en `sections.tablas` (`ReportTablesConfig` en `lib/reports/types.ts`,
 claves `canal|nombre` y texto del entregable); `visibleCampaigns` /
 `visibleDeliverables` lo aplican en la vista, el PDF y el DOCX, y
 `regenerateReport` lo conserva al reescribir o actualizar datos.
+
+## Historial de ciclos arriba y «Ver este ciclo» (2026-12-02)
+
+El **Historial de Ciclos** se movió al inicio del proyecto (antes de «Alcance del
+servicio», fuera del Hub Paid Media). Cada ciclo tiene **«Ver este ciclo»**: coloca
+toda la página en él (`?ciclo=…`): alcance del servicio (abre ese periodo), Creative
+Tracker, «Anuncios en Meta» y campañas manuales. El ciclo que se está viendo queda
+resaltado («Viendo este ciclo») y arriba aparece «Volver al ciclo activo». El
+Creative Tracker sigue al ciclo de la URL aunque antes se haya cambiado su selector.

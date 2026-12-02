@@ -206,12 +206,16 @@ como historial.
 
 **Catálogo por MCP (2026-11-12):** además de `oferta_entregables`, el chat puede editar los demás campos de la oferta (`editar_oferta`), duplicarla como variante, ordenarla, desarchivarla y vincular add-ons — ver "Catálogo de ofertas completo" en `mcp-server.md`. Editar nombre o precio de una oferta no toca los entregables ni los periodos de los proyectos que la tienen.
 
-**«Cuenta desde» por oferta (2026-12-02, migración 133 `project_service_offers.starts_on`):**
-cada etiqueta de oferta al pie de la tarjeta muestra «desde <fecha>». Por defecto es
-el día en que se adjuntó; admin/subadmin la pueden mover (`setServiceOfferStartDate`).
-Moverla hacia atrás vuelve a generar los periodos pasados de esa oferta para poder
-marcarlos (lo que ya estaba marcado se conserva: las filas se reutilizan por
-`project_id, deliverable_key, period_start`). Además, al volver a adjuntar una oferta
-que ya estuvo en el proyecto (quitada por error), `attachServiceOfferToProject`
-recupera su primer periodo como «Cuenta desde», así no se pierden los periodos
-pasados. Sin la migración, la fecha no se guarda (avisa) y adjuntar funciona como antes.
+**Ver y completar un periodo pasado (2026-12-02):** en proyectos de paid media, el
+**Historial de Ciclos** va arriba de esta tarjeta; «Ver este ciclo» coloca toda la
+página en ese ciclo (`?ciclo=…`) y esta tarjeta abre su periodo (`focus` →
+`getScopeOverview(…, { focusDate })`, aunque quede fuera de los 12 visibles). Lo que
+se marque ahí queda como «marcado después». Si ese periodo no tiene registrados
+entregables mensuales de una oferta (o personalizados) porque se agregaron después,
+aparece «Este periodo no tiene registrados N entregables de X» con el botón
+**«Registrarlos en este periodo»** (admin/subadmin; `backfill: true`). Una vez
+registrados, la línea cuenta desde su primer periodo con filas (historial), así que
+no se borran al volver al ciclo activo. El reporte del periodo toma estos
+entregables por fecha: «Actualizar datos» en el reporte los recoge.
+Al volver a adjuntar una oferta que ya estuvo en el proyecto, recupera su primer
+periodo (`project_service_offers.starts_on`, migración 133) y su historial.
