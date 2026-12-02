@@ -331,8 +331,14 @@ claves `canal|nombre` y texto del entregable); `visibleCampaigns` /
 ## Historial de ciclos arriba y «Ver este ciclo» (2026-12-02)
 
 El **Historial de Ciclos** se movió al inicio del proyecto (antes de «Alcance del
-servicio», fuera del Hub Paid Media). Cada ciclo tiene **«Ver este ciclo»**: coloca
-toda la página en él (`?ciclo=…`): alcance del servicio (abre ese periodo), Creative
-Tracker, «Anuncios en Meta» y campañas manuales. El ciclo que se está viendo queda
-resaltado («Viendo este ciclo») y arriba aparece «Volver al ciclo activo». El
+servicio», fuera del Hub Paid Media) y es **solo el calendario** (ya no hay lista de
+ciclos debajo). Pasar el cursor por los días de un ciclo lo resalta y abre su
+**menú**; un clic/toque lo deja fijo (Esc, clic fuera o desplazar lo cierran). El
+menú trae fechas y días, **«Ver este ciclo»** (coloca toda la página en él,
+`?ciclo=…`: alcance del servicio abre ese periodo, Creative Tracker, «Anuncios en
+Meta», campañas manuales), las métricas del resumen (inversión, ROAS, CPA,
+resultados y desglose por canal) y, para admin/subadmin, «Editar resumen» (ventana
+con el editor por canal) y «Hacer repaso» / «Corregir lo que pasó al siguiente
+ciclo». El ciclo que se está viendo queda con borde y arriba aparece «Volver al ciclo
+activo». Por teclado, el primer día de cada ciclo entra al orden de tabulación. El
 Creative Tracker sigue al ciclo de la URL aunque antes se haya cambiado su selector.
