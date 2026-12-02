@@ -1,16 +1,17 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Archive, Home as HomeIcon, Sparkles } from "lucide-react"
+import { Archive, FileText, Home as HomeIcon, Sparkles } from "lucide-react"
 import { Home } from "./home"
 import { ConceptView } from "./concept-view"
 import { History } from "./history"
+import { ReportsView } from "./reports-view"
 import { ReviewMode } from "./review-mode"
 import { Toast, TONE } from "./ui"
 import { usePortal } from "./use-portal"
 import type { Concepto, Entry, PortalData, Servicio } from "./types"
 
-type View = { name: "home" } | { name: "history" } | { name: "concept"; servicioId: string; conceptoId: string }
+type View = { name: "home" } | { name: "history" } | { name: "reports" } | { name: "concept"; servicioId: string; conceptoId: string }
 type ReviewState = { queue: string[]; start: number } | null
 
 /**
@@ -56,6 +57,7 @@ export function PortalApp({ data }: { data: PortalData }) {
     [data],
   )
   const hasHistory = data.servicios.some((s) => s.conceptos.some((c) => c.vigencia === "archivado"))
+  const hasReports = data.reportes.length > 0
   const navHome = view.name === "home"
 
   return (
@@ -93,6 +95,7 @@ export function PortalApp({ data }: { data: PortalData }) {
         <nav className="sticky top-[88px] hidden h-fit flex-col gap-5 lg:flex" aria-label="Secciones">
           <div className="flex flex-col gap-1">
             <NavItem active={navHome} onClick={() => go({ name: "home" })} icon={<HomeIcon className="h-4 w-4" />} label="Inicio" badge={totals.pend} />
+            {hasReports && <NavItem active={view.name === "reports"} onClick={() => go({ name: "reports" })} icon={<FileText className="h-4 w-4" />} label="Reportes" />}
             {hasHistory && <NavItem active={view.name === "history"} onClick={() => go({ name: "history" })} icon={<Archive className="h-4 w-4" />} label="Historial" />}
           </div>
           {activeServicios.map(({ s, activos }) => (
@@ -118,7 +121,8 @@ export function PortalApp({ data }: { data: PortalData }) {
         </nav>
 
         <main className="min-w-0">
-          {view.name === "home" && <Home data={data} portal={portal} onReview={openReview} openConcept={openConcept} />}
+          {view.name === "home" && <Home data={data} portal={portal} onReview={openReview} openConcept={openConcept} onReports={() => go({ name: "reports" })} />}
+          {view.name === "reports" && <ReportsView data={data} />}
           {view.name === "history" && <History data={data} openConcept={openConcept} />}
           {view.name === "concept" && servicio && concepto && (
             <ConceptView key={concepto.id} servicio={servicio} concepto={concepto} portal={portal} onBack={() => go({ name: "home" })} onReview={openReview} />
@@ -132,8 +136,9 @@ export function PortalApp({ data }: { data: PortalData }) {
       {/* Navegación inferior (celular) */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-p-line bg-p-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden" aria-label="Secciones">
         <div className="mx-auto flex max-w-md items-stretch justify-around px-2">
-          <TabItem active={view.name !== "history"} onClick={() => go({ name: "home" })} icon={<HomeIcon className="h-5 w-5" />} label="Inicio" />
+          <TabItem active={view.name !== "history" && view.name !== "reports"} onClick={() => go({ name: "home" })} icon={<HomeIcon className="h-5 w-5" />} label="Inicio" />
           <TabItem active={false} onClick={() => openReview(portal.pending)} icon={<Sparkles className="h-5 w-5" />} label="Revisar" badge={totals.pend} disabled={totals.pend === 0} />
+          {hasReports && <TabItem active={view.name === "reports"} onClick={() => go({ name: "reports" })} icon={<FileText className="h-5 w-5" />} label="Reportes" />}
           {hasHistory && <TabItem active={view.name === "history"} onClick={() => go({ name: "history" })} icon={<Archive className="h-5 w-5" />} label="Historial" />}
         </div>
       </nav>

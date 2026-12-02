@@ -199,7 +199,7 @@ llamada con el cliente, inbox, calidad de leads).
 - **Salidas**: DOCX con el diseño del script canónico (`lib/reports/docx.ts`,
   `/api/reports/[id]/docx`) y PDF desde `/print/report/[id]` (mismo diseño, con
   miniaturas). Estado Borrador / Entregado.
-- Pendiente: publicarlo en el portal del cliente (sección Reportes).
+- **Portal del cliente (2026-12-02):** "Entregar al cliente" (antes "Marcar entregado", `status = delivered`) lo publica en la sección **Reportes** del portal `/share/concepts/[projectId]`: el cliente lo ve (`/share/concepts/[projectId]/reportes/[reportId]`, para guardar como PDF) y baja el Word (`/api/share/reports/[id]/docx?p=[projectId]`). Solo salen reportes **entregados** del proyecto del enlace (`lib/reports/public.ts`); un borrador nunca. "Volver a borrador" lo retira del portal. Las notas internas (`notes`) no se muestran, solo la narrativa y los números del documento. Los reportes que ya estaban "Entregado" se vuelven visibles al desplegar esto.
 
 ## Reparar ciclos mal capturados
 

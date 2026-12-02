@@ -71,7 +71,15 @@ export function ReportEditor({ initial }: { initial: PaidMediaReport }) {
       setReport(r); setSections(r.sections); setDirty(false)
     })
   }
-  const toggleDelivered = () => run("Guardando…", async () => {
+  const toggleDelivered = () => {
+    const delivering = report.status !== "delivered"
+    const msg = delivering
+      ? "Al marcarlo como entregado, el cliente lo verá en su portal (con PDF y Word). ¿Continuar?"
+      : "Al volverlo a borrador, el cliente dejará de verlo en su portal. ¿Continuar?"
+    if (!confirm(msg)) return
+    return deliver()
+  }
+  const deliver = () => run("Guardando…", async () => {
     if (dirty) await saveReportSections(report.id, sections, notes)
     const next = report.status !== "delivered"
     await setReportDelivered(report.id, next)
@@ -115,7 +123,7 @@ export function ReportEditor({ initial }: { initial: PaidMediaReport }) {
         <button onClick={save} disabled={!dirty || !!busy} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-medium disabled:opacity-50">{dirty ? "Guardar" : "Guardado"}</button>
         <a href={`/api/reports/${report.id}/docx`} className="h-8 px-3 rounded-md border border-border text-xs inline-flex items-center gap-1.5 hover:bg-muted"><Download className="w-3.5 h-3.5" />DOCX</a>
         <a href={`/print/report/${report.id}`} target="_blank" rel="noopener noreferrer" onClick={() => { if (dirty) save() }} className="h-8 px-3 rounded-md border border-border text-xs inline-flex items-center gap-1.5 hover:bg-muted"><Printer className="w-3.5 h-3.5" />PDF</a>
-        <button onClick={toggleDelivered} disabled={!!busy} className="h-8 px-3 rounded-md border border-border text-xs inline-flex items-center gap-1.5 hover:bg-muted"><Check className="w-3.5 h-3.5" />{report.status === "delivered" ? "Volver a borrador" : "Marcar entregado"}</button>
+        <button onClick={toggleDelivered} disabled={!!busy} title={report.status === "delivered" ? "Visible para el cliente en su portal" : "Lo publica en el portal del cliente"} className="h-8 px-3 rounded-md border border-border text-xs inline-flex items-center gap-1.5 hover:bg-muted"><Check className="w-3.5 h-3.5" />{report.status === "delivered" ? "Volver a borrador" : "Entregar al cliente"}</button>
         <button onClick={remove} className="p-1.5 text-muted-foreground hover:text-destructive" title="Eliminar reporte"><Trash2 className="w-4 h-4" /></button>
       </header>
       {error && <p className="px-6 py-2 text-sm text-red-600 bg-red-50 dark:bg-red-950/30">{error}</p>}

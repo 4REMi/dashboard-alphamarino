@@ -53,20 +53,23 @@ export interface Servicio {
   conceptos: Concepto[]
 }
 
+export interface ReporteEntregado {
+  id:         string
+  titulo:     string
+  periodo:    string
+  entregadoEn: string | null
+}
+
 export interface PortalData {
+  projectId:        string
   clienteNombre:    string
   logoUrl:          string | null
   cicloActualLabel: string | null
   diasRestantes:    number | null
-  metricas: {
-    inversion: number
-    resultados: number
-    resultadoLabel: string
-    costoPorResultado: number | null
-    impresiones: number
-    clics: number
-    moneda: string | null
-  } | null
+  // Solo lo que el cliente necesita saber: cuánto se ha invertido en el ciclo.
+  metricas: { inversion: number; moneda: string | null } | null
+  // Reportes de paid media que el equipo marcó como "Entregado".
+  reportes:         ReporteEntregado[]
   ciclosResumen: Record<string, { inversion: number | null; resultados: number | null; roas: number | null; cpa: number | null; inicio: string }>
   servicios:        Servicio[]
 }

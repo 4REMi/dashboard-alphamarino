@@ -16,9 +16,6 @@ export const FUNNEL_STYLE: Record<string, string> = {
   BOF: "bg-emerald-50 text-emerald-800",
 }
 
-const SINGULAR: Record<string, string> = { Conversaciones: "conversación", Leads: "lead", Compras: "compra", Clics: "clic", Registros: "registro", Resultados: "resultado" }
-export const singular = (label: string) => SINGULAR[label] ?? "resultado"
-
 export const money = (v: number, cur: string | null) =>
   `$${v.toLocaleString("en-US", { maximumFractionDigits: v < 100 ? 2 : 0 })}${cur ? ` ${cur}` : ""}`
 

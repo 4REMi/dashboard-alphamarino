@@ -1,16 +1,18 @@
 "use client"
 
-import { ArrowRight, CalendarDays, CheckCircle2 } from "lucide-react"
-import { Thumb, StatusBar, TONE, Clamp, money, singular, plural } from "./ui"
+import { ArrowRight, CalendarDays, CheckCircle2, FileText, Wallet } from "lucide-react"
+import { ReportRow } from "./reports-view"
+import { Thumb, StatusBar, TONE, Clamp, money, plural } from "./ui"
 import type { Portal } from "./use-portal"
 import type { Concepto, Entry, PortalData, Servicio } from "./types"
 
 /** Portada: lo primero que ve el cliente es qué le toca hacer hoy. */
-export function Home({ data, portal, onReview, openConcept }: {
+export function Home({ data, portal, onReview, openConcept, onReports }: {
   data: PortalData
   portal: Portal
   onReview: (entries: Entry[], startId?: string) => void
   openConcept: (s: Servicio, c: Concepto) => void
+  onReports: () => void
 }) {
   const { pending, changes, approved, totals, getFeedback } = portal
   const m = data.metricas
@@ -98,17 +100,27 @@ export function Home({ data, portal, onReview, openConcept }: {
         </section>
       )}
 
-      {/* ── Métricas ──────────────────────────────────────── */}
-      {m && (
-        <section>
-          <SectionTitle title="Resultados del ciclo" note="Meta Ads · en lo que va del ciclo" />
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Stat label={m.resultadoLabel} value={m.resultados.toLocaleString("en-US", { maximumFractionDigits: 0 })} hero className="col-span-2 lg:col-span-1" />
-            <Stat label="Inversión" value={money(m.inversion, m.moneda)} />
-            <Stat label={`Costo por ${singular(m.resultadoLabel)}`} value={m.costoPorResultado !== null ? money(m.costoPorResultado, m.moneda) : "—"} />
-            <Stat label="Impresiones" value={m.impresiones.toLocaleString("en-US")} />
-            <Stat label="Clics al enlace" value={m.clics.toLocaleString("en-US")} />
-          </div>
+      {/* ── Inversión y reportes ──────────────────────────── */}
+      {(m || data.reportes.length > 0) && (
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          {m && (
+            <div className="flex flex-col justify-between rounded-3xl border border-p-line bg-p-surface p-6">
+              <p className="flex items-center gap-2 text-[12px] font-medium text-p-mute"><Wallet className="h-4 w-4" /> Inversión publicitaria del ciclo</p>
+              <p className="mt-4 break-words text-[30px] font-semibold leading-none tracking-tight tabular-nums text-p-ink sm:text-[44px]" style={{ fontFamily: "var(--font-heading)" }}>{money(m.inversion, m.moneda)}</p>
+              <p className="mt-3 text-[12px] text-p-faint">Meta Ads{data.cicloActualLabel ? ` · ${data.cicloActualLabel}` : ""} · en lo que va del ciclo</p>
+            </div>
+          )}
+          {data.reportes.length > 0 && (
+            <div className={`rounded-3xl border border-p-line bg-p-surface p-6 ${m ? "" : "lg:col-span-2"}`}>
+              <div className="flex items-center justify-between">
+                <p className="flex items-center gap-2 text-[12px] font-medium text-p-mute"><FileText className="h-4 w-4" /> Reportes</p>
+                {data.reportes.length > 3 && <button onClick={onReports} className="text-[12px] font-semibold text-p-accent hover:underline">Ver todos ({data.reportes.length})</button>}
+              </div>
+              <ul className="mt-3 divide-y divide-p-line">
+                {data.reportes.slice(0, 3).map((r) => <ReportRow key={r.id} r={r} projectId={data.projectId} />)}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
@@ -169,15 +181,6 @@ function SectionTitle({ title, count, note, tone }: { title: string; count?: num
       <h2 className="text-[15px] font-semibold tracking-tight text-p-ink">{title}</h2>
       {count !== undefined && <span className="text-[12.5px] font-semibold tabular-nums text-p-mute">{count}</span>}
       {note && <span className="hidden truncate text-[11.5px] text-p-faint sm:block">{note}</span>}
-    </div>
-  )
-}
-
-function Stat({ label, value, hero, className = "" }: { label: string; value: string; hero?: boolean; className?: string }) {
-  return (
-    <div className={`rounded-2xl border px-4 py-3.5 ${hero ? "border-p-accent/20 bg-p-accent-soft" : "border-p-line bg-p-surface"} ${className}`}>
-      <p className="text-[11px] font-medium text-p-mute">{label}</p>
-      <p className={`mt-0.5 font-semibold tabular-nums tracking-tight text-p-ink ${hero ? "text-[26px] text-p-accent" : "text-[19px]"}`}>{value}</p>
     </div>
   )
 }

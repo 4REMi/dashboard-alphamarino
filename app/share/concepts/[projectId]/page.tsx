@@ -16,21 +16,11 @@ const FUNNEL_LABELS: Record<string, string> = {
   BOF: "Audiencia caliente",
 }
 
-function resultLabel(type: string | null): string {
-  if (!type) return "Resultados"
-  if (type.includes("messaging")) return "Conversaciones"
-  if (type.includes("lead")) return "Leads"
-  if (type.includes("purchase")) return "Compras"
-  if (type.includes("link_click")) return "Clics"
-  if (type.includes("registration")) return "Registros"
-  return "Resultados"
-}
-
 export default async function ShareConceptsPage({ params }: Props) {
   const { projectId } = await params
   const supabase = createAdminClient()
 
-  const [projectRes, conceptsRes, assetsRes, settingsRes, scriptsRes, cyclesRes] = await Promise.all([
+  const [projectRes, conceptsRes, assetsRes, settingsRes, scriptsRes, cyclesRes, reportsRes] = await Promise.all([
     supabase
       .from("projects")
       .select(`name, brand_brain_id, customer:customers(name, company),
@@ -66,6 +56,14 @@ export default async function ShareConceptsPage({ params }: Props) {
       .from("paid_media_cycles")
       .select("id, start_date, end_date, is_active, real_spend, real_results, roas_real, cpa_real")
       .eq("project_id", projectId),
+    // Solo reportes que el equipo marcó como entregados (nunca borradores).
+    supabase
+      .from("paid_media_reports")
+      .select("id, title, start_date, end_date, delivered_at")
+      .eq("project_id", projectId)
+      .eq("status", "delivered")
+      .order("delivered_at", { ascending: false, nullsFirst: false })
+      .limit(50),
   ])
 
   if (projectRes.error || !projectRes.data) notFound()
@@ -243,36 +241,35 @@ export default async function ShareConceptsPage({ params }: Props) {
       : []),
   ].filter((s) => s.conceptos.length > 0)
 
-  // Métricas del ciclo actual en Meta (el cliente sí las ve).
+  // Inversión del ciclo actual en Meta (lo único que el cliente ve de métricas).
   let metricas: PortalData["metricas"] = null
   if (activeCycle) {
     const [{ data: stats }, { data: integ }] = await Promise.all([
-      supabase.from("meta_ad_daily_stats").select("spend, results, results_type, impressions, link_clicks").eq("project_id", projectId).eq("cycle_id", activeCycle.id).range(0, 19999),
+      supabase.from("meta_ad_daily_stats").select("spend").eq("project_id", projectId).eq("cycle_id", activeCycle.id).range(0, 19999),
       supabase.from("project_integrations").select("currency").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
     ])
     if (stats?.length) {
-      const sum = (k: "spend" | "results" | "impressions" | "link_clicks") => stats.reduce((n, r) => n + Number(r[k] ?? 0), 0)
-      const spend = sum("spend"), results = sum("results")
-      const type = stats.find((r) => r.results_type)?.results_type ?? null
       metricas = {
-        inversion: spend,
-        resultados: results,
-        resultadoLabel: resultLabel(type),
-        costoPorResultado: results > 0 ? spend / results : null,
-        impresiones: sum("impressions"),
-        clics: sum("link_clicks"),
+        inversion: stats.reduce((n, r) => n + Number(r.spend ?? 0), 0),
         moneda: (integ?.currency as string | null) ?? null,
       }
     }
   }
 
+  const reportes: PortalData["reportes"] = (reportsRes.error ? [] : reportsRes.data ?? []).map((r) => {
+    const periodo = formatCycleRange(r.start_date as string, r.end_date as string)
+    return { id: r.id as string, titulo: (r.title as string | null) || `Reporte ${periodo}`, periodo, entregadoEn: (r.delivered_at as string | null) ?? null }
+  })
+
   const today = new Date().toISOString().slice(0, 10)
   const data: PortalData = {
+    projectId,
     clienteNombre: clientName ?? projectName,
     logoUrl,
     cicloActualLabel: activeCycle ? formatCycleRange(activeCycle.start_date, activeCycle.end_date) : null,
     diasRestantes: activeCycle ? Math.max(0, Math.round((Date.parse(activeCycle.end_date) - Date.parse(today)) / 86_400_000)) : null,
     metricas,
+    reportes,
     // Resumen manual (multicanal) de cada ciclo pasado, por etiqueta.
     ciclosResumen: Object.fromEntries(cycles.filter((c) => !c.is_active).map((c) => [formatCycleRange(c.start_date, c.end_date), {
       inversion: c.real_spend as number | null, resultados: c.real_results as number | null,
