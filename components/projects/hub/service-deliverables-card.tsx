@@ -228,8 +228,10 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark }: Props
                   if (!confirm(`¿Quitar "${o.name}" del proyecto? El historial ya registrado se conserva.`)) return
                   startTransition(async () => { await detachServiceOfferFromProject(projectId, o.id); refresh() })
                 }}
-                title="Quitar del proyecto"
-                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-opacity"
+                title="Quitar esta oferta del proyecto"
+                aria-label={`Quitar ${o.name} del proyecto`}
+                // Siempre visible: antes solo aparecía al pasar el mouse y no se encontraba (ni existía en pantallas táctiles).
+                className="rounded-full p-0.5 text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive transition-colors"
               ><X className="w-3 h-3" /></button>
             </span>
           ))}

@@ -88,7 +88,7 @@ nunca se expone fuera del dashboard. Es control interno del equipo, punto.
   sobre-entrega de una línea tape lo que falta en otra.
 - **Escala**: grupos plegables "Por periodo" / "Arranque" / "Continuo"; lo pendiente
   arriba y lo completo colapsado; acciones (sumar, editar, eliminar) solo al hover;
-  ofertas como chips al pie (la × aparece al hover).
+  ofertas como chips al pie, cada una con su × siempre visible para quitarla del proyecto (antes solo aparecía al hover).
 - Al cambiar la regla, las filas en 0 que ya no caen en la cuadrícula se borran y se
   regeneran; las que tienen algo marcado se conservan en la base.
 
