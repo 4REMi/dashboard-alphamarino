@@ -59,7 +59,7 @@ export function ConceptView({ servicio, concepto, portal, onBack, onReview }: {
         <Banner icon="♾️" tone="bg-p-amber-soft border-p-amber-line text-p-amber"><b>Concepto Evergreen</b> — validado con resultados; se mantiene activo mes a mes.</Banner>
       )}
 
-      <div className="grid items-start gap-7 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid items-start gap-7 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-6">
           {/* Flujo guion → pieza */}
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
@@ -71,7 +71,7 @@ export function ConceptView({ servicio, concepto, portal, onBack, onReview }: {
 
           {pend.length > 0 && !readonly && (
             <Group st="pendiente" count={pend.length} action={pend.length > 1 ? { label: `Revisar las ${pend.length} de corrido`, onClick: () => onReview(pend.map(entryOf)) } : undefined}>
-              <div className="grid gap-4 2xl:grid-cols-2">
+              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
                 {pend.map((p) => (
                   <PieceCard key={p.id} pieza={p} status="pendiente" feedback={null} readonly={false}
                     onApprove={() => decide(p, "aprobada")} onChanges={(t) => decide(p, "cambios", t)} />

@@ -116,7 +116,7 @@ export function Home({ data, portal, onReview, openConcept }: {
       {changes.length > 0 && (
         <section>
           <SectionTitle title="El equipo está ajustando" count={changes.length} tone="cambios" />
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr))]">
             {changes.map((e) => {
               const fb = getFeedback(e.pieza)
               return (
@@ -138,7 +138,7 @@ export function Home({ data, portal, onReview, openConcept }: {
       {activos.length > 0 && (
         <section>
           <SectionTitle title="Conceptos del ciclo" count={activos.length} note="Cada concepto es una idea publicitaria distinta que estamos probando" />
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]">
             {activos.map(({ s, c }) => <ConceptCard key={c.id} s={s} c={c} portal={portal} onOpen={() => openConcept(s, c)} />)}
           </div>
         </section>

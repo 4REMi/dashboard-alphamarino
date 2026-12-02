@@ -62,7 +62,7 @@ export function PortalApp({ data }: { data: PortalData }) {
     <div className="min-h-dvh bg-p-bg font-sans text-p-ink antialiased [color-scheme:light]">
       {/* Barra superior */}
       <header className="sticky top-0 z-30 border-b border-p-line bg-p-bg/85 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1320px] items-center gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-3 px-4 sm:px-6">
           <button onClick={() => go({ name: "home" })} className="flex min-w-0 items-center gap-2.5" aria-label="Ir al inicio">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-p-navy text-[12px] font-bold text-white">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -88,7 +88,7 @@ export function PortalApp({ data }: { data: PortalData }) {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-[1320px] gap-8 px-4 pb-28 pt-6 sm:px-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:pb-16 lg:pt-8">
+      <div className="mx-auto grid max-w-[1680px] gap-8 px-4 pb-28 pt-6 sm:px-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:pb-16 lg:pt-8">
         {/* Navegación lateral (escritorio) */}
         <nav className="sticky top-[88px] hidden h-fit flex-col gap-5 lg:flex" aria-label="Secciones">
           <div className="flex flex-col gap-1">

@@ -16,7 +16,7 @@ export function PieceViewer({ pieza, height = "min(64dvh, 620px)" }: { pieza: Pi
 
   if (pieza.tipo === "guion") {
     return (
-      <div className="mx-auto w-full max-w-xl rounded-3xl bg-p-surface p-5 shadow-[0_10px_40px_rgba(14,27,61,0.12)] sm:p-7" style={{ maxHeight: height, overflowY: "auto" }}>
+      <div className="mx-auto w-full max-w-2xl rounded-3xl bg-p-surface p-5 shadow-[0_10px_40px_rgba(14,27,61,0.12)] sm:p-7" style={{ maxHeight: height, overflowY: "auto" }}>
         <p className="mb-4 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-faint">Guion · voz en off</p>
         <ol className="flex flex-col gap-4">
           {pieza.guion?.map((l) => (
