@@ -2,7 +2,8 @@ import { notFound } from "next/navigation"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { ANGLE_GUIDE, AWARENESS_LABELS } from "@/lib/constants/creatives"
 import { PortalApp } from "@/components/share/portal/portal-app"
-import type { PortalData, Servicio, Concepto, Pieza } from "@/components/share/portal/types"
+import type { PortalData, Servicio, Concepto, Pieza, Referencia } from "@/components/share/portal/types"
+import { resolveSavedAdMedia } from "@/lib/ad-lab/saved-ad-media"
 import type { AdCloneLine } from "@/lib/types"
 import { formatCycleRange } from "@/lib/utils"
 
@@ -48,7 +49,7 @@ export default async function ShareConceptsPage({ params }: Props) {
       .maybeSingle(),
     supabase
       .from("creative_briefs")
-      .select("id, concept_id, title, adapted_script, script_reviews, script_titles, created_at")
+      .select("id, concept_id, title, adapted_script, script_reviews, script_titles, created_at, attached_ad_ids, share_token")
       .eq("project_id", projectId)
       .not("adapted_script", "is", null)
       .order("created_at", { ascending: true }),
@@ -95,6 +96,48 @@ export default async function ShareConceptsPage({ params }: Props) {
   const concepts   = conceptsRes.data ?? []
   const assets     = assetsRes.data ?? []
   const briefsData = scriptsRes.data ?? []
+
+  // «Referencias en el panel» (ajuste del proyecto, migración 131). Se lee aparte y
+  // tolerando error: si la columna aún no existe, el portal sigue igual, sin referencias.
+  // Apagado, no se manda nada de esto al navegador (no basta con esconderlo).
+  const { data: portalCfg } = await supabase.from("projects").select("client_portal_show_references").eq("id", projectId).maybeSingle()
+  const showRefs = !!(portalCfg as { client_portal_show_references?: boolean } | null)?.client_portal_show_references
+  const refById = new Map<string, Omit<Referencia, "rol">>()
+  if (showRefs) {
+    const adIds = [...new Set(briefsData.flatMap((b) => (b.attached_ad_ids as string[] | null) ?? []))]
+    if (adIds.length > 0) {
+      const { data: ads } = await supabase
+        .from("saved_ads")
+        .select("id, format, cached_image_url, image_url, cached_video_url, video_url, ad_snapshot")
+        .in("id", adIds)
+      for (const ad of ads ?? []) {
+        const m = resolveSavedAdMedia(ad)
+        refById.set(ad.id as string, {
+          id: ad.id as string,
+          tipo: m.isVideo ? "video" : "imagen",
+          thumbUrl: m.thumbUrl,
+          // Solo la copia propia en Storage: la URL original de Meta caduca y dejaría un botón roto.
+          playUrl: m.isVideo ? ((ad.cached_video_url as string | null) || null) : null,
+          fullUrl: !m.isVideo ? ((ad.cached_image_url as string | null) || null) : null,
+        })
+      }
+    }
+  }
+  const briefMeta = new Map(briefsData.map((b) => [b.id as string, { ads: (b.attached_ad_ids as string[] | null) ?? [], token: (b.share_token as string | null) ?? null }]))
+  // Referencias de UN guion: el anuncio que se tropicalizó (o todos los videos del
+  // brief si es un guion antiguo de un solo bloque) + las imágenes de formato del brief.
+  function refsFor(briefId: string, scriptKey: string): Pick<Pieza, "referencias" | "briefUrl"> {
+    const meta = briefMeta.get(briefId)
+    if (!meta) return { referencias: [], briefUrl: null }
+    const all = meta.ads.map((id) => refById.get(id)).filter((r): r is Omit<Referencia, "rol"> => !!r)
+    const videos = all.filter((r) => r.tipo === "video")
+    const main = scriptKey === "_single" ? videos : videos.filter((r) => r.id === scriptKey)
+    const formatos = all.filter((r) => r.tipo === "imagen")
+    return {
+      referencias: [...main.map((r) => ({ ...r, rol: "guion" as const })), ...formatos.map((r) => ({ ...r, rol: "formato" as const }))],
+      briefUrl: meta.token ? `/share/brief/${meta.token}` : null,
+    }
+  }
 
   // Brand lines ("servicios") — vienen embebidas en el fetch de projects
   // de arriba (nested select vía brand_brain), sin round-trip extra.
@@ -168,6 +211,7 @@ export default async function ShareConceptsPage({ params }: Props) {
         client_status: s.client_status,
         client_feedback: s.client_feedback,
         createdAt: s.createdAt,
+        ...(showRefs ? refsFor(s.briefId, s.scriptKey) : {}),
       })),
       ...conceptAssets.map((a, i): Pieza => {
         const isVideo = a.file_type === "video" || /video/i.test(a.format ?? "")

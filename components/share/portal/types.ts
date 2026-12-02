@@ -21,6 +21,22 @@ export interface Pieza {
   nuevaVersion?:   boolean
   // Carrusel: todas sus imágenes en orden.
   carouselUrls?:   string[] | null
+  // Solo guiones, y solo si el proyecto tiene encendido "Referencias en el
+  // panel": los anuncios de referencia de su brief y el enlace al brief.
+  referencias?:    Referencia[]
+  briefUrl?:       string | null
+}
+
+export interface Referencia {
+  id:       string
+  tipo:     "video" | "imagen"
+  // "guion" = el anuncio que se tropicalizó en este guion; "formato" = imagen
+  // de referencia del mismo brief (sin guion propio).
+  rol:      "guion" | "formato"
+  thumbUrl: string | null
+  // Solo copias propias en Storage (no caducan). Sin ellas la miniatura no se puede abrir.
+  playUrl:  string | null
+  fullUrl:  string | null
 }
 
 export interface Concepto {

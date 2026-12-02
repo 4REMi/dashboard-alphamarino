@@ -1,7 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react"
+import { ArrowDown } from "lucide-react"
+import { StoryCarousel, type StorySlide } from "@/components/share/story-carousel"
 import type { BriefBrandLine } from "@/lib/actions/creatives"
 
 export interface BriefConcept {
@@ -20,12 +20,6 @@ export interface BriefBrain {
   usps?: string[] | null
 }
 
-interface Slide {
-  key: string
-  label: string
-  bg: string
-  body: React.ReactNode
-}
 
 // Letra grande para frases cortas; baja un poco con textos largos para que quepan sin recorrer.
 const big = (t: string) =>
@@ -43,11 +37,7 @@ export function BriefStory({ concept, line, brain, brandLogoUrl }: {
   brain: BriefBrain | null
   brandLogoUrl: string | null
 }) {
-  const scroller = useRef<HTMLDivElement>(null)
-  const [idx, setIdx] = useState(0)
-  const target = useRef(0) // a dónde va (o dónde está) el carrusel; evita perder pulsaciones mientras anima
-
-  const slides: Slide[] = []
+  const slides: StorySlide[] = []
   if (concept?.target_persona) slides.push({ key: "persona", label: "A quién le hablamos", bg: "linear-gradient(135deg,#0e1b3d,#1b2f6b)", body: <p className={big(concept.target_persona)}>{concept.target_persona}</p> })
   if (concept?.pain_point) slides.push({ key: "dolor", label: "Lo que le duele", bg: "linear-gradient(135deg,#3a0f18,#8a2433)", body: <p className={big(concept.pain_point)}>{concept.pain_point}</p> })
   if (concept?.transformation) slides.push({ key: "transformacion", label: "A dónde queremos llevarlo", bg: "linear-gradient(135deg,#052e24,#0b7a55)", body: <p className={big(concept.transformation)}>{concept.transformation}</p> })
@@ -89,87 +79,5 @@ export function BriefStory({ concept, line, brain, brandLogoUrl }: {
     })
   }
 
-  const total = slides.length
-
-  const goTo = useCallback((i: number) => {
-    const el = scroller.current
-    if (!el) return
-    const next = Math.max(0, Math.min(total - 1, i))
-    target.current = next
-    el.scrollTo({ left: next * el.clientWidth, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
-  }, [total])
-
-  // El índice sale de la posición real del scroll (así funciona igual con dedo, trackpad o botones).
-  useEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    let raf = 0
-    let settle: ReturnType<typeof setTimeout>
-    const onScroll = () => {
-      cancelAnimationFrame(raf)
-      raf = requestAnimationFrame(() => setIdx(Math.round(el.scrollLeft / Math.max(1, el.clientWidth))))
-      // Cuando deja de moverse (también si el usuario deslizó con el dedo), el destino es donde quedó.
-      clearTimeout(settle)
-      settle = setTimeout(() => { target.current = Math.round(el.scrollLeft / Math.max(1, el.clientWidth)) }, 140)
-    }
-    el.addEventListener("scroll", onScroll, { passive: true })
-    return () => { el.removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); clearTimeout(settle) }
-  }, [])
-
-  if (total === 0) return null
-
-  return (
-    <section aria-roledescription="carrusel" aria-label="Para quién es este video">
-      <div className="mb-3 flex items-baseline gap-3">
-        <h2 className="text-[15px] font-semibold tracking-tight text-p-ink">Para quién es este video</h2>
-        <span className="ml-auto text-[12px] tabular-nums text-p-faint">{idx + 1} de {total}</span>
-      </div>
-
-      <div
-        data-story
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); goTo(target.current + 1) }
-          if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); goTo(target.current - 1) }
-        }}
-        className="group relative overflow-hidden rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-p-accent focus-visible:ring-offset-2"
-      >
-        {/* Progreso */}
-        <div className="absolute inset-x-0 top-0 z-10 flex gap-1.5 px-5 pt-4 sm:px-8" role="tablist" aria-label="Capítulos">
-          {slides.map((s, i) => (
-            <button key={s.key} type="button" role="tab" aria-selected={i === idx} aria-label={s.label} onClick={() => goTo(i)} className="group/seg flex-1 py-2">
-              <span className={`block h-1 rounded-full transition-colors duration-300 ${i <= idx ? "bg-white" : "bg-white/30 group-hover/seg:bg-white/50"}`} />
-            </button>
-          ))}
-        </div>
-
-        <div ref={scroller} className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {slides.map((s, i) => (
-            <article
-              key={s.key}
-              aria-roledescription="diapositiva"
-              aria-label={`${i + 1} de ${total}: ${s.label}`}
-              className="flex h-[min(540px,74dvh)] w-full shrink-0 snap-center flex-col overflow-y-auto px-7 pb-8 pt-14 text-white sm:h-[440px] sm:px-20"
-              style={{ background: s.bg }}
-            >
-              <div className="my-auto flex flex-col gap-5">
-                <p className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-white/65">{s.label}</p>
-                {s.body}
-              </div>
-            </article>
-          ))}
-        </div>
-
-        {/* Flechas (escritorio) */}
-        <button type="button" onClick={() => goTo(target.current - 1)} disabled={idx === 0} aria-label="Anterior"
-          className="absolute left-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-sm transition hover:bg-white/25 disabled:opacity-0 sm:flex">
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <button type="button" onClick={() => goTo(target.current + 1)} disabled={idx === total - 1} aria-label="Siguiente"
-          className="absolute right-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-sm transition hover:bg-white/25 disabled:opacity-0 sm:flex">
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
-    </section>
-  )
+  return <StoryCarousel title="Para quién es este video" slides={slides} size="lg" />
 }

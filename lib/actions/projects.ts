@@ -1817,3 +1817,22 @@ export async function deleteLogEntry(entryId: string, projectId: string) {
   if (error) throw error
   revalidatePath(`/projects/${projectId}`)
 }
+
+// «Referencias en el panel» (migración 131): muestra al cliente, junto a cada
+// guion, las miniaturas de los anuncios de referencia de su brief y el enlace al
+// brief completo. Por proyecto; solo admin/subadmin. Devuelve el error como dato
+// para que el interruptor pueda revertirse y explicarlo.
+export async function setClientPortalReferences(projectId: string, enabled: boolean): Promise<{ error?: string }> {
+  await requireRole(["admin", "subadmin"])
+  const supabase = await createClient()
+  const { error } = await supabase
+    .from("projects")
+    .update({ client_portal_show_references: enabled })
+    .eq("id", projectId)
+  if (error) {
+    return { error: error.message.includes("client_portal_show_references") ? "Falta correr la migración 131 en Supabase." : "No se pudo guardar el ajuste." }
+  }
+  revalidatePath(`/projects/${projectId}`)
+  revalidatePath(`/share/concepts/${projectId}`)
+  return {}
+}

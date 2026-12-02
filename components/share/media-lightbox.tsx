@@ -20,7 +20,11 @@ export function MediaLightbox({ tipo, src, titulo, onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[rgba(15,23,42,0.85)] backdrop-blur-sm"
+      data-lightbox
+      role="dialog"
+      aria-modal="true"
+      aria-label={titulo}
+      className="fixed inset-0 z-[80] flex items-center justify-center p-6 bg-[rgba(15,23,42,0.85)] backdrop-blur-sm"
       onClick={onClose}
     >
       <button

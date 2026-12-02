@@ -1,14 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Archive, FileText, Home as HomeIcon, Sparkles } from "lucide-react"
+import { Archive, CircleCheck, Eye, FileText, Home as HomeIcon, Pencil, Sparkles } from "lucide-react"
 import { BrandMark } from "./brand-mark"
 import { Home } from "./home"
 import { ConceptView } from "./concept-view"
 import { History } from "./history"
 import { ReportsView } from "./reports-view"
 import { ReviewMode } from "./review-mode"
-import { Toast, TONE } from "./ui"
+import { Toast } from "./ui"
 import { usePortal } from "./use-portal"
 import type { Concepto, Entry, PortalData, Servicio } from "./types"
 
@@ -100,12 +100,11 @@ export function PortalApp({ data }: { data: PortalData }) {
               </p>
               {activos.map((c) => {
                 const k = portal.countsOf(c.piezas)
-                const dot = k.pend > 0 ? TONE.pendiente.dot : k.cam > 0 ? TONE.cambios.dot : k.total > 0 ? TONE.aprobada.dot : "bg-p-line"
                 const selected = concepto?.id === c.id
                 return (
                   <button key={c.id} onClick={() => openConcept(s, c)} aria-current={selected ? "page" : undefined}
                     className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[12.5px] transition ${selected ? "bg-p-navy font-semibold text-white" : "text-p-ink-2 hover:bg-p-sunken"}`}>
-                    <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+                    <ConceptStateIcon pend={k.pend} cam={k.cam} total={k.total} selected={selected} />
                     <span className="min-w-0 flex-1 truncate">{c.nombre}</span>
                     {c.vigencia === "evergreen" && <span className="text-[10px]">⭐</span>}
                   </button>
@@ -142,6 +141,19 @@ export function PortalApp({ data }: { data: PortalData }) {
       <Toast message={portal.toast} onClose={portal.dismissToast} />
     </div>
   )
+}
+
+/**
+ * Estado del concepto con un icono (no un punto): así no se confunde con el
+ * color de la línea de marca, que sí usa un punto. Prioridad: por revisar →
+ * en ajustes → aprobado → sin piezas.
+ */
+function ConceptStateIcon({ pend, cam, total, selected }: { pend: number; cam: number; total: number; selected: boolean }) {
+  const cls = "h-3.5 w-3.5 shrink-0"
+  if (pend > 0) return <Eye className={`${cls} ${selected ? "text-amber-300" : "text-p-amber"}`} aria-label="Por revisar" />
+  if (cam > 0) return <Pencil className={`${cls} ${selected ? "text-rose-300" : "text-p-rose"}`} aria-label="En ajustes" />
+  if (total > 0) return <CircleCheck className={`${cls} ${selected ? "text-emerald-300" : "text-p-green"}`} aria-label="Aprobado" />
+  return <FileText className={`${cls} ${selected ? "text-white/60" : "text-p-faint"}`} aria-label="Sin piezas aún" />
 }
 
 function NavItem({ active, onClick, icon, label, badge }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; badge?: number }) {

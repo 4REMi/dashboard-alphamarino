@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, Check, MessageSquareText, X } from "lucide-react"
 import { PieceViewer } from "./piece-viewer"
 import { FeedbackForm } from "./feedback-form"
+import { ReferenceStrip } from "./references"
+import { changedLines, changesToText, type LineEdits } from "./script-edits"
 import { TONE, Clamp } from "./ui"
 import type { Portal } from "./use-portal"
 import type { Entry } from "./types"
@@ -45,23 +47,49 @@ export function ReviewMode({ portal, queue, startIndex = 0, onClose }: {
     timer.current = setTimeout(() => { setAdvancing(false); setIdx((i) => Math.min(total, i + 1)) }, 380)
   }, [total])
 
+  // Ediciones del cliente al guion, por pieza (sobreviven si va y vuelve entre piezas).
+  const [edits, setEdits] = useState<Record<string, LineEdits>>({})
+  const changes = useMemo(() => (current ? changedLines(current.pieza, edits[current.pieza.id]) : []), [current, edits])
+  const hasEdits = changes.length > 0
+  const editLine = useCallback((n: number, text: string | undefined) => {
+    if (!current) return
+    const id = current.pieza.id
+    setEdits((prev) => {
+      const { [n]: _old, ...rest } = prev[id] ?? {}
+      void _old
+      return { ...prev, [id]: text === undefined ? rest : { ...rest, [n]: text } }
+    })
+  }, [current])
+  const discardEdits = useCallback(() => {
+    if (!current) return
+    const id = current.pieza.id
+    setEdits((prev) => ({ ...prev, [id]: {} }))
+  }, [current])
+
   const approve = useCallback(() => {
-    if (!current || advancing) return
+    // Con líneas editadas no se aprueba: se envían los cambios (evita aprobar sin querer con la tecla A).
+    if (!current || advancing || hasEdits) return
     decide(current.pieza, "aprobada")
     afterDecision()
-  }, [current, advancing, decide, afterDecision])
+  }, [current, advancing, hasEdits, decide, afterDecision])
 
+  // Un «pedir cambios» normal: el comentario (si hay) + las líneas editadas, antes → después.
   const sendChanges = useCallback((text: string) => {
     if (!current || advancing) return
-    decide(current.pieza, "cambios", text)
+    const full = [text.trim(), changesToText(changes)].filter(Boolean).join("\n\n")
+    if (!full) return
+    decide(current.pieza, "cambios", full)
+    setEdits((prev) => ({ ...prev, [current.pieza.id]: {} }))
     afterDecision()
-  }, [current, advancing, decide, afterDecision])
+  }, [current, advancing, changes, decide, afterDecision])
 
   // Atajos de teclado + bloquear el scroll de la página de fondo.
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = "hidden"
     function onKey(e: KeyboardEvent) {
+      // Con un visor abierto encima (video o imagen en grande), el teclado es suyo: Esc lo cierra a él, no a la revisión.
+      if (document.querySelector("[data-lightbox]")) return
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) {
         if (e.key === "Escape") setChanging(false)
@@ -122,8 +150,20 @@ export function ReviewMode({ portal, queue, startIndex = 0, onClose }: {
         <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_420px]">
           {/* Escenario */}
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-4 sm:px-8">
-            <div key={current.pieza.id} className="w-full animate-in fade-in zoom-in-95 duration-300">
-              <PieceViewer pieza={current.pieza} height="min(58dvh, 660px)" />
+            <div key={current.pieza.id} className="flex w-full flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 lg:flex-row lg:items-start lg:justify-center lg:gap-6">
+              {current.pieza.tipo === "guion" && (current.pieza.referencias?.length || current.pieza.briefUrl) ? (
+                <>
+                  <div className="lg:hidden"><ReferenceStrip referencias={current.pieza.referencias} briefUrl={current.pieza.briefUrl} tone="dark" /></div>
+                  <div className="hidden shrink-0 lg:block"><ReferenceStrip referencias={current.pieza.referencias} briefUrl={current.pieza.briefUrl} layout="column" tone="dark" /></div>
+                </>
+              ) : null}
+              <div className="min-w-0 flex-1 lg:max-w-2xl">
+                {current.pieza.tipo === "guion" ? (
+                  <PieceViewer pieza={current.pieza} height="min(70dvh, 760px)" edits={edits[current.pieza.id]} onEdit={editLine} />
+                ) : (
+                  <PieceViewer pieza={current.pieza} height="min(58dvh, 660px)" />
+                )}
+              </div>
             </div>
             {advancing && status && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-p-navy/70 backdrop-blur-[2px] animate-in fade-in duration-150">
@@ -164,7 +204,23 @@ export function ReviewMode({ portal, queue, startIndex = 0, onClose }: {
             </div>
 
             {changing ? (
-              <FeedbackForm pieza={current.pieza} onCancel={() => setChanging(false)} onSubmit={sendChanges} />
+              <div className="flex flex-col gap-2">
+                {hasEdits && <p className="text-[12px] text-p-amber">Se enviará junto con tus {changes.length === 1 ? "cambios a 1 línea" : `cambios a ${changes.length} líneas`}.</p>}
+                <FeedbackForm pieza={current.pieza} onCancel={() => setChanging(false)} onSubmit={sendChanges} />
+              </div>
+            ) : hasEdits ? (
+              <div className="flex flex-col gap-2.5">
+                <p className="rounded-2xl bg-p-amber-soft px-3.5 py-2.5 text-[12.5px] leading-relaxed text-p-amber">
+                  Cambiaste {changes.length === 1 ? "1 línea" : `${changes.length} líneas`}. El equipo las recibe tal cual y te muestra la nueva versión.
+                </p>
+                <button onClick={() => sendChanges("")} disabled={advancing} className="rounded-2xl bg-p-amber-dot py-3.5 text-[14px] font-semibold text-p-ink shadow-[0_6px_18px_rgba(245,158,11,0.3)] transition hover:brightness-95 active:scale-[0.99] disabled:opacity-60">
+                  Enviar mis cambios
+                </button>
+                <div className="flex items-center justify-between text-[12px] font-medium text-p-mute">
+                  <button onClick={() => setChanging(true)} className="transition hover:text-p-ink">+ Agregar un comentario</button>
+                  <button onClick={discardEdits} className="transition hover:text-p-ink">Descartar cambios</button>
+                </div>
+              </div>
             ) : (
               <div className="flex flex-col gap-2.5">
                 <div className="flex gap-2.5">

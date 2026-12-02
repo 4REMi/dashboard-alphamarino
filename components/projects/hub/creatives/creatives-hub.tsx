@@ -23,6 +23,8 @@ interface CreativesHubProps {
   brandBrains?: any[]
   brandLines?: any[]
   projectBrandBrainId?: string
+  // «Referencias en el panel» del proyecto (migración 131).
+  portalShowReferences?: boolean
 }
 
 export function CreativesHub({
@@ -36,26 +38,24 @@ export function CreativesHub({
   brandBrains = [],
   brandLines = [],
   projectBrandBrainId,
+  portalShowReferences = false,
 }: CreativesHubProps) {
   const activeCycle = cycles.find((c) => c.is_active) ?? cycles[0] ?? null
-  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(initialCycleId ?? activeCycle?.id ?? null)
+  // Lo que eligió el usuario; el ciclo que se usa se calcula abajo.
+  const [pickedCycleId, setPickedCycleId] = useState<string | null>(initialCycleId ?? activeCycle?.id ?? null)
+  // En un proyecto recién creado el primer ciclo aparece DESPUÉS (router.refresh):
+  // si lo elegido no es un ciclo válido, se usa el de la URL o el activo. Antes
+  // quedaba en null y ConceptsTable ocultaba "Nuevo concepto" (exige cycleId).
+  const selectedCycleId =
+    pickedCycleId && cycles.some((c) => c.id === pickedCycleId) ? pickedCycleId
+    : (initialCycleId && cycles.some((c) => c.id === initialCycleId) ? initialCycleId : null) ?? activeCycle?.id ?? null
   const router = useRouter()
   // Cambiar de ciclo actualiza la URL: la página vuelve a renderizar
   // "Anuncios en Meta" y campañas manuales para ese mismo ciclo.
   function selectCycle(id: string | null) {
-    setSelectedCycleId(id)
+    setPickedCycleId(id)
     router.replace(id ? `?ciclo=${id}#creative-tracker` : "#creative-tracker", { scroll: false })
   }
-  // El estado se inicializa una sola vez. En un proyecto recién creado el
-  // primer ciclo aparece DESPUÉS (router.refresh), así que selectedCycleId
-  // se quedaba en null y ConceptsTable ocultaba "Nuevo concepto" (exige
-  // cycleId). Si no hay selección válida entre los ciclos, tomar el que toca.
-  useEffect(() => {
-    if (selectedCycleId && cycles.some((c) => c.id === selectedCycleId)) return
-    const next = (initialCycleId && cycles.some((c) => c.id === initialCycleId) ? initialCycleId : null) ?? activeCycle?.id ?? null
-    if (next !== selectedCycleId) setSelectedCycleId(next)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cycles, initialCycleId])
   const [concepts, setConcepts] = useState<CreativeConcept[]>(initialConcepts)
   const [assets, setAssets]     = useState<CreativeAsset[]>(initialAssets)
   const [briefs, setBriefs]     = useState<CreativeBrief[]>([])
@@ -203,6 +203,9 @@ export function CreativesHub({
         brandBrains={brandBrains}
         brandLines={brandLines}
         projectBrandBrainId={projectBrandBrainId}
+        portalShowReferences={portalShowReferences}
+        // Ajuste del proyecto: no depende de que el ciclo esté activo.
+        canConfigurePortal={isAdminOrSubadmin}
       />
     </div>
   )

@@ -1,30 +1,67 @@
 "use client"
 
 import { useState } from "react"
-import { Maximize2 } from "lucide-react"
+import { Maximize2, RotateCcw } from "lucide-react"
+import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { MediaLightbox } from "@/components/share/media-lightbox"
 import type { Pieza } from "./types"
+import type { LineEdits } from "./script-edits"
 
 /**
  * Muestra una pieza a tamaño de revisión: guion como hoja legible, video en
  * formato vertical con controles, imagen/carrusel con visor ampliable.
  * `height` es el alto máximo del medio (CSS), para que el stage lo controle.
  */
-export function PieceViewer({ pieza, height = "min(64dvh, 620px)" }: { pieza: Pieza; height?: string }) {
+export function PieceViewer({ pieza, height = "min(64dvh, 620px)", edits, onEdit }: {
+  pieza: Pieza
+  height?: string
+  // Con onEdit, el guion se puede editar línea por línea (el cliente propone su versión).
+  edits?: LineEdits
+  onEdit?: (n: number, text: string | undefined) => void
+}) {
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [slide, setSlide] = useState(0)
 
   if (pieza.tipo === "guion") {
+    const editable = !!onEdit
     return (
-      <div className="mx-auto w-full max-w-2xl rounded-3xl bg-p-surface p-5 shadow-[0_10px_40px_rgba(14,27,61,0.12)] sm:p-7" style={{ maxHeight: height, overflowY: "auto" }}>
-        <p className="mb-4 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-faint">Guion · voz en off</p>
-        <ol className="flex flex-col gap-4">
-          {pieza.guion?.map((l) => (
-            <li key={l.n} className="flex gap-3">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-p-navy text-[10px] font-bold tabular-nums text-white">{l.n}</span>
-              <p className="m-0 text-[15px] leading-relaxed text-p-ink">{l.t}</p>
-            </li>
-          ))}
+      <div className="mx-auto w-full max-w-2xl rounded-3xl bg-p-surface p-5 text-p-ink shadow-[0_10px_40px_rgba(14,27,61,0.12)] sm:p-7" style={{ maxHeight: height, overflowY: "auto" }}>
+        <p className="mb-4 flex flex-wrap items-baseline gap-x-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-faint">
+          Guion · voz en off
+          {editable && <span className="normal-case tracking-normal text-[11.5px] font-medium text-p-accent">Toca una línea para cambiarla</span>}
+        </p>
+        <ol className="flex flex-col gap-3">
+          {pieza.guion?.map((l) => {
+            const value = edits?.[l.n]
+            const changed = value !== undefined && value.trim() !== l.t.trim()
+            return (
+              <li key={l.n} className={`flex gap-3 rounded-2xl transition-colors ${changed ? "-mx-2 bg-p-amber-soft px-2 py-1.5" : ""}`}>
+                <span className={`mt-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold tabular-nums text-white ${changed ? "bg-p-amber-dot" : "bg-p-navy"}`}>{l.n}</span>
+                <div className="min-w-0 flex-1">
+                  {editable ? (
+                    <AutoTextarea
+                      value={value ?? l.t}
+                      onChange={(e) => onEdit!(l.n, e.target.value)}
+                      rows={1}
+                      aria-label={`Línea ${l.n} del guion`}
+                      style={{ outline: "none", boxShadow: "none" }}
+                      className="-mx-2 w-full resize-none rounded-xl border border-transparent bg-transparent px-2 py-1 text-[15px] leading-relaxed text-p-ink transition-colors hover:border-p-line focus:border-p-accent focus:bg-white"
+                    />
+                  ) : (
+                    <p className="m-0 py-1 text-[15px] leading-relaxed">{l.t}</p>
+                  )}
+                  {changed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-p-amber">
+                      <span>Original: «{l.t}»</span>
+                      <button type="button" onClick={() => onEdit!(l.n, undefined)} className="inline-flex items-center gap-1 font-semibold hover:underline">
+                        <RotateCcw className="h-3 w-3" /> Restaurar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </li>
+            )
+          })}
         </ol>
       </div>
     )

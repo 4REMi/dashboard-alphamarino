@@ -19,6 +19,7 @@ import { AssetCopyBank } from "./asset-copy-bank"
 import { QuickScriptModal } from "./quick-script-modal"
 import { Plus, Sparkles, Check, X, Loader2, Star, ArrowUpRight, Pencil, Trash2, Link2, FileText, Upload, ChevronDown, Film, ImageIcon, Eye, EyeOff, MessageSquare, Clock, Radio, AlertTriangle, ArrowRightLeft, Share2, ScanSearch } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { PortalReferencesToggle } from "./portal-references-toggle"
 import { PlatformIcon } from "@/components/ui/platform-icon"
 import { ConceptAnalysisModal } from "@/components/ad-lab/concept-analysis-modal"
 import { toAnalysis } from "@/components/projects/hub/creatives/classify-uploader"
@@ -159,6 +160,9 @@ const FUNNEL_COLORS: Record<string, string> = {
 }
 
 interface ConceptsTableProps {
+  // «Referencias en el panel» (ajuste del proyecto) y si quien ve puede cambiarlo.
+  portalShowReferences?: boolean
+  canConfigurePortal?: boolean
   concepts: CreativeConcept[]
   assets: CreativeAsset[]
   briefs?: CreativeBrief[]
@@ -1233,7 +1237,7 @@ function MecanismoCell({
 
 // ── Main table ───────────────────────────────────────────────────────────────
 
-export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleId, isAdminOrSubadmin, canManageAssets = isAdminOrSubadmin, onRefresh, onUpdateAsset, assetLinkStatus, brandBrains = [], brandLines: brandLinesProp = [], projectBrandBrainId }: ConceptsTableProps) {
+export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleId, isAdminOrSubadmin, canManageAssets = isAdminOrSubadmin, onRefresh, onUpdateAsset, assetLinkStatus, brandBrains = [], brandLines: brandLinesProp = [], projectBrandBrainId, portalShowReferences = false, canConfigurePortal = false }: ConceptsTableProps) {
   // Líneas editadas desde aquí (tooltip/ficha): se ven al instante; router.refresh() trae las del servidor.
   const router = useRouter()
   const [editedLines, setEditedLines] = useState<Record<string, BrandLine>>({})
@@ -1482,7 +1486,7 @@ export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleI
           {concepts.filter((c) => c.status !== "Evergreen").length} concepto{concepts.filter((c) => c.status !== "Evergreen").length !== 1 ? "s" : ""} en este ciclo
           {concepts.filter((c) => c.status === "Evergreen").length > 0 && ` · ${concepts.filter((c) => c.status === "Evergreen").length} evergreen`}
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -1493,6 +1497,7 @@ export function ConceptsTable({ concepts, assets, briefs = [], projectId, cycleI
             <Share2 className="w-3.5 h-3.5 mr-1" />
             {copied ? "¡Link copiado!" : "Panel del cliente"}
           </Button>
+          {canConfigurePortal && <PortalReferencesToggle projectId={projectId} initial={portalShowReferences} />}
           {isAdminOrSubadmin && cycleId && (
             <Button size="sm" className="text-xs" onClick={() => setCreateForLineId(null)}>
               <Plus className="w-3.5 h-3.5 mr-1" />Nuevo concepto

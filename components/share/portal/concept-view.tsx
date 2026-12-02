@@ -2,10 +2,12 @@
 
 import { useState } from "react"
 import { ArrowLeft, ChevronDown, Lightbulb, Play } from "lucide-react"
-import { EstrategiaPanel } from "@/components/share/estrategia-panel"
+import { StoryCarousel, type StorySlide } from "@/components/share/story-carousel"
 import { MediaLightbox } from "@/components/share/media-lightbox"
 import { PieceViewer } from "./piece-viewer"
 import { FeedbackForm } from "./feedback-form"
+import { ReferenceStrip } from "./references"
+import { changedLines, changesToText, type LineEdits } from "./script-edits"
 import { Clamp, FUNNEL_STYLE, StatusBar, Thumb, TONE, plural } from "./ui"
 import type { Portal } from "./use-portal"
 import type { Concepto, Entry, Pieza, Servicio, Status } from "./types"
@@ -19,7 +21,6 @@ export function ConceptView({ servicio, concepto, portal, onBack, onReview }: {
   onReview: (entries: Entry[], startId?: string) => void
 }) {
   const { getStatus, getFeedback, decide, countsOf } = portal
-  const [tab, setTab] = useState<"id" | "teoria" | "mec">("id")
   const readonly = concepto.vigencia === "archivado"
   const piezas = concepto.piezas
   const by = (st: Status) => piezas.filter((p) => getStatus(p) === st)
@@ -60,7 +61,18 @@ export function ConceptView({ servicio, concepto, portal, onBack, onReview }: {
       )}
 
       <div className="grid items-start gap-7 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="flex min-w-0 flex-col gap-6">
+        {/* Por qué esta idea + mini historia. En celular va antes de las piezas. */}
+        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-24 xl:order-2">
+          {concepto.estrategia.porque && (
+            <div className="rounded-2xl border border-p-line bg-p-surface p-5">
+              <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-p-accent"><Lightbulb className="h-3.5 w-3.5" /> Por qué esta idea</p>
+              <p className="mt-2.5 text-[13.5px] leading-relaxed text-p-ink-2"><Clamp text={concepto.estrategia.porque} lines={5} /></p>
+            </div>
+          )}
+          <ConceptStory concepto={concepto} />
+        </aside>
+
+        <div className="flex min-w-0 flex-col gap-6 xl:order-1">
           {/* Flujo guion → pieza */}
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
             <Step label="Guiones" done={okG} total={guiones.length} />
@@ -101,22 +113,23 @@ export function ConceptView({ servicio, concepto, portal, onBack, onReview }: {
           )}
         </div>
 
-        {/* Estrategia */}
-        <aside className="flex flex-col gap-3 xl:sticky xl:top-24">
-          {concepto.estrategia.porque && (
-            <div className="rounded-2xl border border-p-line bg-p-surface p-5">
-              <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-p-accent"><Lightbulb className="h-3.5 w-3.5" /> Por qué esta idea</p>
-              <p className="mt-2.5 text-[13.5px] leading-relaxed text-p-ink-2"><Clamp text={concepto.estrategia.porque} lines={5} /></p>
-              {concepto.estrategia.transformacion && (
-                <p className="mt-3.5 border-t border-p-line pt-3.5 text-[12.5px] leading-relaxed text-p-mute"><b className="font-semibold text-p-ink-2">Lo que prometemos: </b><Clamp text={concepto.estrategia.transformacion} lines={3} /></p>
-              )}
-            </div>
-          )}
-          <EstrategiaPanel concepto={concepto} tab={tab} setTab={setTab} />
-        </aside>
       </div>
     </div>
   )
+}
+
+// Tamaño de letra según el largo, para la columna angosta.
+const storyText = (t: string) =>
+  `font-semibold tracking-tight ${t.length > 220 ? "text-[15px] leading-[1.4]" : t.length > 120 ? "text-[17px] leading-[1.35]" : "text-[20px] leading-[1.3]"}`
+
+/** Mini historia del concepto: a quién le hablamos → el problema → la transformación. */
+function ConceptStory({ concepto }: { concepto: Concepto }) {
+  const e = concepto.estrategia
+  const slides: StorySlide[] = []
+  if (e.quien) slides.push({ key: "quien", label: "A quién le hablamos", bg: "linear-gradient(135deg,#0e1b3d,#1b2f6b)", body: <p className={storyText(e.quien)}>{e.quien}</p> })
+  if (e.problema) slides.push({ key: "problema", label: "El problema", bg: "linear-gradient(135deg,#3a0f18,#8a2433)", body: <p className={storyText(e.problema)}>{e.problema}</p> })
+  if (e.transformacion) slides.push({ key: "transformacion", label: "La transformación", bg: "linear-gradient(135deg,#052e24,#0b7a55)", body: <p className={storyText(e.transformacion)}>{e.transformacion}</p> })
+  return <StoryCarousel title="La idea en tres pasos" slides={slides} size="sm" />
 }
 
 function Banner({ icon, tone, children }: { icon: string; tone: string; children: React.ReactNode }) {
@@ -158,7 +171,28 @@ function PieceCard({ pieza, status, feedback, readonly, onApprove, onChanges }: 
   onApprove: () => void; onChanges: (text: string) => void
 }) {
   const [changing, setChanging] = useState(false)
+  const [edits, setEdits] = useState<LineEdits>({})
   const t = TONE[status]
+  const isGuion = pieza.tipo === "guion"
+  const canEdit = isGuion && status === "pendiente" && !readonly
+  const changes = changedLines(pieza, edits)
+  const hasEdits = changes.length > 0
+  const editLine = (n: number, text: string | undefined) =>
+    setEdits((prev) => {
+      const { [n]: _old, ...rest } = prev
+      void _old
+      return text === undefined ? rest : { ...rest, [n]: text }
+    })
+  // Un «pedir cambios» normal: el comentario (si hay) + las líneas editadas, antes → después.
+  const send = (text: string) => {
+    const full = [text.trim(), changesToText(changes)].filter(Boolean).join("\n\n")
+    if (!full) return
+    onChanges(full)
+    setEdits({})
+    setChanging(false)
+  }
+  const hasRefs = isGuion && !!(pieza.referencias?.length || pieza.briefUrl)
+
   return (
     <article className={`overflow-hidden rounded-3xl border bg-p-surface ${status === "pendiente" && !readonly ? "border-p-amber-line shadow-[0_6px_24px_rgba(154,77,7,0.07)]" : "border-p-line"}`}>
       <header className="flex items-center gap-3 px-4 py-3.5">
@@ -169,19 +203,40 @@ function PieceCard({ pieza, status, feedback, readonly, onApprove, onChanges }: 
         </div>
         <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold ${t.soft} ${t.line} ${t.text}`}>{t.short}</span>
       </header>
-      <div className="bg-p-bg px-4 py-5"><PieceViewer pieza={pieza} height="min(52dvh, 440px)" /></div>
+      {hasRefs && (
+        <div className="border-t border-p-line px-4 py-3">
+          <ReferenceStrip referencias={pieza.referencias} briefUrl={pieza.briefUrl} />
+        </div>
+      )}
+      <div className="bg-p-bg px-4 py-5">
+        {canEdit
+          ? <PieceViewer pieza={pieza} height="min(60dvh, 560px)" edits={edits} onEdit={editLine} />
+          : <PieceViewer pieza={pieza} height="min(52dvh, 440px)" />}
+      </div>
       {status === "cambios" && feedback && (
         <p className="border-t border-p-rose-line bg-p-rose-soft px-4 py-3 text-[12.5px] leading-relaxed text-p-rose"><b>Tu comentario:</b> <span className="whitespace-pre-line">{feedback}</span></p>
       )}
       {status === "pendiente" && !readonly && (
         <footer className="border-t border-p-line p-4">
           {changing ? (
-            <FeedbackForm pieza={pieza} onCancel={() => setChanging(false)} onSubmit={(text) => { onChanges(text); setChanging(false) }} />
+            <div className="flex flex-col gap-2">
+              {hasEdits && <p className="text-[12px] text-p-amber">Se enviará junto con tus {changes.length === 1 ? "cambios a 1 línea" : `cambios a ${changes.length} líneas`}.</p>}
+              <FeedbackForm pieza={pieza} onCancel={() => setChanging(false)} onSubmit={send} />
+            </div>
+          ) : hasEdits ? (
+            <div className="flex flex-col gap-2.5">
+              <p className="text-[12.5px] text-p-amber">Cambiaste {changes.length === 1 ? "1 línea" : `${changes.length} líneas`}.</p>
+              <button onClick={() => send("")} className="rounded-2xl bg-p-amber-dot py-3 text-[13.5px] font-semibold text-p-ink transition hover:brightness-95">Enviar mis cambios</button>
+              <div className="flex items-center justify-between text-[12px] font-medium text-p-mute">
+                <button onClick={() => setChanging(true)} className="transition hover:text-p-ink">+ Agregar un comentario</button>
+                <button onClick={() => setEdits({})} className="transition hover:text-p-ink">Descartar cambios</button>
+              </div>
+            </div>
           ) : (
             <div className="flex gap-2.5">
               <button onClick={() => setChanging(true)} className="flex-1 rounded-2xl border border-p-line py-3 text-[13px] font-medium text-p-ink-2 transition hover:bg-p-sunken">Pedir cambios</button>
               <button onClick={onApprove} className="flex-[1.5] rounded-2xl bg-p-green-dot py-3 text-[13.5px] font-semibold text-white shadow-[0_6px_18px_rgba(16,185,129,0.3)] transition hover:brightness-95">
-                {pieza.tipo === "guion" ? "Aprobar guion" : "Aprobar"}
+                {isGuion ? "Aprobar guion" : "Aprobar"}
               </button>
             </div>
           )}
