@@ -26,12 +26,11 @@ export function CopyScriptButton({ lines, brandName }: Props) {
   return (
     <button
       onClick={handleCopy}
-      className="inline-flex items-center gap-2 h-9 px-4 rounded-xl border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-colors shadow-sm"
+      className={`inline-flex h-9 items-center gap-2 rounded-xl border px-4 text-[13px] font-semibold shadow-sm transition ${
+        copied ? "border-p-green-line bg-p-green-soft text-p-green" : "border-p-line bg-white text-p-ink-2 hover:border-p-faint hover:bg-p-bg"
+      }`}
     >
-      {copied
-        ? <Check className="w-4 h-4 text-emerald-500" />
-        : <Copy className="w-4 h-4" />
-      }
+      {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
       {copied ? "Copiado" : "Copiar guión"}
     </button>
   )

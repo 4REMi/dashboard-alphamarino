@@ -1109,7 +1109,7 @@ export async function getBriefByToken(token: string): Promise<(CreativeBrief & {
     .select(`
       *,
       concept:creative_concepts!concept_id(id, name, angle_type, organizing_principle, target_persona, pain_point, why_it_works, objection, transformation, funnel_stage, awareness_stage, product_service),
-      brand_brain:brand_brains!brand_brain_id(id, name, industry, language, logo_url, description, tone_of_voice, usps, key_benefits, pain_points, target_audience, ctas)
+      brand_brain:brand_brains!brand_brain_id(id, name, industry, language, logo_url, logo_square_url, logo_horizontal_url, description, tone_of_voice, usps, key_benefits, pain_points, target_audience, ctas)
     `)
     .eq("share_token", token)
     .single()

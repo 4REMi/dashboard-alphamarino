@@ -11,7 +11,7 @@ export function ClampText({ text, lines = 3, className = "" }: { text: string; l
     <div>
       <p className={className} style={open || !long ? undefined : { display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{text}</p>
       {long && (
-        <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-[11px] font-medium text-gray-500 hover:text-gray-800">
+        <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-[12px] font-semibold text-p-mute transition hover:text-p-ink">
           {open ? "Ver menos" : "Ver más"}
         </button>
       )}

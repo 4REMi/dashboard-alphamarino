@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
+import { createAdminClient } from "@/lib/supabase/admin"
 import { getBriefByToken } from "@/lib/actions/creatives"
 import { can } from "@/lib/permissions"
 import type { AdCloneLine } from "@/lib/types"
@@ -7,6 +8,7 @@ import { ANGLE_GUIDE } from "@/lib/constants/creatives"
 import { BriefReferences } from "@/components/share/brief-references"
 import { BriefNotes } from "@/components/share/brief-notes"
 import { ClampText } from "@/components/share/clamp-text"
+import { BrandMark } from "@/components/share/portal/brand-mark"
 
 interface Props {
   params: Promise<{ token: string }>
@@ -49,6 +51,11 @@ export default async function ShareBriefPage({ params }: Props) {
   const scriptReviews = (brief.script_reviews ?? {}) as Record<string, { client_status?: string | null; client_feedback?: string | null }>
   const scriptTitles = brief.script_titles ?? {}
   const attachedAds = (brief as any).attached_ads as any[] | undefined
+
+  // Co-branding: tu logo (workspace) × el de la marca (Brand Brain).
+  const { data: ws } = await createAdminClient().from("workspace_settings").select("logo_url").eq("id", "default").maybeSingle()
+  const clienteNombre = (brain?.name as string | undefined) ?? "Cliente"
+  const clienteLogoUrl = ((brain?.logo_square_url ?? brain?.logo_url ?? brain?.logo_horizontal_url) as string | null | undefined) ?? null
 
   const angleEntry = concept?.angle_type ? ANGLE_GUIDE.find((a) => a.name === concept.angle_type) : null
 
@@ -105,29 +112,35 @@ export default async function ShareBriefPage({ params }: Props) {
     })
   }
 
+  const title = brief.title || concept?.name || concept?.angle_type || "Brief creativo"
+
   return (
-    <div className="min-h-screen bg-[#f8f9fb]">
-      <header className="border-b border-gray-200 bg-white sticky top-0 z-20">
-        <div className="max-w-[1500px] mx-auto px-6 py-4 flex items-center justify-between">
-          <div>
-            <p className="text-xs text-gray-500 font-medium uppercase tracking-wider mb-0.5">
-              Alpha Marino · Creative Brief
-            </p>
-            <h1 className="text-lg font-bold text-gray-900">
-              {brief.title || concept?.name || concept?.angle_type || "Brief Creativo"}
-            </h1>
-          </div>
-          {brain && (
-            <div className="text-right">
-              <p className="text-xs text-gray-500">Brand Brain</p>
-              <p className="text-sm font-semibold text-gray-900">{brain.name}</p>
-              {brain.industry ? <p className="text-xs text-gray-400">{brain.industry}</p> : null}
-            </div>
-          )}
+    <div className="min-h-dvh bg-p-bg font-sans text-p-ink antialiased [color-scheme:light]">
+      <header className="sticky top-0 z-30 border-b border-p-line bg-p-bg/85 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-3 px-4 sm:px-6">
+          <BrandMark logoUrl={ws?.logo_url ?? null} clienteLogoUrl={clienteLogoUrl} clienteNombre={clienteNombre} />
+          <span className="ml-auto rounded-full bg-p-navy px-3 py-1 text-[11px] font-semibold tracking-wide text-white">Creative brief</span>
         </div>
       </header>
 
-      <main className="max-w-[1500px] mx-auto px-6 py-6 space-y-5">
+      <main className="mx-auto max-w-[1680px] space-y-7 px-4 py-8 sm:px-6">
+        {/* Título + etiquetas de la idea */}
+        <section>
+          <h1 className="text-[26px] font-semibold leading-tight tracking-tight sm:text-[34px]" style={{ fontFamily: "var(--font-heading)" }}>{title}</h1>
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            {angleEntry && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-p-navy px-3 py-1.5 text-[12px] font-semibold text-white"><span>{angleEntry.emoji}</span>{concept?.angle_type}</span>
+            )}
+            {concept?.funnel_stage && (
+              <span className="rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] font-medium text-violet-800">{FUNNEL_LABELS[concept.funnel_stage as string] ?? concept.funnel_stage}</span>
+            )}
+            {concept?.organizing_principle && <span className="rounded-lg bg-p-accent-soft px-3 py-1.5 text-[12px] font-medium text-p-accent">{concept.organizing_principle}</span>}
+            {concept?.awareness_stage && (
+              <span className="rounded-lg bg-p-sunken px-3 py-1.5 text-[12px] font-medium text-p-ink-2">Stage {concept.awareness_stage} · {AWARENESS_LABELS[concept.awareness_stage as string] ?? ""}</span>
+            )}
+          </div>
+        </section>
+
         <BriefNotes
           briefId={brief.id}
           projectId={brief.project_id}
@@ -135,60 +148,49 @@ export default async function ShareBriefPage({ params }: Props) {
           editable={canEdit}
         />
 
-        {/* Contexto: concepto + marca en una franja compacta y plegable —
-            antes una columna lateral fija que le quitaba ancho a los guiones. */}
+        {/* Contexto: la idea y la marca. Plegable para dejar el ancho a los guiones. */}
         {(concept || brain) && (
-          <details open className="group bg-white rounded-2xl border border-gray-200 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-            <summary className="list-none cursor-pointer px-5 py-3.5 flex items-center gap-2 flex-wrap [&::-webkit-details-marker]:hidden">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-500 mr-1">Contexto</span>
-              {angleEntry && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-gray-900 text-white px-2.5 py-1 rounded-lg">
-                  <span>{angleEntry.emoji}</span>{concept?.angle_type}
-                </span>
-              )}
-              {concept?.funnel_stage && (
-                <span className="text-xs font-medium px-2.5 py-1 rounded-lg bg-violet-100 text-violet-700">{FUNNEL_LABELS[concept.funnel_stage as string] ?? concept.funnel_stage}</span>
-              )}
-              {concept?.organizing_principle && <span className="text-xs font-medium px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-700">{concept.organizing_principle}</span>}
-              {concept?.awareness_stage && (
-                <span className="text-xs font-medium px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600">Stage {concept.awareness_stage} · {AWARENESS_LABELS[concept.awareness_stage as string] ?? ""}</span>
-              )}
-              <span className="ml-auto text-xs text-gray-400 group-open:hidden">Mostrar</span>
-              <span className="ml-auto text-xs text-gray-400 hidden group-open:inline">Ocultar</span>
+          <details open className="group rounded-3xl border border-p-line bg-p-surface">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-6 py-4 [&::-webkit-details-marker]:hidden">
+              <span className="text-[14px] font-semibold tracking-tight">Contexto</span>
+              <span className="text-[12px] text-p-faint">la idea y la marca detrás del brief</span>
+              <span className="ml-auto text-[12px] font-medium text-p-mute group-open:hidden">Mostrar</span>
+              <span className="ml-auto hidden text-[12px] font-medium text-p-mute group-open:inline">Ocultar</span>
             </summary>
-            <div className="border-t border-gray-100 p-4 grid gap-3 lg:grid-cols-[1fr_320px]">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 items-start">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-p-line p-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))]">
                 {concept?.target_persona && <AngleField label="Persona objetivo" value={concept.target_persona as string} accent="sky" icon="👤" />}
-                {concept?.pain_point && <AngleField label="Pain Point" value={concept.pain_point as string} accent="rose" icon="⚡" />}
+                {concept?.pain_point && <AngleField label="Pain point" value={concept.pain_point as string} accent="rose" icon="⚡" />}
                 {concept?.transformation && <AngleField label="Transformación" value={concept.transformation as string} accent="emerald" icon="✦" />}
                 {concept?.why_it_works && <AngleField label="Por qué funciona" value={concept.why_it_works as string} accent="amber" icon="💡" />}
-                {concept?.product_service && <AngleField label="Producto / Servicio" value={concept.product_service as string} accent="slate" icon="🛍" />}
+                {concept?.product_service && <AngleField label="Producto / servicio" value={concept.product_service as string} accent="slate" icon="🛍" />}
               </div>
               {brain && (
-                <div className="rounded-xl border border-gray-200 p-4 space-y-3">
-                  <div className="flex items-center gap-2.5">
-                    {brain.logo_url && (
+                <div className="space-y-3.5 rounded-2xl border border-p-line p-5">
+                  <div className="flex items-center gap-3">
+                    {clienteLogoUrl && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={brain.logo_url as string} alt="" className="w-8 h-8 rounded-lg object-contain bg-gray-50 border border-gray-100" />
+                      <img src={clienteLogoUrl} alt="" className="h-10 w-10 rounded-xl border border-p-line bg-white object-contain p-1" />
                     )}
                     <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-500">Sobre la marca</p>
-                      <p className="text-sm font-semibold text-gray-900 truncate">{brain.name}</p>
+                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-mute">Sobre la marca</p>
+                      <p className="truncate text-[15px] font-semibold">{brain.name}</p>
+                      {brain.industry ? <p className="truncate text-[11.5px] text-p-faint">{brain.industry}</p> : null}
                     </div>
                   </div>
-                  {brain.description && <ClampText text={brain.description as string} lines={3} className="text-[13px] text-gray-700 leading-relaxed" />}
+                  {brain.description && <ClampText text={brain.description as string} lines={4} className="text-[13px] leading-relaxed text-p-ink-2" />}
                   {brain.tone_of_voice && (
-                    <div className="rounded-lg bg-indigo-50/70 border border-indigo-100 px-3 py-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-indigo-600 mb-0.5">🎙 Tono de voz</p>
-                      <p className="text-[13px] text-gray-700 leading-relaxed">{brain.tone_of_voice as string}</p>
+                    <div className="rounded-xl bg-p-accent-soft px-3.5 py-3">
+                      <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-accent">🎙 Tono de voz</p>
+                      <p className="text-[13px] leading-relaxed text-p-ink-2">{brain.tone_of_voice as string}</p>
                     </div>
                   )}
                   {Array.isArray(brain.usps) && brain.usps.length > 0 && (
                     <details>
-                      <summary className="cursor-pointer text-[11px] font-semibold text-gray-500">Puntos únicos de venta ({(brain.usps as string[]).length})</summary>
-                      <div className="flex flex-wrap gap-1.5 mt-2">
+                      <summary className="cursor-pointer text-[12px] font-semibold text-p-mute">Puntos únicos de venta ({(brain.usps as string[]).length})</summary>
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {(brain.usps as string[]).map((u, i) => (
-                          <span key={i} className="text-[11px] font-medium px-2 py-1 rounded-md bg-teal-50 text-teal-700 border border-teal-100">{u}</span>
+                          <span key={i} className="rounded-lg border border-p-green-line bg-p-green-soft px-2.5 py-1 text-[11.5px] font-medium text-p-green">{u}</span>
                         ))}
                       </div>
                     </details>
@@ -202,14 +204,12 @@ export default async function ShareBriefPage({ params }: Props) {
         {references.length > 0 ? (
           <BriefReferences references={references} briefId={canEdit ? brief.id : undefined} projectId={canEdit ? brief.project_id : undefined} editable={canEdit} />
         ) : (
-          <div className="text-center py-16"><p className="text-sm text-gray-400">Brief sin referencias multimedia.</p></div>
+          <div className="rounded-3xl border border-dashed border-p-line bg-p-surface py-16 text-center"><p className="text-[14px] text-p-mute">Este brief aún no tiene referencias.</p></div>
         )}
       </main>
 
-      <footer className="border-t border-gray-200 bg-white mt-8">
-        <div className="max-w-[1400px] mx-auto px-6 py-4 text-center">
-          <p className="text-xs text-gray-400">Brief generado por Alpha Marino · Paint Media</p>
-        </div>
+      <footer className="mt-6 border-t border-p-line">
+        <div className="mx-auto max-w-[1680px] px-4 py-5 text-center text-[12px] text-p-faint sm:px-6">Brief generado por Alpha Marino</div>
       </footer>
     </div>
   )
@@ -217,27 +217,25 @@ export default async function ShareBriefPage({ params }: Props) {
 
 type Accent = "sky" | "rose" | "emerald" | "amber" | "slate"
 
-const ACCENT_STYLE: Record<Accent, { bg: string; border: string; label: string }> = {
-  sky:     { bg: "bg-sky-50/70",     border: "border-sky-200",     label: "text-sky-700" },
-  rose:    { bg: "bg-rose-50/70",    border: "border-rose-200",    label: "text-rose-700" },
-  emerald: { bg: "bg-emerald-50/70", border: "border-emerald-200", label: "text-emerald-700" },
-  amber:   { bg: "bg-amber-50/70",   border: "border-amber-200",   label: "text-amber-700" },
-  slate:   { bg: "bg-slate-50",      border: "border-slate-200",   label: "text-slate-600" },
+const ACCENT_STYLE: Record<Accent, { box: string; label: string }> = {
+  sky:     { box: "bg-p-accent-soft border-p-accent/15", label: "text-p-accent" },
+  rose:    { box: "bg-p-rose-soft border-p-rose-line", label: "text-p-rose" },
+  emerald: { box: "bg-p-green-soft border-p-green-line", label: "text-p-green" },
+  amber:   { box: "bg-p-amber-soft border-p-amber-line", label: "text-p-amber" },
+  slate:   { box: "bg-p-sunken border-p-line", label: "text-p-mute" },
 }
 
-// Independently-bordered cards in a flex-wrap (not a shared-height grid) — a
-// short field like "Transformación" no longer stretches to match a long
-// neighbor like "Por qué funciona" in the same row, which used to leave a
-// slab of dead white space under the shorter one.
+// Tarjetas independientes (no una grilla de alto compartido): un campo corto
+// no se estira para igualar a uno largo y deja un hueco en blanco.
 function AngleField({ label, value, accent, icon }: { label: string; value: string; accent: Accent; icon: string }) {
   const s = ACCENT_STYLE[accent]
   return (
-    <div className={`rounded-xl border ${s.border} ${s.bg} px-4 py-3.5`}>
-      <p className={`text-[10px] font-semibold uppercase tracking-[0.14em] ${s.label} mb-1.5 flex items-center gap-1.5`}>
+    <div className={`rounded-2xl border px-4 py-4 ${s.box}`}>
+      <p className={`mb-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] ${s.label}`}>
         <span className="text-xs leading-none">{icon}</span>
         {label}
       </p>
-      <ClampText text={value} lines={3} className="text-[13px] leading-relaxed text-gray-700" />
+      <ClampText text={value} lines={4} className="text-[13.5px] leading-relaxed text-p-ink-2" />
     </div>
   )
 }

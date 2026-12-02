@@ -53,6 +53,10 @@ Rediseño 2026-09-26 (histórico; los archivos `client-portal-app.tsx`, `portal-
   título. Aún no se muestra qué piezas están publicadas en Meta (pendiente de decidir).
 - Pendiente a futuro: vista del mapa de relaciones para el cliente.
 
+## Página pública del brief (`/share/brief/[token]`)
+
+Para editores y creadores (y el equipo, que con sesión de admin/subadmin puede editar). Mismo sistema visual que el portal del cliente (tokens `p-*`, `components/share/portal/brand-mark.tsx` para el sello `Alpha Marino × Marca`, con el logo del Brand Brain del brief: `logo_square_url` → `logo_url` → `logo_horizontal_url`). Estructura: título + etiquetas de la idea, **Notas importantes** (editables por el equipo), **Contexto** plegable (persona, pain point, transformación, por qué funciona, producto, y la marca con tono de voz y USPs) y **Referencias** en maestro-detalle (lista a la izquierda, video fijo + guion a la derecha; ← → cambian de referencia; "Comparar con original"; copiar guion). Funciones del equipo sin cambios: editar líneas, renombrar, eliminar referencia, "Aprobar automáticamente" y generar guion de un video. Ancho máximo 1680px.
+
 ## Carruseles (Clonar carrusel completo → asset de carrusel)
 
 En Ad Lab, el visor de un carrusel guardado tiene "Clonar carrusel completo"
