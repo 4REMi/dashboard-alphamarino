@@ -112,6 +112,7 @@ export default async function ShareBriefPage({ params }: Props) {
     })
   }
 
+  const line = brief.line ?? null
   const title = brief.title || concept?.name || concept?.angle_type || "Brief creativo"
 
   return (
@@ -126,8 +127,18 @@ export default async function ShareBriefPage({ params }: Props) {
       <main className="mx-auto max-w-[1680px] space-y-7 px-4 py-8 sm:px-6">
         {/* Título + etiquetas de la idea */}
         <section>
+          {line && (
+            <p className="mb-2.5 flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-p-mute">
+              <i className="h-2.5 w-2.5 rounded-full" style={{ background: line.color ?? "#9aa1ad" }} />Línea · {line.name}
+            </p>
+          )}
           <h1 className="text-[26px] font-semibold leading-tight tracking-tight sm:text-[34px]" style={{ fontFamily: "var(--font-heading)" }}>{title}</h1>
           <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            {line && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-p-line bg-p-surface px-3 py-1.5 text-[12px] font-semibold text-p-ink">
+                <i className="h-2 w-2 rounded-full" style={{ background: line.color ?? "#9aa1ad" }} />{line.name}
+              </span>
+            )}
             {angleEntry && (
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-p-navy px-3 py-1.5 text-[12px] font-semibold text-white"><span>{angleEntry.emoji}</span>{concept?.angle_type}</span>
             )}
@@ -149,7 +160,7 @@ export default async function ShareBriefPage({ params }: Props) {
         />
 
         {/* Contexto: la idea y la marca. Plegable para dejar el ancho a los guiones. */}
-        {(concept || brain) && (
+        {(concept || brain || line) && (
           <details open className="group rounded-3xl border border-p-line bg-p-surface">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-6 py-4 [&::-webkit-details-marker]:hidden">
               <span className="text-[14px] font-semibold tracking-tight">Contexto</span>
@@ -158,13 +169,40 @@ export default async function ShareBriefPage({ params }: Props) {
               <span className="ml-auto hidden text-[12px] font-medium text-p-mute group-open:inline">Ocultar</span>
             </summary>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-p-line p-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-              <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))]">
+              <div className="grid content-start items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))]">
                 {concept?.target_persona && <AngleField label="Persona objetivo" value={concept.target_persona as string} accent="sky" icon="👤" />}
                 {concept?.pain_point && <AngleField label="Pain point" value={concept.pain_point as string} accent="rose" icon="⚡" />}
                 {concept?.transformation && <AngleField label="Transformación" value={concept.transformation as string} accent="emerald" icon="✦" />}
                 {concept?.why_it_works && <AngleField label="Por qué funciona" value={concept.why_it_works as string} accent="amber" icon="💡" />}
                 {concept?.product_service && <AngleField label="Producto / servicio" value={concept.product_service as string} accent="slate" icon="🛍" />}
               </div>
+              <div className="space-y-4">
+              {line && (
+                <div className="space-y-3.5 rounded-2xl border border-p-line p-5" style={{ borderTopColor: line.color ?? undefined, borderTopWidth: 3 }}>
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-mute">Línea de marca</p>
+                    <p className="flex items-center gap-2 text-[15px] font-semibold"><i className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color ?? "#9aa1ad" }} /><span className="truncate">{line.name}</span></p>
+                  </div>
+                  {line.description && <ClampText text={line.description} lines={4} className="text-[13px] leading-relaxed text-p-ink-2" />}
+                  {line.usps?.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-green">Puntos de venta de la línea</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {line.usps.map((u, i) => <span key={i} className="rounded-lg border border-p-green-line bg-p-green-soft px-2.5 py-1 text-[11.5px] font-medium text-p-green">{u}</span>)}
+                      </div>
+                    </div>
+                  )}
+                  {line.pain_points?.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-p-rose">Dolores de la línea</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {line.pain_points.map((u, i) => <span key={i} className="rounded-lg border border-p-rose-line bg-p-rose-soft px-2.5 py-1 text-[11.5px] font-medium text-p-rose">{u}</span>)}
+                      </div>
+                    </div>
+                  )}
+                  {line.keywords?.length > 0 && <p className="text-[11.5px] leading-relaxed text-p-faint">Palabras clave: {line.keywords.join(" · ")}</p>}
+                </div>
+              )}
               {brain && (
                 <div className="space-y-3.5 rounded-2xl border border-p-line p-5">
                   <div className="flex items-center gap-3">
@@ -197,6 +235,7 @@ export default async function ShareBriefPage({ params }: Props) {
                   )}
                 </div>
               )}
+              </div>
             </div>
           </details>
         )}

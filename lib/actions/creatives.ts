@@ -838,6 +838,7 @@ export async function generateBriefContent(briefId: string): Promise<BriefConten
       .eq("id", briefId)
       .single()
     if (!brief) throw new Error("Brief not found")
+    const lineId: string | null = brief.brand_line_id ?? (brief.concept as { brand_line_id?: string | null } | null)?.brand_line_id ?? null
 
     const { data: brain } = await supabase
       .from("brand_brains")
@@ -847,11 +848,11 @@ export async function generateBriefContent(briefId: string): Promise<BriefConten
     if (!brain) throw new Error("Brand Brain not found")
 
     let brandLineBlock = ""
-    if (brief.brand_line_id) {
+    if (lineId) {
       const { data: line } = await supabase
         .from("brand_lines")
         .select("name, description, usps, pain_points, keywords")
-        .eq("id", brief.brand_line_id)
+        .eq("id", lineId)
         .single()
       if (line) {
         brandLineBlock = `\nLÍNEA DE PRODUCTO/SERVICIO — ${line.name}:
@@ -976,8 +977,8 @@ El brief debe ser accionable: un editor o diseñador que lo lea debe poder empez
           .filter((a) => a.isVideo && !skipIds.has(a.id))
 
         if (videoAds.length > 0) {
-          const lineData = brief.brand_line_id
-            ? (await supabase.from("brand_lines").select("name, description, usps, pain_points, keywords").eq("id", brief.brand_line_id).single()).data
+          const lineData = lineId
+            ? (await supabase.from("brand_lines").select("name, description, usps, pain_points, keywords").eq("id", lineId).single()).data
             : null
 
           const POLL_INTERVAL_MS = 3000
@@ -1102,20 +1103,34 @@ export async function getClientScriptsForProject(
   return (data ?? []) as any
 }
 
-export async function getBriefByToken(token: string): Promise<(CreativeBrief & { attached_ads?: any[] }) | null> {
+export type BriefBrandLine = { id: string; name: string; color: string | null; description: string | null; usps: string[]; pain_points: string[]; keywords: string[] }
+
+export async function getBriefByToken(token: string): Promise<(CreativeBrief & { attached_ads?: any[]; line?: BriefBrandLine | null }) | null> {
   const supabase = createAdminClient()
   const { data } = await supabase
     .from("creative_briefs")
     .select(`
       *,
-      concept:creative_concepts!concept_id(id, name, angle_type, organizing_principle, target_persona, pain_point, why_it_works, objection, transformation, funnel_stage, awareness_stage, product_service),
+      concept:creative_concepts!concept_id(id, name, angle_type, organizing_principle, target_persona, pain_point, why_it_works, objection, transformation, funnel_stage, awareness_stage, product_service, brand_line_id),
       brand_brain:brand_brains!brand_brain_id(id, name, industry, language, logo_url, logo_square_url, logo_horizontal_url, description, tone_of_voice, usps, key_benefits, pain_points, target_audience, ctas)
     `)
     .eq("share_token", token)
     .single()
   if (!data) return null
 
-  const brief = data as CreativeBrief & { attached_ads?: any[] }
+  const brief = data as CreativeBrief & { attached_ads?: any[]; line?: BriefBrandLine | null }
+
+  // Línea de marca: la del brief y, si no la tiene (briefs viejos o creados
+  // cuando el concepto aún no tenía línea), la de su concepto.
+  const lineId = brief.brand_line_id ?? (brief.concept as { brand_line_id?: string | null } | null)?.brand_line_id ?? null
+  if (lineId) {
+    const { data: line } = await supabase
+      .from("brand_lines")
+      .select("id, name, color, description, usps, pain_points, keywords")
+      .eq("id", lineId)
+      .maybeSingle()
+    brief.line = (line as BriefBrandLine | null) ?? null
+  }
 
   if (brief.attached_ad_ids && brief.attached_ad_ids.length > 0) {
     const { data: ads } = await supabase
@@ -1690,8 +1705,9 @@ export async function generateReferenceScript(briefId: string, adId: string): Pr
     .select("name, industry, language, tone_of_voice, usps, key_benefits, pain_points, target_audience, ctas, description")
     .eq("id", brief.brand_brain_id).single()
   if (!brain) return { error: "Brand Brain no encontrado" }
-  const lineData = brief.brand_line_id
-    ? (await supabase.from("brand_lines").select("name, description, usps, pain_points, keywords").eq("id", brief.brand_line_id).single()).data
+  const lineId: string | null = brief.brand_line_id ?? (brief.concept as { brand_line_id?: string | null } | null)?.brand_line_id ?? null
+  const lineData = lineId
+    ? (await supabase.from("brand_lines").select("name, description, usps, pain_points, keywords").eq("id", lineId).single()).data
     : null
   const { data: ad } = await supabase.from("saved_ads").select("id, video_url, cached_video_url, ad_snapshot").eq("id", adId).single()
   const videoUrl = ad ? resolveSavedAdMedia(ad).videoUrl : null
