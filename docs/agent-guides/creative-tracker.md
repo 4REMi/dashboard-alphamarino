@@ -107,6 +107,10 @@ del brief falla, los videos se tropicalizan igual y se avisa
   (`assets-table.tsx`) solo se muestra la versión ACTUAL de cada cadena por
   default, con un "N revisiones anteriores" colapsable debajo — el historial
   nunca se pierde, solo se colapsa.
+- **Fila de concepto, columna final (2026-12-03):** el chip de guiones (📄 N) se
+  queda; el de assets ahora es un mini deck de cartas (`CreativeDeck` en
+  `concepts-table.tsx`) con las miniaturas de los 3 creativos más recientes (solo
+  la versión vigente de cada pieza) y el número de piezas.
 - **Avisar al equipo cuando el cliente comenta**: antes, `submitClientReview`/
   `submitBriefClientReview` (`lib/actions/client-review.ts`) no avisaban a
   nadie — el equipo solo se enteraba si alguien abría el proyecto. Ahora

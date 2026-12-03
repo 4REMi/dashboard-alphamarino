@@ -208,6 +208,40 @@ function assetFileUrl(a: CreativeAsset): string | null {
   return a.file_path ? ASSET_BASE + a.file_path : a.asset_url
 }
 
+// Mini "deck de cartas" con las miniaturas de los 3 creativos más recientes
+// del concepto (solo la versión vigente de cada pieza) y cuántos son.
+function CreativeDeck({ assets }: { assets: CreativeAsset[] }) {
+  const pieces = buildPieces(assets)
+  const latest = pieces.map((p) => p.current).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 3)
+  const n = pieces.length
+  // Atrás la más vieja de las tres; enfrente la más reciente.
+  const cards = [...latest].reverse()
+  const tilt = cards.length === 3 ? [-9, 0, 9] : cards.length === 2 ? [-6, 6] : [0]
+  return (
+    <span className="relative inline-flex items-center pl-1 pr-1.5" title={`${n} creativo${n !== 1 ? "s" : ""}`}>
+      <span className="relative h-9" style={{ width: 22 + (cards.length - 1) * 9 }}>
+        {cards.map((a, i) => {
+          const url = assetThumbUrl(a)
+          const isVideo = (a.file_type ?? "").startsWith("video") && !a.thumbnail_path
+          return (
+            <span key={a.id}
+              className="absolute top-0 w-[26px] h-9 rounded-[4px] overflow-hidden bg-muted ring-2 ring-background shadow-sm"
+              style={{ left: i * 9, transform: `rotate(${tilt[i]}deg)`, transformOrigin: "50% 100%", zIndex: i }}>
+              {url ? (
+                isVideo
+                  ? <video src={url} muted playsInline preload="metadata" className="w-full h-full object-cover pointer-events-none" />
+                  // eslint-disable-next-line @next/next/no-img-element
+                  : <img src={url} alt="" loading="lazy" className="w-full h-full object-cover" />
+              ) : <ImageIcon className="w-3 h-3 m-auto mt-3 text-muted-foreground" />}
+            </span>
+          )
+        })}
+      </span>
+      <span className="ml-1.5 text-[11px] font-semibold tabular-nums text-foreground/80">{n}</span>
+    </span>
+  )
+}
+
 // Una pieza = la versión vigente + las anteriores (encadenadas con
 // revises_asset_id). Así una revisión no aparece como un asset más.
 interface AssetPiece { current: CreativeAsset; versions: CreativeAsset[] }
@@ -2041,12 +2075,7 @@ function ConceptRow({
               </span>
             )
           })()}
-          {conceptAssets.length > 0 && (
-            <span className="inline-flex items-center gap-0.5 text-xs text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-full" title={`${conceptAssets.length} asset${conceptAssets.length !== 1 ? "s" : ""}`}>
-              <Upload className="w-3 h-3" />
-              {conceptAssets.length}
-            </span>
-          )}
+          {conceptAssets.length > 0 && <CreativeDeck assets={conceptAssets} />}
           {!isAdminOrSubadmin && conceptBriefs.length === 0 && conceptAssets.length === 0 && (
             <span className="text-xs text-muted-foreground">Ver →</span>
           )}
