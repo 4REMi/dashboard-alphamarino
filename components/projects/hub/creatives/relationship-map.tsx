@@ -18,7 +18,7 @@ import {
   type RelationshipMapData,
 } from "@/lib/actions/relationship-map"
 import { METRIC_DEFS, TREND_WINDOW_LABELS, type MetricKey } from "@/lib/constants/paid-media-metrics"
-import { CONCEPT_STATUS_COLORS, ANGLE_GUIDE, FUNNEL_COLORS, AWARENESS_LABELS } from "@/lib/constants/creatives"
+import { CONCEPT_STATUS_COLORS, CONCEPT_STATUS_LABELS, ANGLE_GUIDE, FUNNEL_COLORS, AWARENESS_LABELS } from "@/lib/constants/creatives"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { setCampaignTrendOverride } from "@/lib/actions/projects"
@@ -132,7 +132,7 @@ function ConceptMechanismModal({ concept, onClose }: { concept: CreativeConcept;
             )}
             <DialogTitle className="text-xl leading-tight">{concept.name || "Concepto"}</DialogTitle>
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge className={cn("text-xs border-0", CONCEPT_STATUS_COLORS[concept.status])}>{concept.status}</Badge>
+              {CONCEPT_STATUS_LABELS[concept.status] && <Badge className={cn("text-xs border-0", CONCEPT_STATUS_COLORS[concept.status])}>{CONCEPT_STATUS_LABELS[concept.status]}</Badge>}
               {angleEntry && (
                 <span className="text-sm text-muted-foreground flex items-center gap-1">
                   <span className="text-base">{angleEntry.emoji}</span>
@@ -264,11 +264,9 @@ function ConceptNode({ data }: NodeProps<Node<{ concept: RelationshipMapData["co
           <span title="Evergreen" className="flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-600">
             <InfinityIcon className="w-3 h-3" />
           </span>
-        ) : (
-          <span className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded-full", CONCEPT_STATUS_COLORS[concept.status as keyof typeof CONCEPT_STATUS_COLORS] ?? "bg-gray-100 text-gray-600")}>
-            {concept.status}
-          </span>
-        )}
+        ) : concept.status === "Archived" ? (
+          <span className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded-full", CONCEPT_STATUS_COLORS.Archived)}>Archivado</span>
+        ) : null}
         {concept.funnelStage && (
           <span className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded", FUNNEL_COLORS[concept.funnelStage as keyof typeof FUNNEL_COLORS] ?? "bg-gray-100")}>
             {concept.funnelStage}

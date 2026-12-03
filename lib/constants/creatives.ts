@@ -275,6 +275,9 @@ export const FUNNEL_COLORS: Record<string, string> = {
 export const CONCEPT_STATUS_COLORS: Record<string, string> = {
   Active:     "bg-emerald-100 text-emerald-700",
   Archived:   "bg-gray-100 text-gray-500",
-  Transmuted: "bg-blue-100 text-blue-700",
   Evergreen:  "bg-amber-100 text-amber-700",
 }
+
+// Status de concepto: solo se muestran las excepciones. "Active" es el normal
+// (no se pinta) y "Transmuted" ya no se usa (se trata como normal).
+export const CONCEPT_STATUS_LABELS: Record<string, string> = { Archived: "Archivado", Evergreen: "⭐ Evergreen" }

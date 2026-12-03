@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { ConceptModal } from "./concept-modal"
 import { AssetModal } from "./asset-modal"
 import { generateCreativeConcepts, confirmAIDrafts, deleteConcept, bulkDeleteConcepts, deleteBrief, deleteAsset, toggleClientVisible, updateBriefTitle, setAssetBrief, moveAssetsToConcept, setAssetInternalApproval, autoApproveBriefScripts, setAssetOriginCycle } from "@/lib/actions/creatives"
-import { CONCEPT_STATUS_COLORS, AWARENESS_LABELS, ANGLE_GUIDE, PRODUCTION_STATUS_COLORS, VERDICT_COLORS } from "@/lib/constants/creatives"
+import { CONCEPT_STATUS_COLORS, CONCEPT_STATUS_LABELS, AWARENESS_LABELS, ANGLE_GUIDE, PRODUCTION_STATUS_COLORS, VERDICT_COLORS } from "@/lib/constants/creatives"
 import type { CreativeConcept, CreativeAsset, CreativeBrief, BrandLine, AdCloneLine } from "@/lib/types"
 import type { AIDraftConcept } from "@/lib/actions/creatives"
 import type { AssetMetaLinkStatus } from "@/lib/actions/paid-media-performance"
@@ -545,9 +545,9 @@ function ConceptDetailModal({
               {concept.name || "Concepto"}
             </DialogTitle>
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge className={cn("text-xs border-0", CONCEPT_STATUS_COLORS[concept.status])}>
-                {concept.status}
-              </Badge>
+              {CONCEPT_STATUS_LABELS[concept.status] && (
+                <Badge className={cn("text-xs border-0", CONCEPT_STATUS_COLORS[concept.status])}>{CONCEPT_STATUS_LABELS[concept.status]}</Badge>
+              )}
               {angleEntry && (
                 <span className="text-sm text-muted-foreground flex items-center gap-1">
                   <span className="text-base">{angleEntry.emoji}</span>
@@ -1220,7 +1220,7 @@ function AIDraftRows({
   return (
     <>
       <tr>
-        <td colSpan={7} className="px-4 py-2 bg-purple-50 border-t border-purple-200">
+        <td colSpan={6} className="px-4 py-2 bg-purple-50 border-t border-purple-200">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-purple-700 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
@@ -1513,7 +1513,6 @@ export function ConceptsTable({ concepts: allConcepts, assets: allAssets, briefs
               )}
             </th>
           )}
-          <th className={cn(subTh, "w-16")}>Status</th>
           <th className={cn(subTh, "w-44")}>Concepto</th>
           <th className={cn(subTh, "w-52")}>Persona</th>
           <th className={cn(subTh, "w-36")}>Ángulo</th>
@@ -1531,7 +1530,7 @@ export function ConceptsTable({ concepts: allConcepts, assets: allAssets, briefs
       <>
         {evergreen.length > 0 && (
           <tr>
-            <td colSpan={7} className="px-4 py-1.5 bg-amber-50/60 border-t">
+            <td colSpan={6} className="px-4 py-1.5 bg-amber-50/60 border-t">
               <span className="text-xs font-semibold text-amber-700 flex items-center gap-1">
                 <Star className="w-3 h-3" />
                 Evergreen
@@ -1729,7 +1728,7 @@ export function ConceptsTable({ concepts: allConcepts, assets: allAssets, briefs
                     {renderConceptRows(groupConcepts)}
                     {groupConcepts.length === 0 && !(showDraftsHere && aiDrafts.length > 0) && (
                       <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center">
+                        <td colSpan={6} className="px-4 py-8 text-center">
                           <div className="flex flex-col items-center gap-2">
                             <p className="text-sm text-muted-foreground">
                               {line ? `Sin conceptos para ${line.name}` : "Sin conceptos"}
@@ -2008,9 +2007,10 @@ function ConceptRow({
   const angleEntry = ANGLE_GUIDE.find((a) => a.name === concept.angle_type)
   const liveRollup  = conceptLiveRollup(conceptAssets.map((a) => a.id), assetLinkStatus)
   const archivedButLive = concept.status === "Archived" && liveRollup.anyActive
+  const archived = concept.status === "Archived"
 
   return (
-    <tr className={cn("border-t hover:bg-muted/30 transition-colors cursor-pointer", selected && "bg-purple-50/50")} onClick={onClick}>
+    <tr className={cn("border-t hover:bg-muted/30 transition-colors cursor-pointer", selected && "bg-purple-50/50", archived && "opacity-60 hover:opacity-100")} onClick={onClick}>
       {isAdminOrSubadmin && (
         <td className="px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}>
           <input
@@ -2022,24 +2022,24 @@ function ConceptRow({
         </td>
       )}
       <td className="px-3 py-3">
-        <div className="flex items-center gap-1 flex-wrap">
-          <Badge className={cn("text-xs border-0", CONCEPT_STATUS_COLORS[concept.status])}>
-            {concept.status}
-          </Badge>
+        {/* Sin columna de status: solo se marcan las excepciones (archivado,
+            evergreen) y las señales (en Meta, evolución de otro concepto). */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {archivedButLive ? (
+            <span title={`Archivado pero sigue corriendo en Meta — ${fmt$(liveRollup.totalSpend)} este ciclo`}>
+              <AlertTriangle className="w-3.5 h-3.5 text-destructive" />
+            </span>
+          ) : <LiveMedal rollup={liveRollup} />}
+          <span className={cn("text-sm font-medium", archived && "text-muted-foreground")}>{concept.name || "—"}</span>
           {concept.parent_concept_id && (
             <span title="Evolución de concepto anterior">
               <ArrowUpRight className="w-3 h-3 text-muted-foreground" />
             </span>
           )}
-          {archivedButLive ? (
-            <span title={`Archivado pero sigue corriendo en Meta — ${fmt$(liveRollup.totalSpend)} este ciclo`}>
-              <AlertTriangle className="w-3 h-3 text-destructive" />
-            </span>
-          ) : <LiveMedal rollup={liveRollup} />}
+          {CONCEPT_STATUS_LABELS[concept.status] && (
+            <span className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded-full", CONCEPT_STATUS_COLORS[concept.status])}>{CONCEPT_STATUS_LABELS[concept.status]}</span>
+          )}
         </div>
-      </td>
-      <td className="px-3 py-3">
-        <div className="text-sm font-medium">{concept.name || "—"}</div>
         <ConceptAttentionNotes conceptAssets={conceptAssets} conceptBriefs={conceptBriefs} onOpenBrief={onOpenBrief} />
       </td>
       <td className="px-3 py-3">

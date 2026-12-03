@@ -18,8 +18,13 @@ entre sí:
 - **`client_status`** (`creative_assets.client_status`/`client_feedback`, o
   `creative_briefs.script_reviews` por script) — si el CLIENTE lo aprobó o pidió
   cambios. Independiente de `production_status`.
-- **`creative_concepts.status`** — ciclo de vida del concepto (Activo/Archivado/
-  Transmutado/Evergreen), no del asset.
+- **`creative_concepts.status`** — ciclo de vida del concepto, no del asset.
+  Desde 2026-12-03 la tabla NO tiene columna de status: solo se marcan las
+  excepciones junto al nombre (`CONCEPT_STATUS_LABELS`): "Archivado" (fila
+  atenuada; además no se ofrece en Ad Lab y avisa si sigue corriendo en Meta) y
+  "⭐ Evergreen" (etiqueta manual). `Active` es el normal ("Normal" en el modal) y
+  no se pinta. `Transmuted` ya no se ofrece; un concepto viejo con ese valor se ve
+  como normal.
 - **`verdict`** — llamada de desempeño post-lanzamiento (Winner/Scale/Iterate/
   Archive), admin/subadmin only.
 

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { createConcept, updateConcept, deleteConcept, autofillConcept } from "@/lib/actions/creatives"
-import { ANGLE_GUIDE, AWARENESS_LABELS, CONCEPT_STATUS_COLORS } from "@/lib/constants/creatives"
+import { ANGLE_GUIDE, AWARENESS_LABELS, CONCEPT_STATUS_COLORS, CONCEPT_STATUS_LABELS } from "@/lib/constants/creatives"
 import type { BrandLine, CreativeConcept, CreativeAsset, FunnelStage } from "@/lib/types"
 import { Trash2, ArrowUpRight, Wand2, Loader2, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -20,7 +20,9 @@ const FUNNEL: { v: FunnelStage; label: string; hint: string }[] = [
   { v: "MOF", label: "MOF", hint: "Consideración" },
   { v: "BOF", label: "BOF", hint: "Conversión" },
 ]
-const STATUSES = ["Active", "Archived", "Transmuted", "Evergreen"] as const
+// "Transmuted" ya no se ofrece (un concepto viejo con ese valor se ve como normal).
+const STATUSES = ["Active", "Evergreen", "Archived"] as const
+const STATUS_OPTION_LABELS: Record<(typeof STATUSES)[number], string> = { Active: "Normal", Evergreen: "⭐ Evergreen", Archived: "Archivado" }
 
 interface ConceptModalProps {
   projectId: string
@@ -135,7 +137,7 @@ export function ConceptModal({ projectId, cycleId, concept, isAdminOrSubadmin, o
           <div className="px-6 pt-5 pb-4 border-b border-border space-y-3">
             <div className="flex items-center gap-2 pr-8">
               <DialogTitle className="text-lg">{isEdit ? "Editar concepto" : "Nuevo concepto"}</DialogTitle>
-              {isEdit && <span className={cn("text-[11px] font-semibold px-2 py-0.5 rounded-full", CONCEPT_STATUS_COLORS[concept.status])}>{concept.status}</span>}
+              {isEdit && CONCEPT_STATUS_LABELS[concept.status] && <span className={cn("text-[11px] font-semibold px-2 py-0.5 rounded-full", CONCEPT_STATUS_COLORS[concept.status])}>{CONCEPT_STATUS_LABELS[concept.status]}</span>}
             </div>
             {concept?.parent && (
               <p className="text-xs text-muted-foreground inline-flex items-center gap-1.5"><ArrowUpRight className="w-3.5 h-3.5" />Evolución de <b className="font-medium">{concept.parent.angle_type ?? "concepto anterior"}</b></p>
@@ -249,8 +251,8 @@ export function ConceptModal({ projectId, cycleId, concept, isAdminOrSubadmin, o
             {isEdit && (
               <section className="space-y-3 border-t border-border pt-5">
                 <div className="space-y-1">
-                  <Label>Status</Label>
-                  <Segmented value={form.status as (typeof STATUSES)[number]} onChange={(v) => v && set("status", v)} options={STATUSES.map((s) => ({ v: s, label: s }))} />
+                  <Label hint="archivado: ya no se ofrece en Ad Lab">Estado</Label>
+                  <Segmented value={(STATUSES as readonly string[]).includes(form.status) ? form.status as (typeof STATUSES)[number] : "Active"} onChange={(v) => v && set("status", v)} options={STATUSES.map((s) => ({ v: s, label: STATUS_OPTION_LABELS[s] }))} />
                 </div>
                 {isAdminOrSubadmin && (
                   <div className="space-y-1">
