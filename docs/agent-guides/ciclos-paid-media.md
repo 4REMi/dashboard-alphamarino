@@ -344,3 +344,13 @@ activo». Por teclado, el primer día de cada ciclo entra al orden de tabulació
 Creative Tracker ya no tiene desplegable de ciclo en la vista de tabla: muestra «Ciclo …» y
 «Cambiar ciclo ↑», que sube al historial. Solo la vista «Mapa» (pantalla completa, donde no
 se ve el historial) conserva su selector.
+
+**Aviso «Faltan entregables en N ciclos pasados»** (en el encabezado del historial):
+fondo rojo suave con un botón por ciclo («28 oct – 26 nov · 5 pendientes») que coloca
+la página en ese ciclo para completarlo en «Alcance del servicio». El menú del ciclo
+en el calendario también dice «Faltan N entregables de este ciclo». Cuenta solo lo
+que se registró y quedó incompleto (entregado < esperado) en ciclos ya terminados, de
+líneas vigentes (ofertas adjuntas y entregables personalizados); no cuenta lo nunca
+registrado ni lo de ofertas quitadas. Cálculo: `lib/deliverables/pending-by-cycle.ts`
+(solo si quien ve tiene `view_service_deliverables`). Al marcar en un periodo pasado,
+la tarjeta de alcance refresca la página para que el aviso se actualice.

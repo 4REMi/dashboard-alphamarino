@@ -38,6 +38,7 @@ import type { MetricKey } from "@/lib/constants/paid-media-metrics"
 import { PaidMediaCycleHistory } from "@/components/projects/hub/paid-media-cycle-history"
 import { WebContextCard } from "@/components/projects/hub/web-context-card"
 import { ServiceDeliverablesCard } from "@/components/projects/hub/service-deliverables-card"
+import { pendingDeliverablesByCycle } from "@/lib/deliverables/pending-by-cycle"
 import { ExpandableDescription } from "@/components/projects/expandable-description"
 import { DeliverablesSectionClient } from "@/components/projects/deliverables-section"
 import { Progress } from "@/components/ui/progress"
@@ -122,6 +123,10 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
   // mismo que preselecciona el Creative Tracker. Antes quedaba null y
   // "Anuncios en Meta" no aparecía hasta elegir otro ciclo y regresar.
   const viewCycle     = (cycles as PaidMediaCycle[]).find((c) => c.id === ciclo) ?? activeCycle ?? (cycles as PaidMediaCycle[])[0] ?? null
+  // Entregables que quedaron incompletos en ciclos pasados (aviso del Historial de Ciclos).
+  const pendingByCycle = isPaidMedia && canViewServiceDeliverables && (cycles as PaidMediaCycle[]).length > 0
+    ? await pendingDeliverablesByCycle(supabase, project.id, cycles as PaidMediaCycle[], new Date().toISOString().slice(0, 10)).catch(() => ({}))
+    : {}
 
   // Fetch initial creatives + meta campaigns + integrations for active cycle
   const [initialConcepts, initialAssets, integrations, brandBrains, brandLines, importedMetaCreatives, initialCreativeCards] = isPaidMedia
@@ -258,7 +263,7 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
             coloca toda la página en él (?ciclo=…): alcance del servicio,
             Creative Tracker, anuncios y campañas manuales. ── */}
         {isPaidMedia && (cycles as PaidMediaCycle[]).length > 0 && (
-          <PaidMediaCycleHistory projectId={project.id} cycles={cycles as PaidMediaCycle[]} canEdit={isAdminOrSubadmin} canRepair={isAdminOrSubadmin || memberProfiles.some((m) => m.id === user!.id)} viewCycleId={viewCycle?.id ?? null} />
+          <PaidMediaCycleHistory projectId={project.id} cycles={cycles as PaidMediaCycle[]} canEdit={isAdminOrSubadmin} canRepair={isAdminOrSubadmin || memberProfiles.some((m) => m.id === user!.id)} viewCycleId={viewCycle?.id ?? null} pendingByCycle={pendingByCycle} />
         )}
 
         {canViewServiceDeliverables && (

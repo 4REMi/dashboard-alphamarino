@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -64,6 +65,7 @@ const rowTone = (r: ProjectDeliverablePeriod) =>
   r.fulfilled_quantity >= r.expected_quantity ? "bg-emerald-500" : r.fulfilled_quantity > 0 ? "bg-amber-400" : "bg-muted-foreground/30"
 
 export function ServiceDeliverablesCard({ projectId, canManage, canMark, focus = null }: Props) {
+  const router = useRouter()
   const [data, setData] = useState<ScopeOverview | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null) // period start
@@ -121,7 +123,11 @@ export function ServiceDeliverablesCard({ projectId, canManage, canMark, focus =
 
   function mark(row: ProjectDeliverablePeriod, next: number) {
     setData((d) => d && { ...d, rows: d.rows.map((r) => (r.id === row.id ? { ...r, fulfilled_quantity: next, marked_late: r.marked_late || viewingPast } : r)) })
-    startTransition(async () => { await updateDeliverableFulfilled(row.id, next, projectId) })
+    startTransition(async () => {
+      await updateDeliverableFulfilled(row.id, next, projectId)
+      // En un periodo pasado cambia el aviso «Faltan entregables» del historial de ciclos.
+      if (viewingPast) router.refresh()
+    })
   }
 
   function openPicker() {

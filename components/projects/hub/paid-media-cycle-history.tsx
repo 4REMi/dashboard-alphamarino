@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import type { PaidMediaCycle } from "@/lib/types"
 import { updateCycleManualMetrics } from "@/lib/actions/projects"
 import { formatCycleRange, cn } from "@/lib/utils"
-import { X } from "lucide-react"
+import { TriangleAlert, X } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { CycleReviewModal } from "./cycle-review-modal"
 import { CycleRepairModal } from "./cycle-repair-modal"
@@ -20,6 +20,8 @@ interface Props {
   // Ciclo en el que está posicionada la página (?ciclo=…). Elegir otro mueve
   // toda la página a ese ciclo: alcance del servicio, Creative Tracker y anuncios.
   viewCycleId?: string | null
+  // Entregables incompletos por ciclo pasado (id de ciclo → pendientes).
+  pendingByCycle?: Record<string, { items: number; units: number }>
 }
 
 // Un color por ciclo (en orden cronológico) para distinguirlos en el calendario.
@@ -47,7 +49,7 @@ type Menu = { cycleId: string; x: number; y: number; pinned: boolean }
  * ciclo resalta el ciclo completo y abre su menú: colocarse en él («Ver este
  * ciclo»), sus métricas y, para el equipo, editar el resumen o el repaso.
  */
-export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, viewCycleId = null }: Props) {
+export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, viewCycleId = null, pendingByCycle = {} }: Props) {
   const router = useRouter()
   const [repairing, setRepairing] = useState(false)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -118,6 +120,8 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, v
   useEffect(() => () => cancelClose(), [])
 
   if (cycles.length === 0) return null
+  // Ciclos pasados con entregables incompletos, del más reciente al más viejo.
+  const pending = [...ordered].reverse().filter((c) => (pendingByCycle[c.id]?.units ?? 0) > 0)
   const menuCycle = menu ? cycles.find((c) => c.id === menu.cycleId) ?? null : null
   const highlightId = menu?.cycleId ?? null
 
@@ -134,6 +138,29 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, v
             </p>
           )}
         </div>
+        {pending.length > 0 && (
+          <div role="status" className="max-w-xl rounded-lg bg-red-50 px-3.5 py-2.5 text-xs text-red-900 dark:bg-red-950/40 dark:text-red-200">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+              Faltan entregables en {pending.length === 1 ? "1 ciclo pasado" : `${pending.length} ciclos pasados`}
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {pending.slice(0, 4).map((c) => {
+                const p = pendingByCycle[c.id]!
+                const isHere = c.id === shownId
+                return (
+                  <button key={c.id} onClick={() => goToCycle(c.id)} disabled={isHere}
+                    title={isHere ? "Ya estás viendo este ciclo: complétalo en «Alcance del servicio»" : "Colocarse en este ciclo para completar sus entregables"}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-white/80 px-2 py-1 font-medium text-red-900 hover:bg-white disabled:cursor-default disabled:opacity-70 dark:bg-red-900/40 dark:text-red-100 dark:hover:bg-red-900/60">
+                    <span className="h-2 w-2 rounded-[2px]" style={{ backgroundColor: colorById.get(c.id) }} />
+                    {formatCycleRange(c.start_date, c.end_date)} · {p.units} pendiente{p.units === 1 ? "" : "s"}{isHere ? " · viendo" : ""}
+                  </button>
+                )
+              })}
+              {pending.length > 4 && <span className="self-center text-red-800/80 dark:text-red-200/80">y {pending.length - 4} más</span>}
+            </div>
+          </div>
+        )}
         {canRepair && (
           <button onClick={() => setRepairing(true)} className="text-xs text-muted-foreground hover:text-foreground border border-border rounded-md px-2.5 py-1">
             Reparar ciclos
@@ -205,6 +232,7 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, v
               cycle={menuCycle}
               color={colorById.get(menuCycle.id)!}
               isViewing={menuCycle.id === shownId}
+              pendingUnits={pendingByCycle[menuCycle.id]?.units ?? 0}
               canEdit={canEdit}
               onView={() => goToCycle(menuCycle.id)}
               onEdit={() => { setEditing(menuCycle); setMenu(null) }}
@@ -221,10 +249,11 @@ export function PaidMediaCycleHistory({ projectId, cycles, canEdit, canRepair, v
   )
 }
 
-function CycleMenu({ cycle, color, isViewing, canEdit, onView, onEdit, onReview, onClose }: {
+function CycleMenu({ cycle, color, isViewing, pendingUnits, canEdit, onView, onEdit, onReview, onClose }: {
   cycle: PaidMediaCycle
   color: string
   isViewing: boolean
+  pendingUnits: number
   canEdit: boolean
   onView: () => void
   onEdit: () => void
@@ -255,6 +284,12 @@ function CycleMenu({ cycle, color, isViewing, canEdit, onView, onEdit, onReview,
         )}
       </div>
 
+      {pendingUnits > 0 && (
+        <p className="flex items-center gap-1.5 rounded-md bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+          Faltan {pendingUnits} entregable{pendingUnits === 1 ? "" : "s"} de este ciclo
+        </p>
+      )}
       {isViewing ? (
         <p className="rounded-md bg-primary/10 px-3 py-2 text-center text-xs font-semibold text-primary">Estás viendo este ciclo</p>
       ) : (
