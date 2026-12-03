@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Download, Printer, RefreshCw, Sparkles, Check, Plus, X, Loader2, Trash2, Eye, EyeOff, RotateCcw } from "lucide-react"
 import { saveReportSections, regenerateReport, setReportDelivered, deleteReport } from "@/lib/actions/reports"
-import { campaignKey, deliverableKey, type PaidMediaReport, type ReportSections, type ReportTableConfig } from "@/lib/reports/types"
+import { campaignKey, deliverableKey, REPORT_SECTIONS, sectionHasData, type PaidMediaReport, type ReportSections, type ReportTableConfig } from "@/lib/reports/types"
 import { ReportDocument } from "@/components/reports/report-document"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { cn } from "@/lib/utils"
@@ -138,6 +138,36 @@ export function ReportEditor({ initial }: { initial: PaidMediaReport }) {
               <button onClick={() => regenerate(false)} disabled={!!busy} className="flex-1 h-8 rounded-md border border-border text-xs inline-flex items-center justify-center gap-1.5 hover:bg-muted disabled:opacity-50"><Sparkles className="w-3.5 h-3.5" />Reescribir narrativa</button>
               <button onClick={() => regenerate(true)} disabled={!!busy} title="Vuelve a leer los números del dashboard y reescribe" className="h-8 px-3 rounded-md border border-border text-xs inline-flex items-center gap-1.5 hover:bg-muted disabled:opacity-50"><RefreshCw className="w-3.5 h-3.5" />Actualizar datos</button>
             </div>
+          </section>
+
+          {/* Secciones visuales: cuáles se incluyen en el reporte (web, PDF y Word). */}
+          <section className="rounded-lg border border-border bg-background p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Secciones del reporte</p>
+            {REPORT_SECTIONS.every((x) => !sectionHasData(report.data, x.key)) ? (
+              <p className="text-[11px] text-muted-foreground">Este reporte se generó antes de que existieran gráficos. Usa &quot;Actualizar datos&quot; para traerlos.</p>
+            ) : (
+              <div className="divide-y divide-border">
+                {REPORT_SECTIONS.map((x) => {
+                  const has = sectionHasData(report.data, x.key)
+                  const included = has && sections.secciones?.[x.key] !== false
+                  return (
+                    <label key={x.key} className={cn("flex items-start gap-2.5 py-2", has ? "cursor-pointer" : "opacity-50 cursor-not-allowed")}>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm font-medium text-foreground">{x.label}</span>
+                        <span className="block text-[11px] text-muted-foreground leading-snug">{has ? x.hint : "Sin datos en este periodo."}</span>
+                      </span>
+                      <input type="checkbox" role="switch" checked={included} disabled={!has}
+                        onChange={(e) => set({ secciones: { ...sections.secciones, [x.key]: e.target.checked } })}
+                        className="peer sr-only" />
+                      <span aria-hidden className={cn("mt-0.5 relative w-8 h-[18px] shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
+                        included ? "bg-primary" : "bg-muted-foreground/30")}>
+                        <span className={cn("absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white shadow transition-all", included ? "left-[16px]" : "left-[2px]")} />
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
           </section>
 
           <section>

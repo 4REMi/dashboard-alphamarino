@@ -25,6 +25,7 @@ export interface ReportCampaign {
 }
 
 export interface ReportCreative {
+  adId?: string
   adName: string
   campaign: string | null
   concept: string | null
@@ -34,7 +35,14 @@ export interface ReportCreative {
   costoPorResultado: number | null
   ctr: number | null
   ganador: boolean
+  // Solo anuncios de video: % que se quedó 3 s (gancho), % de esos que llegó a
+  // ThruPlay (retención) y % que lo vio completo.
+  video?: { gancho: number | null; retencion: number | null; completado: number | null } | null
+  // Diagnóstico de Meta vs. anuncios que compiten por la misma audiencia.
+  calidad?: { calidad: string | null; interaccion: string | null; conversion: string | null } | null
 }
+
+export interface ReportKpi { etiqueta: string; valor: string; delta?: ReportRow["delta"] }
 
 export interface ReportData {
   cliente: string
@@ -49,7 +57,26 @@ export interface ReportData {
   creativos: ReportCreative[]
   entregables: { texto: string; hecho: number; esperado: number }[]
   previo: { label: string; gasto: number; resultados: number; costoPorResultado: number | null } | null
+  // ── Visual (opcional: los reportes generados antes no lo traen) ──
+  kpis?: ReportKpi[]
+  diario?: { fecha: string; gasto: number; resultados: number; impresiones: number }[]
+  embudo?: { impresiones: number; clics: number; visitas: number | null; resultados: number } | null
+  audiencia?: { edad: string; genero: "Mujeres" | "Hombres"; gasto: number; resultados: number }[] | null
+  ubicaciones?: { nombre: string; gasto: number; resultados: number }[] | null
+  saturacion?: { frecuencia: number | null; cpmPrimera: number | null; cpmSegunda: number | null; nota: string } | null
 }
+
+// Secciones visuales que se pueden incluir o quitar del reporte desde el editor.
+export type ReportSectionKey = "kpis" | "tendencia" | "embudo" | "audiencia" | "ubicaciones" | "video" | "saturacion"
+export const REPORT_SECTIONS: { key: ReportSectionKey; label: string; hint: string }[] = [
+  { key: "kpis", label: "Números clave", hint: "Inversión, resultados, costo por resultado y ROAS, con flecha vs. el periodo anterior." },
+  { key: "tendencia", label: "Tendencia del periodo", hint: "Inversión por día y costo por resultado." },
+  { key: "embudo", label: "Embudo", hint: "Impresiones → clics → visitas a la página → resultados." },
+  { key: "audiencia", label: "Quién respondió", hint: "Resultados por edad y género." },
+  { key: "ubicaciones", label: "Dónde funcionó", hint: "Reels, Feed, Historias… inversión vs. resultados." },
+  { key: "video", label: "Calidad de los videos", hint: "Gancho, retención y diagnóstico de Meta en los creativos." },
+  { key: "saturacion", label: "Saturación", hint: "Frecuencia y costo por mil, en una línea." },
+]
 
 export interface ReportSections {
   resumen: string
@@ -62,6 +89,8 @@ export interface ReportSections {
   // números no se editan (vienen de su origen); solo nombres más claros,
   // filas ocultas o la tabla completa oculta.
   tablas?: ReportTablesConfig
+  // Interruptores de secciones visuales (false = no se incluye). Sin valor = incluida si hay datos.
+  secciones?: Partial<Record<ReportSectionKey, boolean>>
 }
 
 export interface ReportTableConfig {
@@ -108,4 +137,22 @@ export interface PaidMediaReport {
 
 export const EMPTY_SECTIONS: ReportSections = {
   resumen: "", que_funciono: [], que_no_funciono: [], contexto: "", siguientes_pasos: [], nota_cierre: "",
+}
+
+// ¿Se muestra una sección visual? Solo si hay datos y no se apagó en el editor.
+export function sectionOn(s: ReportSections, key: ReportSectionKey, hasData: boolean): boolean {
+  return hasData && s.secciones?.[key] !== false
+}
+
+// Qué secciones tienen datos en este reporte (para el editor y los renderizadores).
+export function sectionHasData(d: ReportData, key: ReportSectionKey): boolean {
+  switch (key) {
+    case "kpis": return !!d.kpis?.length
+    case "tendencia": return (d.diario?.filter((x) => x.gasto > 0).length ?? 0) >= 3
+    case "embudo": return !!d.embudo && d.embudo.impresiones > 0
+    case "audiencia": return (d.audiencia?.length ?? 0) > 1
+    case "ubicaciones": return (d.ubicaciones?.length ?? 0) > 1
+    case "video": return d.creativos.some((c) => c.video || c.calidad)
+    case "saturacion": return !!d.saturacion
+  }
 }

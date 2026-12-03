@@ -196,6 +196,21 @@ llamada con el cliente, inbox, calidad de leads).
   existan en los datos; lo cualitativo solo si viene en las notas). Se edita sección
   por sección en `/projects/[id]/reportes/[reportId]`; "Reescribir narrativa" y
   "Actualizar datos".
+- **Secciones visuales (2026-12-03), cada una con interruptor en el editor
+  ("Secciones del reporte", guardado en `sections.secciones`; sin valor = incluida si
+  hay datos; una sección sin datos no se puede prender):** Números clave (inversión,
+  resultados, costo por resultado, ROAS si hay valor de compra, con delta), Día a día
+  (barras de inversión + línea de costo por resultado acumulado), Embudo (impresiones
+  → clics → visitas a la página → resultados; no aplica a objetivos de alcance),
+  Quién respondió (edad × género), Dónde funcionó (% inversión vs. % resultados por
+  ubicación; <3% se junta en "Otras"), Calidad de los videos (gancho 3 s, retención
+  ThruPlay, completo y diagnóstico de calidad de Meta en cada creativo) y Saturación
+  (frecuencia + CPM primera vs. segunda mitad). Embudo/audiencia/ubicaciones/video se
+  piden en vivo a Meta al generar (`lib/meta/report-insights.ts`, sin "use server";
+  si una consulta falla, esa sección sale sin datos). Gráficos = SVG puro en
+  `lib/reports/charts.ts` (web/PDF inline; Word los pasa a PNG con sharp), cada uno
+  con una línea de "Lectura". Reportes generados antes no traen estos datos: se
+  obtienen con "Actualizar datos" (conserva tablas y secciones elegidas).
 - **Salidas**: DOCX con el diseño del script canónico (`lib/reports/docx.ts`,
   `/api/reports/[id]/docx`) y PDF desde `/print/report/[id]` (mismo diseño, con
   miniaturas). Estado Borrador / Entregado.

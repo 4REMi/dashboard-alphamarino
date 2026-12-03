@@ -2,7 +2,9 @@ import {
   Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, ImageRun,
   AlignmentType, HeadingLevel, BorderStyle, WidthType, ShadingType, VerticalAlign, LevelFormat,
 } from "docx"
-import { visibleCampaigns, visibleDeliverables, type ReportData, type ReportSections, type ReportRow } from "@/lib/reports/types"
+import sharp from "sharp"
+import { visibleCampaigns, visibleDeliverables, sectionOn, sectionHasData, type ReportData, type ReportSections, type ReportRow, type ReportSectionKey, type ReportKpi } from "@/lib/reports/types"
+import { trendSvg, funnelSvg, audienceSvg, placementsSvg, audienceTakeaway, placementsTakeaway, funnelTakeaway } from "@/lib/reports/charts"
 
 // Adaptado del script canónico de Alpha Marino (reporte_base_script.js):
 // mismos design tokens, helpers y orden de secciones. Los datos salen del
@@ -22,8 +24,8 @@ const borders = { top: bdr, bottom: bdr, left: bdr, right: bdr }
 const sp = (pts: number) => new Paragraph({ spacing: { before: pts, after: 0 }, children: [] })
 const accentLine = () => new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 8, color: C.accent, space: 1 } }, spacing: { before: 0, after: 240 }, children: [] })
 const thinLine = () => new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 2, color: C.gray_line, space: 1 } }, spacing: { before: 0, after: 200 }, children: [] })
-const h1 = (text: string) => new Paragraph({ heading: HeadingLevel.HEADING_1, spacing: { before: 480, after: 120 }, children: [new TextRun({ text: text.toUpperCase(), font: F.title, size: 26, bold: true, color: C.black })] })
-const h2 = (text: string) => new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 280, after: 100 }, children: [new TextRun({ text, font: F.title, size: 20, bold: true, color: C.accent })] })
+const h1 = (text: string) => new Paragraph({ heading: HeadingLevel.HEADING_1, keepNext: true, spacing: { before: 480, after: 120 }, children: [new TextRun({ text: text.toUpperCase(), font: F.title, size: 26, bold: true, color: C.black })] })
+const h2 = (text: string) => new Paragraph({ heading: HeadingLevel.HEADING_2, keepNext: true, spacing: { before: 280, after: 100 }, children: [new TextRun({ text, font: F.title, size: 20, bold: true, color: C.accent })] })
 const p = (text: string, opts: { color?: string; bold?: boolean; italic?: boolean } = {}) =>
   new Paragraph({ spacing: { before: 80, after: 100 }, children: [new TextRun({ text, font: F.body, size: 21, color: opts.color || C.gray_dark, bold: opts.bold, italics: opts.italic })] })
 const bullet = (text: string) => new Paragraph({ numbering: { reference: "bullets", level: 0 }, spacing: { before: 80, after: 80 }, children: [new TextRun({ text, font: F.body, size: 21, color: C.gray_dark })] })
@@ -60,6 +62,43 @@ function headerTable(headers: string[], widths: number[], rows: string[][]) {
   })
 }
 
+// Gráfico SVG → PNG (2x para que se vea nítido) a lo ancho de la página.
+async function chart(svg: string, takeaway?: string | null): Promise<Paragraph[]> {
+  try {
+    const m = svg.match(/viewBox="0 0 (\d+) (\d+)"/)
+    const [w, h] = m ? [Number(m[1]), Number(m[2])] : [720, 240]
+    const png = await sharp(Buffer.from(svg), { density: 192 }).png().toBuffer()
+    const width = 600
+    return [
+      new Paragraph({ spacing: { before: 80, after: 60 }, children: [new ImageRun({ type: "png", data: png, transformation: { width, height: Math.round((width * h) / w) } })] }),
+      ...(takeaway ? [new Paragraph({ spacing: { before: 0, after: 120 }, children: [
+        new TextRun({ text: "Lectura: ", font: F.body, size: 19, bold: true, color: C.accent }),
+        new TextRun({ text: takeaway, font: F.body, size: 19, color: C.black }),
+      ] })] : []),
+    ]
+  } catch {
+    return takeaway ? [p(takeaway)] : []
+  }
+}
+
+function kpiTable(kpis: ReportKpi[]) {
+  const n = Math.min(kpis.length, 4)
+  const colW = Array.from({ length: n }, () => Math.floor(W / n))
+  const none = { style: BorderStyle.SINGLE, size: 12, color: C.white }
+  return new Table({
+    width: { size: W, type: WidthType.DXA }, columnWidths: colW,
+    rows: [new TableRow({ children: kpis.slice(0, n).map((k, i) => new TableCell({
+      borders: { top: none, bottom: none, left: none, right: none }, width: { size: colW[i], type: WidthType.DXA },
+      shading: { fill: C.accent_pale, type: ShadingType.CLEAR }, margins: cellM,
+      children: [
+        new Paragraph({ children: [new TextRun({ text: k.etiqueta, font: F.body, size: 16, color: C.gray_mid })] }),
+        new Paragraph({ spacing: { before: 40 }, children: [new TextRun({ text: k.valor, font: F.title, size: 26, bold: true, color: C.black })] }),
+        ...(k.delta ? [new Paragraph({ children: [new TextRun({ text: k.delta.texto, font: F.body, size: 16, color: k.delta.tono === "pos" ? C.positive : k.delta.tono === "neg" ? C.negative : C.gray_mid })] })] : []),
+      ],
+    })) })],
+  })
+}
+
 async function fetchImage(url: string | null): Promise<{ data: Buffer; type: "jpg" | "png" } | null> {
   if (!url) return null
   try {
@@ -76,6 +115,8 @@ async function fetchImage(url: string | null): Promise<{ data: Buffer; type: "jp
 export async function buildReportDocx(data: ReportData, s: ReportSections): Promise<Buffer> {
   const fmt = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${data.moneda}`
   const children: (Paragraph | Table)[] = []
+  const on = (k: ReportSectionKey) => sectionOn(s, k, sectionHasData(data, k))
+  const rl = data.resultadoLabel
   const entregado = new Date().toLocaleDateString("es-MX", { day: "2-digit", month: "2-digit", year: "numeric" })
 
   children.push(
@@ -99,17 +140,34 @@ export async function buildReportDocx(data: ReportData, s: ReportSections): Prom
   children.push(accentLine())
 
   children.push(h1("Resumen Ejecutivo"), p(s.resumen), sp(160))
+  if (on("kpis")) children.push(kpiTable(data.kpis!), sp(160))
 
   children.push(h1("Inversión y Resultados por Canal"))
   for (const c of data.canales) {
     children.push(h2(c.nombre + (c.manual ? "" : "")), metricsTable(c.filas), sp(200))
   }
   if (data.consolidado) children.push(h2("Consolidado — Todos los Canales"), metricsTable(data.consolidado), sp(200))
+  if (on("tendencia")) children.push(h2("Día a día"), ...(await chart(trendSvg(data.diario!, rl))), sp(120))
 
   const campanas = visibleCampaigns(data, s)
   if (campanas.length) {
     children.push(h2("Por campaña"), headerTable(["Campaña", "Gasto", "Resultados", "Costo por resultado"], [0.46, 0.18, 0.16, 0.2],
       campanas.map((c) => [c.nombre, fmt(c.gasto), c.resultados.toLocaleString("en-US"), c.costoPorResultado !== null ? fmt(c.costoPorResultado) : "—"])), sp(200))
+  }
+
+  if (on("embudo") || on("audiencia") || on("ubicaciones") || on("saturacion")) {
+    children.push(h1("Cómo respondió la audiencia"))
+    if (on("embudo")) children.push(h2("Del anuncio al resultado"), ...(await chart(funnelSvg(data.embudo!, rl), funnelTakeaway(data.embudo!))))
+    if (on("audiencia")) children.push(h2("Quién respondió"), ...(await chart(audienceSvg(data.audiencia!, rl), audienceTakeaway(data.audiencia!, rl))))
+    if (on("ubicaciones")) children.push(h2("Dónde funcionó"), ...(await chart(placementsSvg(data.ubicaciones!, rl), placementsTakeaway(data.ubicaciones!, rl))))
+    if (on("saturacion")) {
+      const sat = data.saturacion!
+      children.push(h2("Saturación"), new Paragraph({ spacing: { before: 80, after: 100 }, children: [
+        ...(sat.frecuencia !== null ? [new TextRun({ text: `Frecuencia ${sat.frecuencia.toFixed(1)}  ·  `, font: F.body, size: 21, bold: true, color: C.black })] : []),
+        new TextRun({ text: sat.nota, font: F.body, size: 21, color: C.gray_dark }),
+      ] }))
+    }
+    children.push(sp(200))
   }
 
   if (data.creativos.length) {
@@ -129,9 +187,17 @@ export async function buildReportDocx(data: ReportData, s: ReportSections): Prom
             ] }),
             new Paragraph({ children: [new TextRun({ text: [c.concept && `Concepto: ${c.concept}`, c.campaign].filter(Boolean).join("  ·  "), font: F.body, size: 17, color: C.gray_mid })] }),
             new Paragraph({ children: [new TextRun({ text: `${fmt(c.gasto)}  ·  ${c.resultados.toLocaleString("en-US")} ${data.resultadoLabel.toLowerCase()}${c.costoPorResultado !== null ? `  ·  ${fmt(c.costoPorResultado)} c/u` : ""}${c.ctr !== null ? `  ·  CTR ${c.ctr.toFixed(2)}%` : ""}`, font: F.body, size: 18, color: C.gray_dark })] }),
+            ...(on("video") && (c.video || c.calidad?.calidad) ? [new Paragraph({ children: [new TextRun({ text: [
+              c.video?.gancho != null && `Gancho ${c.video.gancho.toFixed(0)}%`,
+              c.video?.retencion != null && `Retención ${c.video.retencion.toFixed(0)}%`,
+              c.video?.completado != null && `Completo ${c.video.completado.toFixed(0)}%`,
+              c.calidad?.calidad && `Calidad según Meta: ${c.calidad.calidad.toLowerCase()}`,
+            ].filter(Boolean).join("  ·  "), font: F.body, size: 17, bold: true, color: C.accent })] })] : []),
           ] }),
       ] })),
-    }), sp(200))
+    }))
+    if (on("video") && data.creativos.some((c) => c.video)) children.push(new Paragraph({ spacing: { before: 100 }, children: [new TextRun({ text: "Gancho: % que se quedó al menos 3 segundos. Retención: % de esos que lo vio 15 segundos o completo. Completo: % que llegó al final.", font: F.body, size: 16, color: C.gray_mid, italics: true })] }))
+    children.push(sp(200))
   }
 
   children.push(h1("Análisis del Período"), h2("Lo que funcionó"))

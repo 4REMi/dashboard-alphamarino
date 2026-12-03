@@ -8,7 +8,8 @@ import { parseAiJson } from "@/lib/utils/ai-json"
 import { resultLabel, RESULT_SINGULAR } from "@/lib/utils/result-label"
 import { totalsForRange, type ManualSnapshot } from "@/lib/utils/manual-campaign-calc"
 import { formatCycleRange } from "@/lib/utils"
-import type { ReportData, ReportSections, ReportRow, ReportChannel, ReportCreative, ReportCampaign, PaidMediaReport } from "@/lib/reports/types"
+import type { ReportData, ReportSections, ReportRow, ReportChannel, ReportCreative, ReportCampaign, ReportKpi, PaidMediaReport } from "@/lib/reports/types"
+import { fetchReportInsights } from "@/lib/meta/report-insights"
 
 // Reportes de Paid Media bajo demanda (cualquier rango). Los números salen
 // del dashboard y se guardan como snapshot; la narrativa es un borrador de
@@ -30,13 +31,13 @@ const isoAdd = (iso: string, n: number) => {
 }
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000) + 1
 
-type StatRow = { ad_id: string; date: string; spend: number | null; impressions: number | null; link_clicks: number | null; results: number | null; results_type: string | null }
+type StatRow = { ad_id: string; date: string; spend: number | null; impressions: number | null; link_clicks: number | null; results: number | null; results_type: string | null; purchase_value?: number | null }
 
 async function statsInRange(supabase: Awaited<ReturnType<typeof createClient>>, projectId: string, start: string, end: string) {
   const out: StatRow[] = []
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from("meta_ad_daily_stats")
-      .select("ad_id, date, spend, impressions, link_clicks, results, results_type")
+      .select("ad_id, date, spend, impressions, link_clicks, results, results_type, purchase_value")
       .eq("project_id", projectId).gte("date", start).lte("date", end).order("date").range(from, from + 999)
     out.push(...((data ?? []) as StatRow[]))
     if (!data || data.length < 1000) break
@@ -50,7 +51,8 @@ function sum(rows: StatRow[]) {
     impressions: t.impressions + Number(r.impressions ?? 0),
     clicks: t.clicks + Number(r.link_clicks ?? 0),
     results: t.results + Number(r.results ?? 0),
-  }), { spend: 0, impressions: 0, clicks: 0, results: 0 })
+    value: t.value + Number(r.purchase_value ?? 0),
+  }), { spend: 0, impressions: 0, clicks: 0, results: 0, value: 0 })
 }
 
 function delta(cur: number | null, prev: number | null, lowerIsBetter = false): ReportRow["delta"] {
@@ -65,7 +67,7 @@ export async function buildReportData(projectId: string, start: string, end: str
   const { supabase } = await auth()
   const [{ data: project }, { data: integration }, { data: context }, { data: ads }, stats] = await Promise.all([
     supabase.from("projects").select("name, customer:customers(name, company)").eq("id", projectId).single(),
-    supabase.from("project_integrations").select("currency").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
+    supabase.from("project_integrations").select("currency, account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
     supabase.from("paid_media_context").select("synced_campaign_ids").eq("project_id", projectId).maybeSingle(),
     supabase.from("meta_ads").select("ad_id, ad_name, campaign_id, campaign_name, thumbnail_url, image_url").eq("project_id", projectId),
     statsInRange(supabase, projectId, start, end),
@@ -179,6 +181,7 @@ export async function buildReportData(projectId: string, start: string, end: str
     const asset = linkByAd.get(adId)
     const assetThumb = asset?.thumbnail_path ? ASSET_BASE + asset.thumbnail_path : asset?.file_type !== "video" && asset?.file_path ? ASSET_BASE + asset.file_path : null
     return {
+      adId,
       adName: (a?.ad_name as string) ?? "Anuncio",
       campaign: (a?.campaign_name as string) ?? null,
       concept: asset?.concept?.name ?? null,
@@ -200,6 +203,13 @@ export async function buildReportData(projectId: string, start: string, end: str
     .filter((r) => (r.period_end ?? r.period_start) >= start)
     .map((r) => ({ texto: r.deliverable_text, hecho: r.fulfilled_quantity, esperado: r.expected_quantity }))
 
+  // ── Visual: números clave, tendencia, embudo, audiencia, ubicaciones, saturación ──
+  const visual = await buildVisual({
+    t, p, hasPrev, cpr, prevCpr, label, singular, money, num, canales, reach, stats, start, end,
+    accountId: (integration?.account_id as string | null) ?? null,
+    campaignIds: synced, resultType: type, creativos,
+  })
+
   return {
     cliente: customer?.company || customer?.name || (project?.name as string) || "Cliente",
     periodo: { start, end, label: formatCycleRange(start, end) },
@@ -213,7 +223,112 @@ export async function buildReportData(projectId: string, start: string, end: str
     creativos,
     entregables,
     previo: hasPrev ? { label: formatCycleRange(prevStart, prevEnd), gasto: p.spend, resultados: p.results, costoPorResultado: prevCpr } : null,
+    ...visual,
   }
+}
+
+type Totals = ReturnType<typeof sum>
+
+// Secciones visuales del reporte. Lo de Meta que no se guarda en la
+// sincronización (visitas, edad/género, ubicaciones, video, diagnóstico) se pide
+// aquí; si falla, esa sección queda vacía y el reporte sale sin ella.
+async function buildVisual(x: {
+  t: Totals; p: Totals; hasPrev: boolean; cpr: number | null; prevCpr: number | null
+  label: string; singular: string; money: (v: number) => string; num: (v: number) => string
+  canales: ReportChannel[]; reach: { reach: number; frequency: number } | null; stats: StatRow[]
+  start: string; end: string; accountId: string | null; campaignIds: string[]; resultType: string | null
+  creativos: ReportCreative[]
+}): Promise<Pick<ReportData, "kpis" | "diario" | "embudo" | "audiencia" | "ubicaciones" | "saturacion">> {
+  const { t, p, hasPrev, cpr, prevCpr, label, singular, money, num, canales } = x
+
+  // Números clave. Con varios canales: totales combinados (sin comparación,
+  // porque el periodo anterior solo existe para Meta).
+  const multi = canales.length > 1
+  const totalSpend = canales.reduce((n, c) => n + c.gasto, 0)
+  const totalResults = canales.reduce((n, c) => n + c.resultados, 0)
+  const kpis: ReportKpi[] = []
+  if (totalSpend > 0) {
+    kpis.push({ etiqueta: multi ? "Inversión (todos los canales)" : "Inversión", valor: money(multi ? totalSpend : t.spend), delta: !multi && hasPrev ? neutral(delta(t.spend, p.spend)) : null })
+    kpis.push({ etiqueta: multi ? `${label} (todos los canales)` : label, valor: num(multi ? totalResults : t.results), delta: !multi && hasPrev ? delta(t.results, p.results) : null })
+    const c = multi ? (totalResults ? totalSpend / totalResults : null) : cpr
+    kpis.push({ etiqueta: `Costo por ${singular}`, valor: c !== null ? money(c) : "—", delta: !multi && hasPrev ? delta(cpr, prevCpr, true) : null })
+    if (t.value > 0 && t.spend > 0) {
+      const roas = t.value / t.spend
+      const prevRoas = p.value > 0 && p.spend > 0 ? p.value / p.spend : null
+      kpis.push({ etiqueta: "ROAS (Meta)", valor: `${roas.toFixed(2)}x`, delta: hasPrev ? delta(roas, prevRoas) : null })
+    }
+  }
+
+  // Tendencia: un punto por día del rango (hasta hoy), con ceros donde no hubo gasto.
+  const today = new Date().toISOString().slice(0, 10)
+  const last = x.end < today ? x.end : today
+  const byDate = new Map<string, { gasto: number; resultados: number; impresiones: number }>()
+  for (const r of x.stats) {
+    const d = byDate.get(r.date) ?? { gasto: 0, resultados: 0, impresiones: 0 }
+    d.gasto += Number(r.spend ?? 0); d.resultados += Number(r.results ?? 0); d.impresiones += Number(r.impressions ?? 0)
+    byDate.set(r.date, d)
+  }
+  const diario: NonNullable<ReportData["diario"]> = []
+  for (let d = x.start; d <= last; d = isoAdd(d, 1)) diario.push({ fecha: d, ...(byDate.get(d) ?? { gasto: 0, resultados: 0, impresiones: 0 }) })
+
+  // Saturación: frecuencia deduplicada del periodo + CPM primera vs. segunda mitad.
+  let saturacion: ReportData["saturacion"] = null
+  if (t.impressions > 0) {
+    const half = Math.floor(diario.length / 2)
+    const cpmOf = (rows: typeof diario) => {
+      const g = rows.reduce((n, r) => n + r.gasto, 0), i = rows.reduce((n, r) => n + r.impresiones, 0)
+      return i > 0 ? (g / i) * 1000 : null
+    }
+    const cpmPrimera = half >= 3 ? cpmOf(diario.slice(0, half)) : null
+    const cpmSegunda = half >= 3 ? cpmOf(diario.slice(half)) : null
+    const frecuencia = x.reach?.frequency ?? null
+    const partes: string[] = []
+    if (frecuencia !== null) partes.push(`Cada persona alcanzada vio los anuncios ${frecuencia.toFixed(1)} veces en promedio${frecuencia >= 3.5 ? ": señal de saturación, conviene renovar creativos o ampliar la audiencia." : frecuencia < 1.5 ? ": todavía hay margen para mostrarlos más." : ": un nivel sano."}`)
+    if (cpmPrimera && cpmSegunda) {
+      const ch = ((cpmSegunda - cpmPrimera) / cpmPrimera) * 100
+      partes.push(Math.abs(ch) < 5 ? "El costo por mil impresiones se mantuvo estable durante el periodo." : `El costo por mil impresiones ${ch > 0 ? "subió" : "bajó"} ${Math.abs(ch).toFixed(0)}% en la segunda mitad del periodo.`)
+    }
+    if (partes.length) saturacion = { frecuencia, cpmPrimera, cpmSegunda, nota: partes.join(" ") }
+  }
+
+  // Lo que se pide a Meta en vivo.
+  const token = process.env.META_SYSTEM_USER_TOKEN
+  const ins = x.accountId && token && t.spend > 0
+    ? await fetchReportInsights({
+        accountId: x.accountId, token, campaignIds: x.campaignIds, since: x.start, until: x.end,
+        resultType: x.resultType, adIds: x.creativos.map((c) => c.adId).filter((id): id is string => !!id),
+      }).catch(() => null)
+    : null
+
+  const embudo = t.impressions > 0 && x.resultType !== "reach" && x.resultType !== "impressions"
+    ? { impresiones: t.impressions, clics: t.clicks, visitas: ins?.visitas ?? null, resultados: t.results }
+    : null
+
+  // Ubicaciones: las que pesan menos de 3% de la inversión se juntan en «Otras».
+  let ubicaciones = ins?.ubicaciones ?? null
+  if (ubicaciones?.length) {
+    const total = ubicaciones.reduce((n, u) => n + u.gasto, 0)
+    const main = ubicaciones.filter((u) => u.gasto / total >= 0.03)
+    const rest = ubicaciones.filter((u) => u.gasto / total < 0.03)
+    if (rest.length) main.push({ nombre: "Otras", gasto: rest.reduce((n, u) => n + u.gasto, 0), resultados: rest.reduce((n, u) => n + u.resultados, 0) })
+    ubicaciones = main
+  }
+
+  // Video y diagnóstico por creativo (los que tienen datos).
+  for (const c of x.creativos) {
+    const v = c.adId ? ins?.porAnuncio.get(c.adId) : undefined
+    if (!v) continue
+    const pct = (a: number | null, b: number | null) => (a !== null && b ? (a / b) * 100 : null)
+    if (v.vistas3s && v.impresiones) c.video = { gancho: pct(v.vistas3s, v.impresiones), retencion: pct(v.thruplays, v.vistas3s), completado: pct(v.p100, v.vistas3s) }
+    if (v.calidad || v.interaccion || v.conversion) c.calidad = { calidad: v.calidad, interaccion: v.interaccion, conversion: v.conversion }
+  }
+
+  return { kpis, diario, embudo, audiencia: ins?.audiencia ?? null, ubicaciones, saturacion }
+}
+
+// Variación del gasto: se muestra pero no es "buena" ni "mala".
+function neutral(d: ReportRow["delta"]): ReportRow["delta"] {
+  return d ? { ...d, tono: "neu" } : null
 }
 
 // ── Narrativa ─────────────────────────────────────────────────────────
@@ -304,8 +419,10 @@ export async function regenerateReport(id: string, notes: string, refreshData: b
   if (!current) throw new Error("Reporte no encontrado")
   const data = refreshData ? await buildReportData(current.project_id, current.start_date, current.end_date) : current.data
   const sections = await draftSections(data, notes, contextBlock(await getProjectContext(current.project_id, { since: current.start_date, until: current.end_date })))
-  // Los ajustes de tablas (nombres, filas ocultas) son del usuario: se conservan.
+  // Los ajustes de tablas (nombres, filas ocultas) y qué secciones se incluyen
+  // son decisiones del usuario: se conservan.
   if (current.sections?.tablas) sections.tablas = current.sections.tablas
+  if (current.sections?.secciones) sections.secciones = current.sections.secciones
   const { data: row, error } = await supabase.from("paid_media_reports")
     .update({ data, sections, notes: notes.trim() || null, updated_at: new Date().toISOString() }).eq("id", id).select("*").single()
   if (error) throw new Error(error.message)
