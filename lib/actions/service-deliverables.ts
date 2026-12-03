@@ -190,6 +190,29 @@ export async function deleteCustomDeliverable(customDeliverableId: string, proje
   revalidateProject(projectId)
 }
 
+// Borra del historial una línea que ya no está en ninguna oferta ni es propia
+// del proyecto (p. ej. una versión vieja que duplica a la vigente). Solo
+// filas de esa línea en este proyecto; nunca las de una línea vigente.
+export async function deleteRemovedLineHistory(projectId: string, deliverableKey: string, actingProfileId?: string): Promise<void> {
+  assertActingProfile(actingProfileId)
+  const profile = await requireProfile(actingProfileId)
+  if (!isAdminOrSubadmin(profile.role)) throw new Error("Permission denied")
+  const admin = createAdminClient()
+  const [{ data: attached }, { data: custom }] = await Promise.all([
+    admin.from("project_service_offers").select("service_offer:service_offers(deliverables)").eq("project_id", projectId),
+    admin.from("project_custom_deliverables").select("id").eq("project_id", projectId),
+  ])
+  const liveKeys = new Set<string>([
+    ...((custom ?? []) as { id: string }[]).map((c) => c.id),
+    ...((attached ?? []) as unknown as { service_offer: { deliverables: { id: string }[] } | null }[])
+      .flatMap((a) => a.service_offer?.deliverables ?? []).map((d) => d.id),
+  ])
+  if (liveKeys.has(deliverableKey)) throw new Error("Ese entregable sigue en el alcance del proyecto; no se borra del historial.")
+  const { error } = await admin.from("project_deliverable_periods").delete().eq("project_id", projectId).eq("deliverable_key", deliverableKey)
+  if (error) throw error
+  revalidateProject(projectId)
+}
+
 // ============================================================
 // PERIODS — por proyecto (no calendario), con historial
 // ============================================================
@@ -382,8 +405,24 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
   // se entregó), pero no se generan más.
   const { data } = await supabase.from("project_deliverable_periods").select("*").eq("project_id", projectId)
   const currentStart = allPeriods[lastIdx]?.start ?? today
+  // Versiones viejas de una línea (la oferta se editó y la línea cambió de id):
+  // no se muestran como "ya no está en la oferta", porque duplican a la vigente.
+  // - Hitos únicos de una oferta que está adjunta: la oferta como está hoy
+  //   define el arranque; sus hitos anteriores son versiones viejas.
+  // - Cualquier fila con el mismo texto que una línea vigente que ya tiene
+  //   fila en ese mismo periodo.
+  const norm = (t: string | null | undefined) => (t ?? "").trim().toLowerCase().replace(/\s+/g, " ")
+  const attachedIds = new Set(attached.map((a) => a.service_offer_id))
+  const liveTexts = new Set(lines.flatMap((l) => [norm(l.text), norm(l.fullText)]))
+  const liveRowAt = new Set(((data ?? []) as ProjectDeliverablePeriod[])
+    .filter((r) => lines.some((l) => l.key === r.deliverable_key))
+    .flatMap((r) => { const l = lines.find((x) => x.key === r.deliverable_key)!; return [`${norm(l.text)}|${r.period_start}`, `${norm(l.fullText)}|${r.period_start}`] }))
+  const superseded = (r: ProjectDeliverablePeriod) => r.period_label === "Único"
+    ? (!!r.service_offer_id && attachedIds.has(r.service_offer_id)) || liveTexts.has(norm(r.deliverable_text))
+    : liveRowAt.has(`${norm(r.deliverable_text)}|${r.period_start}`)
   for (const r of (data ?? []) as ProjectDeliverablePeriod[]) {
     if (lines.some((l) => l.key === r.deliverable_key)) continue
+    if (superseded(r)) continue
     const isOnce = r.period_label === "Único"
     // Solo historial: periodos pasados, y hitos únicos que sí se entregaron.
     if (isOnce ? r.fulfilled_quantity === 0 : r.period_start >= currentStart) continue
@@ -398,6 +437,7 @@ export async function getScopeOverview(projectId: string, actingProfileId?: stri
     const line = lines.find((l) => l.key === r.deliverable_key)
     if (!line) continue
     if (line.removed) {
+      if (superseded(r)) continue
       const isOnce = r.period_label === "Único"
       if (isOnce ? r.fulfilled_quantity > 0 : r.period_start < currentStart) rows.push(r)
       continue

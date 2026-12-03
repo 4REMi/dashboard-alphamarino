@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   getAvailableServiceOffers, attachServiceOfferToProject, detachServiceOfferFromProject,
-  addCustomDeliverable, deleteCustomDeliverable, getScopeOverview, setScopePeriodRule,
+  addCustomDeliverable, deleteCustomDeliverable, deleteRemovedLineHistory, getScopeOverview, setScopePeriodRule,
   updateDeliverableFulfilled, updatePeriodExpectedQuantity, updatePeriodText,
   type ScopeOverview, type ScopeLine,
 } from "@/lib/actions/service-deliverables"
@@ -474,6 +474,16 @@ function Row({ row, lineByKey, offerColor, showOffer, canMark, canManage, projec
               startTransition(async () => { await deleteCustomDeliverable(line.customId!, projectId); onChanged() })
             }}
             title="Eliminar entregable personalizado"
+            className="text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
+          ><X className="w-3.5 h-3.5" /></button>
+        )}
+        {canManage && line?.removed && !editing && (
+          <button
+            onClick={() => {
+              if (!confirm(`¿Borrar "${row.deliverable_text.slice(0, 80)}" del historial? Ya no está en la oferta; se borra de todos los periodos y no vuelve a aparecer.`)) return
+              startTransition(async () => { await deleteRemovedLineHistory(projectId, row.deliverable_key); onChanged() })
+            }}
+            title="Borrar del historial (ya no está en la oferta)"
             className="text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
           ><X className="w-3.5 h-3.5" /></button>
         )}

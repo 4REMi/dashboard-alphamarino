@@ -67,6 +67,14 @@ nunca se expone fuera del dashboard. Es control interno del equipo, punto.
   que se hubieran creado ahí se limpian solas). Una línea **quitada** deja de
   generarse pero sus periodos pasados se conservan en el historial con la etiqueta
   "ya no está en la oferta" (los hitos únicos solo si se entregaron).
+  **Versiones viejas no se muestran (2026-12-03):** si la oferta se editó y una
+  línea cambió de id, sus filas viejas duplicarían a la vigente. Se ocultan los
+  hitos únicos viejos de una oferta que está adjunta (o con el mismo texto que una
+  línea vigente) y las filas por periodo con el mismo texto que una línea vigente
+  en ese periodo. Antes reaparecían al volver a adjuntar la oferta porque, sin
+  ofertas, la tarjeta no mostraba nada y parecían borradas. Para lo que quede, la
+  × de la fila (admin/subadmin, `deleteRemovedLineHistory`) la borra del historial
+  en todos los periodos; nunca borra una línea vigente.
 - **Edición manual explícita** (migración 109): el lápiz marca `text_overridden` /
   `quantity_overridden` en ese periodo. Sin la marca, la fila muestra siempre el
   texto de control actual de la oferta, y el periodo en curso (y los hitos únicos)
