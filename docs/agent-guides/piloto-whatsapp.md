@@ -29,8 +29,11 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
 ## Conceptos y vocabulario clave
 
 - **Chat configurado** (`whatsapp_chats`, migración 135): se identifica por el
-  **jid** de WhatsApp (2ª parte del `data-id` de los mensajes: `…@c.us`
-  individual, `…@g.us` grupo), no por el nombre. Campos:
+  **jid** de WhatsApp cuando la página lo expone (formato viejo: 2ª parte del
+  `data-id`, `…@c.us` individual, `…@g.us` grupo). La versión de WhatsApp Web de
+  dic 2026 ya no lo pone en ningún lado: ahí la llave es `name:<nombre del chat>`,
+  así que **renombrar el chat en WhatsApp lo desconecta** de su configuración
+  (hay que configurarlo de nuevo). Campos:
   - **Proyecto**: todo va a ese proyecto salvo que el mensaje nombre otro.
   - **Modo**: `Decidir solo` (todo), `Todo a la bitácora` (solo notas),
     `Solo tareas` (tarea nueva / actualizar / completar).
@@ -65,9 +68,12 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   muestra «📣 Terminadas — ¿avisar al cliente?»: **Redactar aviso** (Claude, sin
   inventar links ni fechas, sin dinero) → **Pegar en el chat** (lo marca avisado),
   **Ya avisé** o **No avisar**.
-- **Grupos**: las notas de voz no traen autor en la página; se toma del
-  participante al final del `data-id` y su nombre de otro mensaje suyo (si no,
-  su número o «Alguien del grupo»). La IA separa equipo de cliente, no repite lo
+- **Autor y grupos**: cada burbuja trae una etiqueta oculta con el autor
+  (`<span aria-label="Calixto Serna:">`, o `You:`/`Tú:` si es mío), también en
+  las notas de voz. Si falta, se usa la colita (`tail-in`/`tail-out`) o el lado
+  de la pantalla. Un chat es grupo si hablan dos o más personas además de mí
+  (formato viejo: `@g.us`). En el formato viejo el autor de una nota de voz salía
+  del participante al final del `data-id`. La IA separa equipo de cliente, no repite lo
   que alguien del equipo ya atendió y usa `completar_tarea` si alguien del equipo
   dice que algo de la lista ya quedó.
 - **Revisar historial**: días hacia atrás (1–90, hoy cuenta como 1) y qué generar
@@ -86,7 +92,8 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   transcribe con Gemini (`GEMINI_API_KEY`) y no se guarda.
 - **Fechas de WhatsApp**: «4/12/2026» es 4 de dic o 12 de abr según el idioma de
   WhatsApp (no el de Chrome). Se deduce de las fechas del chat: si algún día pasa
-  de 12 queda claro; si no, la lectura que no cae en el futuro y está más cerca de hoy.
+  de 12 queda claro; si no, la lectura que no cae en el futuro y está más cerca de
+  hoy. Al servidor se manda ya sin ambigüedad: `1:05 PM, 2026-12-04`.
 
 ## Cómo hacer las acciones comunes
 
@@ -127,11 +134,18 @@ dijo, proyecto, responsable, fecha → Aprobar / Descartar / Aprobar todo).
   notas, citas en `whatsapp_items`).
 - Límites: 40 notas de voz sin transcribir / ~3 MB de audio y 800 mensajes /
   200 000 caracteres por envío; revisión de máx. 90 días.
-- **Depende del DOM de WhatsApp Web**: nombre del chat (`#main header`), filas
-  `[data-id]` (`true_…` = mío), texto (`data-pre-plain-text`), botón de reproducir,
-  lista de chats (`#pane-side [role=listitem|row]`, `span[title]`, `aria-label` con
-  «no leído»). Todo junto en `SEL`/`readRows`/`placeBadges` de
-  `extension/content/whatsapp.js`. Las marcas de la lista comparan por nombre (la
+- **Depende del DOM de WhatsApp Web** (dic 2026): nombre del chat
+  (`[data-testid="conversation-info-header-chat-title"]`, o `#main header`), filas
+  `#main [data-id]` con `data-testid="conv-msg-…"` (el `data-id` ya es solo el id
+  del mensaje; el formato viejo `true_/false_<jid>_…` se sigue aceptando), autor
+  (`span[aria-label$=":"]`), texto (`data-pre-plain-text`), nota de voz
+  (`[data-testid="ptt_audio_body"]`, botón «Play voice message», nunca el de
+  velocidad), lista de chats (`#pane-side [role=listitem|row]`, `span[title]`,
+  `aria-label` con «no leído/unread»). Todo junto en `SEL`, `rows`, `isMine`,
+  `playBtn`, `chatJid`, `readRows` y `placeBadges` de
+  `extension/content/whatsapp.js`. Si deja de leer mensajes («Este chat todavía
+  no tiene mensajes cargados» con mensajes a la vista), WhatsApp cambió el DOM:
+  inspeccionar una fila y ajustar ahí. Las marcas de la lista comparan por nombre (la
   lista no expone el jid).
 - Registro: cada procesamiento en `automation_logs` con `source = 'whatsapp'`
   (migración 134). Resumen diario: dentro del cron de `/api/cron/check-cycles`

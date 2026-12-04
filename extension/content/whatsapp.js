@@ -12,8 +12,17 @@
 // sin leer (🤖•).
 //
 // WhatsApp no tiene API para esto: se lee el DOM. Lo que depende de su
-// estructura está junto en SEL, chatJid(), metaOf(), participantOf(),
-// parseDate(), readRows() y placeBadges(); si WhatsApp cambia algo, se ajusta ahí.
+// estructura está junto en SEL, rows(), senderLabel(), isMine(), playBtn(),
+// chatJid(), metaOf(), parseDate(), readRows() y placeBadges(); si WhatsApp
+// cambia algo, se ajusta ahí.
+//
+// Dos formatos de WhatsApp Web conviven:
+//  - Viejo: data-id = "true|false_<jid>_<mensaje>[_<participante>]" (trae chat,
+//    dirección y autor).
+//  - Nuevo (dic 2026): data-id = solo el id del mensaje. El autor sale de la
+//    etiqueta oculta de cada burbuja (<span aria-label="Calixto Serna:"> o
+//    "You:"/"Tú:"), y como el chat no expone su número, se identifica por su
+//    nombre ("name:<nombre>").
 
 ;(() => {
   if (window.__AMX_WA) return
@@ -23,6 +32,7 @@
   // ── Lo que depende del DOM de WhatsApp ─────────────────────────
   const SEL = {
     header: "#main header",
+    title: '#main [data-testid="conversation-info-header-chat-title"]',
     row: "#main [data-id]",
     text: ".copyable-text[data-pre-plain-text]",
     body: ".selectable-text",
@@ -30,12 +40,17 @@
     listItem: '#pane-side [role="listitem"], #pane-side [role="row"]',
     unread: /no le[ií]do|unread/i,
     play: [
-      'button[aria-label*="eproducir" i]',
-      'button[aria-label*="play" i]',
+      'button[aria-label*="play voice" i]',
+      'button[aria-label*="reproducir" i]',
+      'button[aria-label^="play" i]',
       '[data-icon="audio-play"]',
       '[data-icon="ptt-play"]',
       '[data-icon*="audio-play"]',
     ].join(","),
+    voice: '[data-testid="ptt_audio_body"], [data-testid="audio-play"]',
+    // Etiqueta oculta con el autor de cada burbuja ("Calixto Serna:", "You:").
+    sender: 'span[aria-label$=":"]',
+    self: /^(you|tú|tu|usted|yo|você|vous)$/i,
   }
   const MAX_BATCH = 15
   const MAX_DONE = 2000
@@ -44,6 +59,8 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
   const chatName = () => {
+    const t = document.querySelector(SEL.title)?.textContent?.trim()
+    if (t) return t
     const h = document.querySelector(SEL.header)
     if (!h) return ""
     const span = [...h.querySelectorAll('span[dir="auto"]')].find((s) => s.textContent.trim())
@@ -51,8 +68,37 @@
   }
 
   // Filas de mensajes de nivel superior (las citas internas no cuentan).
+  const OLD_ID = /^(true|false)_/
   const rows = () =>
-    [...document.querySelectorAll(SEL.row)].filter((el) => /^(true|false)_/.test(el.dataset.id) && !el.parentElement?.closest("[data-id]"))
+    [...document.querySelectorAll(SEL.row)].filter((el) =>
+      el.dataset.id && !el.parentElement?.closest("[data-id]") &&
+      (OLD_ID.test(el.dataset.id) || /^conv-msg-/.test(el.dataset.testid || "") || el.querySelector('[data-testid="msg-container"]')))
+
+  // Autor según la etiqueta oculta de la burbuja ("" si no la tiene).
+  const senderLabel = (el) => (el.querySelector(SEL.sender)?.getAttribute("aria-label") || "").replace(/:\s*$/, "").trim()
+
+  // ¿Lo mandé yo? Formato viejo por el prefijo; nuevo por la etiqueta "You:",
+  // la colita de salida o, al final, de qué lado de la pantalla está la burbuja.
+  function isMine(el) {
+    const id = el.dataset.id
+    if (OLD_ID.test(id)) return id.startsWith("true_")
+    const label = senderLabel(el)
+    if (label) return SEL.self.test(label)
+    if (el.querySelector('[data-testid="tail-out"]')) return true
+    if (el.querySelector('[data-testid="tail-in"]')) return false
+    const main = document.querySelector("#main")?.getBoundingClientRect()
+    const b = (el.querySelector('[data-testid="msg-container"]') || el).getBoundingClientRect()
+    return !!main && b.left + b.width / 2 > main.left + main.width / 2
+  }
+
+  // Botón de reproducir de una nota de voz (no el de velocidad).
+  function playBtn(el) {
+    const hit = [...el.querySelectorAll(SEL.play)].find((b) => !/speed|velocidad/i.test(b.getAttribute("aria-label") || ""))
+    if (hit) return hit
+    const icon = [...el.querySelectorAll("svg title")].find((t) => /play-arrow|audio-play|ptt-play/i.test(t.textContent || ""))
+    return icon?.closest("button,[role=button]") || null
+  }
+  const isVoice = (el) => !!(el.querySelector(SEL.voice) || playBtn(el))
 
   // "[10:32, 4/12/2026] Juan: " (solo lo tienen los mensajes con texto).
   function metaOf(el) {
@@ -62,7 +108,14 @@
   }
 
   // Grupos: el data-id es "false_<grupo>@g.us_<mensaje>_<participante>@c.us" (o @lid).
-  const isGroupChat = () => rows().some((el) => el.dataset.id.includes("@g.us"))
+  // Formato nuevo: grupo si hablan dos o más personas que no soy yo.
+  const isGroupChat = () => {
+    const all = rows()
+    if (all.some((el) => el.dataset.id.includes("@g.us"))) return true
+    if (all.some((el) => OLD_ID.test(el.dataset.id))) return false
+    const others = new Set(all.filter((el) => !isMine(el)).map(senderLabel).filter(Boolean))
+    return others.size > 1
+  }
   const participantOf = (id) => {
     const last = id.split("_").pop() || ""
     return last.includes("@") && !last.endsWith("@g.us") ? last : null
@@ -111,19 +164,22 @@
       lastDate = parseDate(meta?.at, dayFirst) || lastDate
       dates.set(el.dataset.id, lastDate)
     }
-    const group = all.some((el) => el.dataset.id.includes("@g.us"))
+    const group = isGroupChat()
     return els.map((el) => {
       const id = el.dataset.id
-      const mine = id.startsWith("true_")
+      const mine = isMine(el)
+      const label = mine ? "" : senderLabel(el)
       const meta = metaOf(el)
       const p = participantOf(id)
       const date = dates.get(id) || null
       // La hora de envío es la ÚLTIMA hora de la burbuja (la primera puede ser la duración del audio).
       const time = [...el.innerText.matchAll(/\b\d{1,2}:\d{2}(?:\s?[ap]\.?\s?m\.?)?/gi)].pop()?.[0] || ""
-      const day = date ? `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}` : ""
-      const at = meta?.at || [time, day].filter(Boolean).join(", ") || null
-      const sender = meta?.sender || (mine ? "Yo" : group ? names.get(p) || (p && /@c\.us$/.test(p) ? `+${p.split("@")[0]}` : "Alguien del grupo") : chatName())
-      return { id, el, mine, sender, at, date, text: el.querySelector(SEL.body)?.innerText?.trim() || "", voice: !!el.querySelector(SEL.play) }
+      // Fecha sin ambigüedad (AAAA-MM-DD): WhatsApp la escribe d/m o m/d según su idioma.
+      const day = date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}` : ""
+      const hour = meta?.at?.split(",")[0]?.trim() || time
+      const at = [hour, day].filter(Boolean).join(", ") || meta?.at || null
+      const sender = mine ? "Yo" : meta?.sender || label || (group ? names.get(p) || (p && /@c\.us$/.test(p) ? `+${p.split("@")[0]}` : "Alguien del grupo") : chatName())
+      return { id, el, mine, sender, at, date, text: el.querySelector(SEL.body)?.innerText?.trim() || "", voice: isVoice(el) }
     })
   }
 
@@ -141,7 +197,7 @@
 
   function captureAudio(row) {
     return new Promise((resolve, reject) => {
-      const btn = row.el.querySelector(SEL.play)
+      const btn = playBtn(row.el)
       if (!btn) return reject(new Error("No encontré el botón de reproducir"))
       const click = () => (btn.closest("button,[role=button]") || btn).click()
       waiting.set(row.id, { resolve, reject, armed: click })
@@ -149,11 +205,16 @@
     })
   }
 
-  // id de WhatsApp del chat abierto (jid): 2ª parte del data-id de cualquier
-  // mensaje ("false_<jid>_<mensaje>…"). No cambia aunque cambie el nombre.
+  // Identidad del chat abierto. Formato viejo: el jid (2ª parte del data-id,
+  // "false_<jid>_<mensaje>…"), que no cambia aunque cambie el nombre. Formato
+  // nuevo: WhatsApp ya no lo expone, así que se usa "name:<nombre del chat>".
   const chatJid = () => {
-    const el = rows()[0]
-    return el ? el.dataset.id.split("_")[1] || "" : ""
+    const all = rows()
+    if (!all.length) return ""
+    const old = all.find((el) => OLD_ID.test(el.dataset.id))
+    if (old) return old.dataset.id.split("_")[1] || ""
+    const name = chatName()
+    return name ? `name:${name}` : ""
   }
 
   // ── Estado ─────────────────────────────────────────────────────
@@ -687,10 +748,11 @@
     placeBadges()
     if (!chatName()) return
     for (const el of rows()) {
-      if (!el.querySelector(SEL.play)) continue
-      const b = el.getBoundingClientRect()
+      if (!isVoice(el)) continue
+      // La burbuja (no la fila, que ocupa todo el ancho).
+      const b = (el.querySelector('[data-testid="msg-container"]') || el).getBoundingClientRect()
       if (b.bottom < 60 || b.top > window.innerHeight - 60) continue
-      const mine = el.dataset.id.startsWith("true_")
+      const mine = isMine(el)
       const btn = h("button", {
         class: "mini",
         title: "Procesar esta nota de voz con el piloto",

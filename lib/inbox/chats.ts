@@ -14,8 +14,10 @@ import { ExtensionError } from "@/lib/ad-lab/extension"
 export type InboxMode = "auto" | "bitacora" | "tareas"
 const MODES: InboxMode[] = ["auto", "bitacora", "tareas"]
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-// jid de WhatsApp: 5215512345678@c.us, 120363…@g.us, 1234…@lid
-const JID_RE = /^[\w.-]{3,60}@(c\.us|g\.us|lid|s\.whatsapp\.net)$/
+// Identidad del chat: el jid de WhatsApp (5215512345678@c.us, 120363…@g.us,
+// 1234…@lid) cuando la página lo expone, o "name:<nombre del chat>" en las
+// versiones de WhatsApp Web que ya no lo ponen en el DOM (dic 2026).
+const JID_RE = /^(?:[\w.-]{3,60}@(c\.us|g\.us|lid|s\.whatsapp\.net)|name:[^\n\r]{1,200})$/
 
 export interface ChatConfig {
   id: string
