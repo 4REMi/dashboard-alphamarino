@@ -179,6 +179,7 @@ export async function createTask(formData: FormData, actingProfileId?: string) {
   revalidateTaskPaths(projectId)
 
   if (assigneeId) await notifyTaskAssigned(admin, assigneeId, title, projectId)
+  return { id: task.id as string }
 }
 
 export async function updateTask(id: string, formData: FormData, actingProfileId?: string) {

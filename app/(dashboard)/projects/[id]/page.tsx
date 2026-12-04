@@ -21,6 +21,8 @@ import { getMetaImportedCreatives } from "@/lib/actions/meta"
 import { getCreativePerformance } from "@/lib/actions/paid-media-performance"
 import { getProjectIntegrations } from "@/lib/actions/integrations"
 import { IntegrationsCard } from "@/components/projects/hub/integrations-card"
+import { WhatsappChatsCard } from "@/components/projects/hub/whatsapp-chats-card"
+import { getProjectWhatsappChats } from "@/lib/actions/whatsapp-chats"
 import { CreativesHub } from "@/components/projects/hub/creatives/creatives-hub"
 import { ProjectActions } from "@/components/projects/project-actions"
 import { ApplyPhasesButton } from "@/components/projects/apply-phases-button"
@@ -85,7 +87,7 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
   const hasPhases   = (project.phases ?? []).length > 0
   const isArchived  = project.status === "Archived"
 
-  const [employees, customers, projectTypes, phaseSets, income, expenses, cycles, logEntries, members, rawDeliverables, sops] = await Promise.all([
+  const [employees, customers, projectTypes, phaseSets, income, expenses, cycles, logEntries, members, rawDeliverables, sops, whatsappChats] = await Promise.all([
     getEmployees().catch(() => []),
     getCustomers().catch(() => []),
     getProjectTypes().catch(() => []),
@@ -97,6 +99,8 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
     getProjectMembers(id).catch(() => []),
     getProjectDeliverables(id).catch(() => []),
     isAdminOrSubadmin ? getSops().catch(() => []) : Promise.resolve([]),
+    // Sin la migración 135 la consulta falla → simplemente no hay tarjeta.
+    isAdminOrSubadmin ? getProjectWhatsappChats(id).catch(() => []) : Promise.resolve([]),
   ])
 
   // Personal-scoped tasks stay linked to this project for "Mi lista"
@@ -377,6 +381,12 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
             totalExpenses,
           } : null}
         />
+
+        {whatsappChats.length > 0 && (
+          <section>
+            <WhatsappChatsCard chats={whatsappChats} />
+          </section>
+        )}
 
         {/* ── Context hubs — full width ─────── */}
         {webContext !== null && !isPaidMedia && (

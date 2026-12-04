@@ -1,6 +1,6 @@
 import { withExtensionAuth, ExtensionError } from "@/lib/ad-lab/extension"
 import { errorResponse, json, preflight } from "@/lib/ad-lab/extension-http"
-import { parseAudios, transcribeMany } from "@/lib/inbox/whatsapp"
+import { parseAudios, transcribeMany } from "@/lib/inbox/transcribe"
 
 // Piloto de WhatsApp — revisión de historial: transcribe una tanda de notas
 // de voz (máx. 12 / ~3 MB) y regresa el texto; no guarda el audio ni crea

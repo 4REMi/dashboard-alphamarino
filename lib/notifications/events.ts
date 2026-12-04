@@ -179,6 +179,13 @@ export const NOTIFICATION_EVENTS = {
         ? `✅ Your bonus report for ${data.month} was reviewed: ${data.approved} approved, ${data.rejected} rejected`
         : `✅ Se revisó tu reporte de bonos de ${data.month}: ${data.approved} aprobada${data.approved === 1 ? "" : "s"}, ${data.rejected} rechazada${data.rejected === 1 ? "" : "s"}`,
   },
+  // Resumen diario del piloto de WhatsApp (lib/inbox/chats.ts →
+  // runWhatsappDigest, desde el cron diario): qué creó, qué espera
+  // aprobación y qué tareas terminadas no se le han avisado al cliente.
+  whatsapp_digest: {
+    label: "Resumen diario del piloto de WhatsApp",
+    build: (data: { text: string }, _lang: NotificationLang) => { void _lang; return data.text },
+  },
 } as const
 
 export type NotificationEventKey = keyof typeof NOTIFICATION_EVENTS

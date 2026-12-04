@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Alpha Marino — Anuncios y piloto de WhatsApp",
   "short_name": "AM Ads",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Manda anuncios de Meta a Ad Lab y convierte los audios y mensajes de WhatsApp Web en tareas y notas de bitácora.",
   "action": {
     "default_popup": "popup/popup.html",

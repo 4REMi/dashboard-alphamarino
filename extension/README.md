@@ -32,7 +32,8 @@ Necesitas el permiso de Ad Lab en el dashboard.
 
 Con la extensión instalada y conectada, abre `web.whatsapp.com` → botón
 **🤖 Piloto** abajo a la derecha → configura el chat (proyecto, modo y a quién van
-las tareas). Solo admin/subadmin. Detalle: `docs/agent-guides/piloto-whatsapp.md`.
+las tareas). Solo admin/subadmin. Requiere las migraciones 134 y 135. Detalle:
+`docs/agent-guides/piloto-whatsapp.md`.
 
 ## Instalar en Firefox (128 o más nuevo)
 

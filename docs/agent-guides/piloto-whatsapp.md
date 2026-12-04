@@ -1,127 +1,164 @@
 # Piloto de WhatsApp (extensión de Chrome) — Guía para agentes
 
-**Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`) y bitácora de proyectos
+**Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora y tarjeta «Chats de WhatsApp» del proyecto
 **Para quién:** admin y subadmin
 **Actualizado:** 2026-12-04
 
 ## Qué es y para qué sirve
 
-Gran parte del día se va en escuchar audios y leer chats de clientes, y muchos
-llegan al WhatsApp personal del dueño. Esto lo convierte en cuello de botella. El
-piloto, dentro de WhatsApp Web, **escucha las notas de voz y lee los mensajes de
-un chat**, decide los siguientes pasos según el modo que se le dio a ese chat y
-los deja en el dashboard: tareas para el equipo (p. ej. Leandro) y/o notas en la
-bitácora del proyecto. Lo seguro se crea solo; lo dudoso queda en el panel para
-aprobarlo (editable). También sugiere una respuesta para el contacto, que **nunca
-se envía sola**. Funciona en chats individuales y en **grupos**, y puede **revisar
-el historial** de una conversación ya empezada (últimos N días) para generar
-bitácora y/o tareas de lo que ya pasó.
+Gran parte del día se va en escuchar audios y leer chats de clientes, muchos en
+el WhatsApp personal del dueño, lo que lo vuelve cuello de botella. El piloto,
+dentro de WhatsApp Web, **escucha las notas de voz y lee los mensajes** de un chat
+o grupo y cierra el ciclo completo:
+
+1. **Llega el mensaje** → se procesa con un clic, con el 🤖 de una nota de voz,
+   o solo al abrir el chat si así se configuró.
+2. **Decide pasos** según la configuración del chat: tarea nueva, **agregar lo
+   nuevo a una tarea que ya existe** (no duplica), **marcar una tarea como hecha**
+   o nota de bitácora. Lo seguro se hace solo; lo dudoso queda para aprobar.
+3. **El equipo trabaja**: el responsable recibe el aviso de tarea asignada y la
+   tarea trae el **texto literal** de lo que dijo el cliente.
+4. **Se termina la tarea** → al abrir ese chat, el panel propone **avisarle al
+   cliente** con un mensaje redactado (no se envía solo).
+5. **Red de seguridad**: resumen diario por Telegram de lo que hizo, lo que espera
+   aprobación y lo terminado sin avisar.
+
+También puede **revisar el historial** de una conversación ya empezada (últimos N
+días) y sacar bitácora y/o tareas de lo que ya pasó.
 
 ## Conceptos y vocabulario clave
 
-- **Configuración por chat** (se guarda solo en el navegador, `chrome.storage.local → waChats`,
-  con el nombre del chat como llave):
-  - **Proyecto de este chat**: todo lo que salga va a ese proyecto, salvo que el
-    mensaje nombre otro proyecto explícitamente. Sin proyecto, las tareas quedan
-    sin proyecto y no hay notas de bitácora.
-  - **Modo**: `Decidir solo` (tareas y notas), `Todo a la bitácora` (solo notas),
-    `Solo tareas`.
+- **Chat configurado** (`whatsapp_chats`, migración 135): se identifica por el
+  **jid** de WhatsApp (2ª parte del `data-id` de los mensajes: `…@c.us`
+  individual, `…@g.us` grupo), no por el nombre. Campos:
+  - **Proyecto**: todo va a ese proyecto salvo que el mensaje nombre otro.
+  - **Modo**: `Decidir solo` (todo), `Todo a la bitácora` (solo notas),
+    `Solo tareas` (tarea nueva / actualizar / completar).
   - **Tareas sin responsable van a**: p. ej. Leandro. Sin esto, una tarea sin
-    responsable explícito queda como dudosa.
-  - **Crear lo seguro sin preguntar** (activado por default). Apagado = todo se
-    aprueba a mano.
-- **Seguro vs. dudoso** (`lib/inbox/whatsapp.ts → processInbox`): un paso se crea
-  solo si la IA lo marcó con confianza `alta`, el proyecto y la persona se
-  resolvieron, y (si es nota) hay proyecto. Cualquier otra cosa (ambigüedad,
-  dinero/precios/alcance, persona o proyecto no encontrado) queda pendiente con
-  la duda escrita.
-- **Mensajes "vistos"**: cada mensaje procesado se guarda por su `data-id` de
-  WhatsApp, así no se procesa dos veces. Al configurar un chat por primera vez,
-  lo ya cargado cuenta como visto salvo los últimos 5. Se toman como máximo los
-  últimos 15 sin procesar por envío.
-- **Cómo se escucha una nota de voz**: WhatsApp descifra el audio en el navegador
-  y lo reproduce desde un `blob:`. `content/whatsapp-main.js` (mundo de la página)
-  intercepta el siguiente `play()`, lo silencia, lee el blob y lo pausa; la
-  extensión da clic al botón de reproducir por ti. El audio se manda al dashboard,
-  que lo transcribe con Gemini (`GEMINI_API_KEY`) y no lo guarda.
-- **Interpretación**: Claude (`decidir_pasos`) con el contexto fijo y las notas
-  recientes de la bitácora del proyecto, el equipo y el modo del chat.
-- **Grupos**: se detectan por el `data-id` (`…@g.us…`). Las notas de voz no traen
-  autor en la página; se toma del participante al final del `data-id` y su nombre
-  de otro mensaje de texto suyo (si no hay, su número o «Alguien del grupo»). A la
-  IA se le avisa que es un grupo: separa equipo de cliente y no repite lo que
-  alguien del equipo ya atendió ahí mismo.
-- **Revisar historial**: elige días hacia atrás (1–90, hoy cuenta como 1) y qué
-  generar (bitácora y tareas / solo bitácora / solo tareas; no depende del modo
-  del chat). La extensión sube por el chat hasta cargar esos días, escucha las
-  notas de voz (máx. 60, las más recientes), las transcribe por tandas
-  (`/api/extension/inbox/transcribe`, 8 audios o ~2.5 MB por llamada) y manda todo
-  el texto junto (máx. 800 mensajes). La IA consolida la bitácora en pocas notas
-  por tema/acuerdo, cada una con la fecha en que pasó, omite lo que ya está en la
-  bitácora y solo propone tareas que siguen abiertas al final. Por default todo
-  queda para aprobar (hay **Aprobar todo**); se puede marcar «Crear lo seguro sin
-  preguntar». Al terminar, todo lo cargado cuenta como visto.
-- **Fechas de WhatsApp**: «4/12/2026» puede ser 4 de dic o 12 de abr según el
-  idioma de WhatsApp (no el de Chrome). Se deduce de las fechas del chat: si algún
-  día pasa de 12 queda claro; si no, la lectura que no cae en el futuro y está
-  más cerca de hoy.
+    responsable queda dudosa.
+  - **Crear lo seguro sin preguntar** (default sí) y **Procesar solo al abrir
+    este chat** (default no).
+  Se guarda en el dashboard: sirve en cualquier computadora y el proyecto muestra
+  sus chats en la tarjeta «Chats de WhatsApp» (solo lectura). La configuración de
+  v0.8 (guardada en el navegador por nombre) se sube sola la primera vez que se
+  abre ese chat.
+- **Pasos** (`whatsapp_items`): cada cosa que propone el piloto, con estado
+  `pending` / `done` / `discarded`. Lo pendiente vive en el dashboard: se aprueba
+  desde cualquier computadora y no se pierde al recargar.
+  - `tarea`: nueva. Descripción = detalle + «Lo que se dijo en WhatsApp» (cita
+    textual con quién y cuándo) + `— Desde WhatsApp («chat»)`.
+  - `actualizar_tarea`: lo nuevo se agrega al final de la descripción de la tarea
+    existente (`— Actualización desde WhatsApp (…)`); las tareas no tienen
+    comentarios.
+  - `completar_tarea`: la marca como hecha (`updateTaskStatus`, respeta checklist
+    obligatorio).
+  - `nota_proyecto`: bitácora, categoría `Cliente`, con la fecha en que pasó.
+- **No duplicar**: a la IA se le pasan las tareas del proyecto (abiertas y
+  terminadas en los últimos 14 días) con referencias T1, T2…; si ya existe, debe
+  actualizarla en vez de crear otra, y la respuesta sugerida usa el estado real.
+- **Seguro vs. dudoso**: se ejecuta solo si la IA lo marcó con confianza `alta`,
+  se resolvieron proyecto, persona y (si aplica) la tarea, y el chat tiene «crear
+  lo seguro» activo. Si no (ambigüedad, dinero/precios/alcance, tarea no
+  encontrada, actualizar una tarea ya terminada…), queda pendiente con la duda.
+- **Aviso al cliente**: tareas creadas o actualizadas desde un chat quedan ligadas
+  (`client_notice = pending`). Cuando la tarea está `Done`, el panel de ese chat
+  muestra «📣 Terminadas — ¿avisar al cliente?»: **Redactar aviso** (Claude, sin
+  inventar links ni fechas, sin dinero) → **Pegar en el chat** (lo marca avisado),
+  **Ya avisé** o **No avisar**.
+- **Grupos**: las notas de voz no traen autor en la página; se toma del
+  participante al final del `data-id` y su nombre de otro mensaje suyo (si no,
+  su número o «Alguien del grupo»). La IA separa equipo de cliente, no repite lo
+  que alguien del equipo ya atendió y usa `completar_tarea` si alguien del equipo
+  dice que algo de la lista ya quedó.
+- **Revisar historial**: días hacia atrás (1–90, hoy cuenta como 1) y qué generar
+  (no depende del modo del chat). Sube por el chat hasta cargar esos días, escucha
+  hasta 60 notas de voz (las más recientes) con pausas variables, las transcribe por
+  tandas (`/api/extension/inbox/transcribe`) y manda todo el texto (máx. 800
+  mensajes). Bitácora consolidada (una nota por tema, con fecha), solo tareas aún
+  abiertas al final. Por default todo queda para aprobar (**Aprobar todo**). Al
+  terminar, todo lo cargado cuenta como visto.
+- **Mensajes vistos**: ids de mensaje procesados, solo en el navegador
+  (`chrome.storage.local → waDone[jid]`). Al configurar un chat, lo ya cargado
+  cuenta como visto salvo los últimos 5; máximo 15 por envío.
+- **Escuchar una nota de voz**: WhatsApp descifra el audio en el navegador y lo
+  reproduce desde un `blob:`. `content/whatsapp-main.js` (mundo de la página)
+  intercepta el siguiente `play()`, lo silencia, lee el blob y lo pausa. Se
+  transcribe con Gemini (`GEMINI_API_KEY`) y no se guarda.
+- **Fechas de WhatsApp**: «4/12/2026» es 4 de dic o 12 de abr según el idioma de
+  WhatsApp (no el de Chrome). Se deduce de las fechas del chat: si algún día pasa
+  de 12 queda claro; si no, la lectura que no cae en el futuro y está más cerca de hoy.
 
 ## Cómo hacer las acciones comunes
 
 **Instalar/actualizar:** es la misma extensión de Ads Manager (ver
-[extension-chrome.md](./extension-chrome.md) y `extension/README.md`). Tras
-actualizar la carpeta, en `chrome://extensions` dar ↻ y recargar WhatsApp Web.
+[extension-chrome.md](./extension-chrome.md) y `extension/README.md`). Para
+conservar la conexión, descomprimir la versión nueva encima de la misma carpeta y
+dar ↻ en `chrome://extensions`; luego recargar WhatsApp Web.
 
-**Configurar un chat:** abrir el chat → botón **🤖 Piloto** (abajo a la derecha) →
-elegir proyecto, modo, responsable por default → Guardar.
+**Configurar un chat:** abrirlo → **🤖 Piloto** (abajo a la derecha) → proyecto,
+modo, responsable por default, crear lo seguro, procesar al abrir → Guardar.
 
-**Procesar:**
-- **Procesar N mensajes nuevos** (en el panel): todo lo no visto, texto y audios.
-- **🤖 junto a una nota de voz**: solo ese audio.
-- **Revisar historial** (desplegable en el panel): días + qué generar → Revisar.
-  Dejar el chat abierto mientras trabaja (sube por la conversación y luego regresa
-  al final).
-- **Marcar todo como visto**: para que lo viejo no se procese.
+**Procesar:** **Procesar N mensajes nuevos**, el **🤖** junto a una nota de voz,
+o solo al abrir (si se activó). **Marcar todo como visto** para ignorar lo viejo.
 
-**Revisar el resultado (en el panel):** resumen, ✓ lo creado, tarjetas ⚠ editables
-con **Aprobar / Descartar**, respuesta sugerida (**Copiar** / **Pegar en el chat**,
-que la escribe en la caja sin enviarla) y las transcripciones.
+**En el panel:** avisos al cliente (📣), resultado del último procesamiento
+(resumen, ✓ lo hecho, respuesta sugerida para Copiar / Pegar en el chat,
+transcripciones) y **⏳ Por aprobar** (editable: tipo, título, detalle, lo que se
+dijo, proyecto, responsable, fecha → Aprobar / Descartar / Aprobar todo).
+
+**En la lista de chats:** 🤖 = chat configurado; 🤖• = además tiene mensajes sin leer.
 
 ## Reglas y restricciones
 
+- **Nunca envía mensajes**: respuestas y avisos solo se pegan en la caja; la
+  persona presiona enviar. Es a propósito (riesgo de cuenta y control).
 - **Notas de bitácora**: el prompt prohíbe mencionar lo que se le cobra al cliente
   (fee, precios, pauta, pagos), las líneas de relleno y lo vago. Si algo de dinero
-  importa, sale como tarea dudosa, nunca como nota. Las notas se crean silenciosas,
-  categoría `Cliente`.
-- Las tareas llevan al final `— Desde WhatsApp («chat»)`.
-- Límites por envío: 40 notas de voz sin transcribir / ~3 MB de audio, 800
-  mensajes / 200 000 caracteres de texto, 20 elementos al aprobar; revisión de
-  máx. 90 días. Una nota de bitácora aprobada usa la fecha como «cuándo pasó».
-- **Depende del DOM de WhatsApp Web** (no hay API): nombre del chat (`#main
-  header`), filas `[data-id]` (`true_…` = mío), texto (`data-pre-plain-text`) y el
-  botón de reproducir. Todo está junto en `SEL`/`readRow` de
-  `extension/content/whatsapp.js`; si WhatsApp cambia algo, se ajusta ahí.
-- La configuración y los "vistos" viven en el navegador: otra computadora empieza
-  de cero.
-- Cada procesamiento queda en `automation_logs` con `source = 'whatsapp'`
-  (Ajustes → registro de automatizaciones). Requiere la migración
-  `134_automation_logs_whatsapp.sql`; sin ella el registro falla en silencio (solo
-  consola) y todo lo demás funciona.
+  importa, sale como tarea dudosa, nunca como nota.
+- **No es 100% automático**: WhatsApp personal no tiene API que un servidor pueda
+  leer; todo pasa con WhatsApp Web abierto en Chrome. Lo totalmente automático
+  sería WhatsApp Business API (otro proyecto).
+- **Riesgo de la cuenta**: bajo, no cero. No envía nada ni se hace pasar por un
+  dispositivo; solo lee la página y da play a audios como lo haría una persona.
+  Los términos de WhatsApp prohíben en general el acceso automatizado; lo más
+  «robótico» es la revisión de historial, que va con pausas variables.
+- **Privacidad**: mensajes y audios pasan por el dashboard, Gemini (transcripción)
+  y Claude (interpretación). Los audios no se guardan; lo generado sí (tareas,
+  notas, citas en `whatsapp_items`).
+- Límites: 40 notas de voz sin transcribir / ~3 MB de audio y 800 mensajes /
+  200 000 caracteres por envío; revisión de máx. 90 días.
+- **Depende del DOM de WhatsApp Web**: nombre del chat (`#main header`), filas
+  `[data-id]` (`true_…` = mío), texto (`data-pre-plain-text`), botón de reproducir,
+  lista de chats (`#pane-side [role=listitem|row]`, `span[title]`, `aria-label` con
+  «no leído»). Todo junto en `SEL`/`readRows`/`placeBadges` de
+  `extension/content/whatsapp.js`. Las marcas de la lista comparan por nombre (la
+  lista no expone el jid).
+- Registro: cada procesamiento en `automation_logs` con `source = 'whatsapp'`
+  (migración 134). Resumen diario: dentro del cron de `/api/cron/check-cycles`
+  (14:00 UTC = 8:00 CDMX), evento `whatsapp_digest`, a quien procesó cada paso;
+  no se manda si no hay nada.
 
 ## Quién puede ver/hacer qué
 
 La API key personal identifica a la persona. Las rutas `/api/extension/inbox*`
-exigen rol admin o subadmin (`withExtensionAuth(..., "inbox")`). Las tareas y notas
-se crean con las actions reales (`createTask`, `addLogEntry`) a nombre de esa persona.
+exigen rol admin o subadmin (`withExtensionAuth(..., "inbox")`). Tareas y notas se
+crean con las actions reales (`createTask`, `updateTaskStatus`, `addLogEntry`) a
+nombre de esa persona. La tarjeta del proyecto (`getProjectWhatsappChats`) y las
+políticas RLS de las tablas: solo admin/subadmin.
 
 ## Dónde vive esto en el código
 
-- `extension/content/whatsapp.js` — panel, configuración por chat, lectura de
-  mensajes, botones 🤖, aprobar.
+- `extension/content/whatsapp.js` — panel, configuración, lectura de mensajes,
+  botones 🤖, marcas en la lista, procesar al abrir, historial, aprobar, avisos.
 - `extension/content/whatsapp-main.js` — captura del audio (mundo de la página).
-- `app/api/extension/inbox/route.ts` — GET opciones (proyectos, equipo) / POST procesar.
-- `app/api/extension/inbox/commit/route.ts` — crear lo aprobado a mano.
-- `app/api/extension/inbox/transcribe/route.ts` — transcribir una tanda de audios (revisión).
-- `lib/inbox/whatsapp.ts` — transcripción, interpretación, seguro vs. dudoso,
-  creación y registro. Sin `"use server"` a propósito.
-- `lib/ad-lab/extension.ts → withExtensionAuth` — acceso `"ad_lab"` (default) o `"inbox"`.
+- `app/api/extension/inbox/route.ts` — GET opciones (proyectos, equipo, chats) / POST procesar.
+- `app/api/extension/inbox/chat/route.ts` — GET estado de un chat / POST guardar configuración.
+- `app/api/extension/inbox/commit/route.ts` — aprobar (editado) o descartar un paso.
+- `app/api/extension/inbox/notice/route.ts` — redactar / cerrar el aviso al cliente.
+- `app/api/extension/inbox/transcribe/route.ts` — transcribir una tanda (historial).
+- `lib/inbox/whatsapp.ts` — interpretación, tareas conocidas, seguro vs. dudoso,
+  ejecución y `whatsapp_items`. `lib/inbox/chats.ts` — configuración, estado,
+  avisos y resumen diario. `lib/inbox/transcribe.ts` — Gemini. Sin `"use server"`.
+- `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
+  — tarjeta del proyecto.
+- `supabase/migrations/134_*` (source del log) y `135_whatsapp_pilot.sql` (tablas).

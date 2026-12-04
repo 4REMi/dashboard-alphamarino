@@ -1,30 +1,29 @@
 // Piloto de WhatsApp: backend de la parte de WhatsApp Web de la extensión
 // (extension/content/whatsapp*.js). Recibe mensajes de un chat (texto y
-// notas de voz), transcribe los audios, decide los siguientes pasos según el
-// modo elegido para ese chat y crea lo que es seguro; lo dudoso regresa a la
-// extensión para que se apruebe a mano. Ver docs/agent-guides/piloto-whatsapp.md.
+// notas de voz), decide los siguientes pasos según la configuración del chat
+// (whatsapp_chats) y crea lo seguro; lo dudoso queda en whatsapp_items para
+// aprobarlo. Conoce las tareas del proyecto para no duplicarlas: puede
+// agregarles lo nuevo o marcarlas como hechas. Ver
+// docs/agent-guides/piloto-whatsapp.md.
 //
 // SIN "use server" a propósito: usa el cliente admin y APIs de pago. Solo lo
 // llaman las rutas app/api/extension/inbox/*, después de withExtensionAuth.
 
 import Anthropic from "@anthropic-ai/sdk"
+import { revalidatePath } from "next/cache"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { createTask } from "@/lib/actions/tasks"
+import { createTask, updateTaskStatus } from "@/lib/actions/tasks"
 import { addLogEntry } from "@/lib/actions/projects"
 import { getProjectContext, contextBlock } from "@/lib/project-context"
 import { findByName } from "@/lib/telegram-bot/match"
 import { ExtensionError } from "@/lib/ad-lab/extension"
+import { transcribe, MAX_AUDIO_B64 } from "@/lib/inbox/transcribe"
+import { requireChat, listChats, type ChatConfig, type InboxMode } from "@/lib/inbox/chats"
 
 // ── Tipos que viajan entre la extensión y el servidor ─────────────
 
-export type InboxMode = "auto" | "bitacora" | "tareas"
-
-export interface InboxConfig {
-  projectId: string | null        // proyecto al que pertenece el chat
-  mode: InboxMode
-  defaultAssigneeId: string | null // a quién van las tareas sin responsable explícito
-  autoCreate: boolean              // crear solo lo seguro sin preguntar
-}
+export type StepKind = "tarea" | "nota_proyecto" | "actualizar_tarea" | "completar_tarea"
+const KINDS: StepKind[] = ["tarea", "nota_proyecto", "actualizar_tarea", "completar_tarea"]
 
 export interface InboxMessage {
   id: string
@@ -45,15 +44,20 @@ export interface InboxReview {
 export interface InboxRunOptions {
   isGroup: boolean
   review: InboxReview | null
+  autoCreate: boolean | null // null = lo que diga el chat
 }
 
 export interface InboxItem {
-  tipo: "tarea" | "nota_proyecto"
-  titulo: string | null
-  descripcion: string | null
+  id?: string                // whatsapp_items.id
+  tipo: StepKind
+  titulo: string | null      // tarea
+  descripcion: string | null // tarea: detalle · nota: cuerpo · actualizar: lo nuevo
+  cita: string | null        // lo que dijo el contacto, textual (contexto para quien hace la tarea)
   projectId: string | null
   assigneeId: string | null
-  fecha: string | null // tarea: fecha límite · nota: cuándo pasó (event_date)
+  fecha: string | null       // tarea: fecha límite · nota: cuándo pasó (event_date)
+  taskId: string | null      // actualizar / completar: tarea existente
+  taskTitle: string | null
   duda: string | null
 }
 
@@ -68,10 +72,8 @@ export interface InboxResult {
 
 const MAX_MESSAGES = 800        // con historial: casi todo es texto (los audios llegan transcritos)
 const MAX_AUDIO_MESSAGES = 40   // notas de voz sin transcribir por envío
-const MAX_AUDIO_B64 = 4_000_000 // ~3 MB de audio por envío (WhatsApp: ~1 min ≈ 100 KB)
 const MAX_TEXT_CHARS = 200_000
 const MAX_REVIEW_DAYS = 90
-const MODES: InboxMode[] = ["auto", "bitacora", "tareas"]
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -79,16 +81,6 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 const str = (v: unknown, max = 4000) => (typeof v === "string" ? v.slice(0, max) : "")
 const uuidOrNull = (v: unknown) => (typeof v === "string" && UUID_RE.test(v) ? v : null)
-
-export function parseConfig(raw: unknown): InboxConfig {
-  const c = (raw ?? {}) as Record<string, unknown>
-  return {
-    projectId: uuidOrNull(c.projectId),
-    mode: MODES.includes(c.mode as InboxMode) ? (c.mode as InboxMode) : "auto",
-    defaultAssigneeId: uuidOrNull(c.defaultAssigneeId),
-    autoCreate: c.autoCreate !== false,
-  }
-}
 
 export function parseOptions(body: Record<string, unknown>): InboxRunOptions {
   const r = body.review as { days?: unknown; output?: unknown } | null | undefined
@@ -98,19 +90,8 @@ export function parseOptions(body: Record<string, unknown>): InboxRunOptions {
     review: r && days >= 1
       ? { days: Math.min(days, MAX_REVIEW_DAYS), output: r.output === "bitacora" || r.output === "tareas" ? r.output : "ambos" }
       : null,
+    autoCreate: typeof body.autoCreate === "boolean" ? body.autoCreate : null,
   }
-}
-
-export function parseAudios(raw: unknown): { id: string; base64: string; mime: string }[] {
-  if (!Array.isArray(raw) || raw.length === 0) throw new ExtensionError("No llegaron audios")
-  if (raw.length > 12) throw new ExtensionError("Máximo 12 audios por tanda")
-  const out = raw.map((r, i) => {
-    const a = (r ?? {}) as Record<string, unknown>
-    const mime = str(a.mime, 60).split(";")[0]
-    return { id: str(a.id, 200) || `a${i}`, base64: str(a.base64, MAX_AUDIO_B64), mime: /^audio\/[\w.+-]+$/.test(mime) ? mime : "audio/ogg" }
-  }).filter((a) => a.base64)
-  if (out.reduce((n, a) => n + a.base64.length, 0) > MAX_AUDIO_B64) throw new ExtensionError("Tanda de audio demasiado grande")
-  return out
 }
 
 export function parseMessages(raw: unknown): InboxMessage[] {
@@ -122,8 +103,9 @@ export function parseMessages(raw: unknown): InboxMessage[] {
   const out = raw.map((r, i) => {
     const m = (r ?? {}) as Record<string, unknown>
     const a = m.audio as { base64?: unknown; mime?: unknown } | undefined
+    const mime = str(a?.mime, 60).split(";")[0]
     const audio = a && typeof a.base64 === "string" && a.base64
-      ? { base64: a.base64, mime: /^audio\/[\w.+-]+$/.test(str(a.mime, 60).split(";")[0]) ? str(a.mime, 60).split(";")[0] : "audio/ogg" }
+      ? { base64: a.base64, mime: /^audio\/[\w.+-]+$/.test(mime) ? mime : "audio/ogg" }
       : undefined
     audioSize += audio?.base64.length ?? 0
     if (audio) audioCount++
@@ -138,105 +120,80 @@ export function parseMessages(raw: unknown): InboxMessage[] {
   return out
 }
 
-export function parseItems(raw: unknown): InboxItem[] {
-  if (!Array.isArray(raw) || raw.length === 0) throw new ExtensionError("No hay nada que crear")
-  if (raw.length > 20) throw new ExtensionError("Máximo 20 elementos por envío")
-  return raw.map((r) => {
-    const it = (r ?? {}) as Record<string, unknown>
-    const tipo = it.tipo === "nota_proyecto" ? "nota_proyecto" as const : "tarea" as const
-    const item: InboxItem = {
-      tipo,
-      titulo: str(it.titulo, 300).trim() || null,
-      descripcion: str(it.descripcion, 6000).trim() || null,
-      projectId: uuidOrNull(it.projectId),
-      assigneeId: uuidOrNull(it.assigneeId),
-      fecha: DATE_RE.test(str(it.fecha, 10)) ? str(it.fecha, 10) : null,
-      duda: null,
-    }
-    if (tipo === "tarea" && !item.titulo) throw new ExtensionError("Una tarea no tiene título")
-    if (tipo === "nota_proyecto" && (!item.descripcion || !item.projectId)) throw new ExtensionError("Una nota de bitácora necesita texto y proyecto")
-    return item
-  })
+// Un paso editado en la extensión antes de aprobarlo.
+export function parseItem(raw: unknown): InboxItem {
+  const it = (raw ?? {}) as Record<string, unknown>
+  const tipo = KINDS.includes(it.tipo as StepKind) ? (it.tipo as StepKind) : "tarea"
+  const item: InboxItem = {
+    tipo,
+    titulo: str(it.titulo, 300).trim() || null,
+    descripcion: str(it.descripcion, 6000).trim() || null,
+    cita: str(it.cita, 3000).trim() || null,
+    projectId: uuidOrNull(it.projectId),
+    assigneeId: uuidOrNull(it.assigneeId),
+    fecha: DATE_RE.test(str(it.fecha, 10)) ? str(it.fecha, 10) : null,
+    taskId: uuidOrNull(it.taskId),
+    taskTitle: str(it.taskTitle, 300) || null,
+    duda: null,
+  }
+  if (tipo === "tarea" && !item.titulo) throw new ExtensionError("Una tarea no tiene título")
+  if (tipo === "nota_proyecto" && (!item.descripcion || !item.projectId)) throw new ExtensionError("Una nota de bitácora necesita texto y proyecto")
+  if ((tipo === "actualizar_tarea" || tipo === "completar_tarea") && !item.taskId) throw new ExtensionError("Falta la tarea a actualizar")
+  if (tipo === "actualizar_tarea" && !item.descripcion) throw new ExtensionError("Falta qué agregarle a la tarea")
+  return item
 }
 
 // ── Datos para los selectores de la extensión ─────────────────────
 
 export async function getInboxOptions(profileId: string) {
   const admin = createAdminClient()
-  const [{ data: projects }, { data: people }, { data: me }] = await Promise.all([
+  const [{ data: projects }, { data: people }, { data: me }, chats] = await Promise.all([
     admin.from("projects").select("id, name").eq("status", "Active").order("name"),
     admin.from("profiles").select("id, full_name").order("full_name"),
     admin.from("profiles").select("id, full_name, email").eq("id", profileId).maybeSingle(),
+    listChats(),
   ])
   return {
     me: { id: profileId, name: (me?.full_name as string | null) ?? (me?.email as string | null) ?? "" },
     projects: (projects ?? []).map((p) => ({ id: p.id as string, name: p.name as string })),
     people: (people ?? []).filter((p) => p.full_name).map((p) => ({ id: p.id as string, name: p.full_name as string })),
+    chats,
   }
 }
 
-// ── Transcripción (Gemini, audio en línea) ────────────────────────
+// ── Tareas del proyecto (para no duplicar y responder con el estado real) ─
 
-const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models"
-const GEMINI_MODELS = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview"]
-  .filter((m, i, a): m is string => !!m && a.indexOf(m) === i)
+interface KnownTask { ref: string; id: string; title: string; status: string; assignee: string | null; due: string | null; desc: string; projectId: string }
 
-async function transcribe(audio: { base64: string; mime: string }): Promise<string> {
-  const key = process.env.GEMINI_API_KEY
-  if (!key) throw new Error("Falta GEMINI_API_KEY en el servidor")
-  let lastError = "sin respuesta"
-  for (const model of GEMINI_MODELS) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(`${GEMINI}/${model}:generateContent?key=${key}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(90_000),
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { inline_data: { mime_type: audio.mime, data: audio.base64 } },
-              { text: "Transcribe esta nota de voz palabra por palabra, en el idioma en que se habla. Responde solo con la transcripción, sin comentarios. Si no se entiende nada, responde exactamente: (inaudible)" },
-            ],
-          }],
-        }),
-      }).catch((e) => { lastError = e instanceof Error ? e.message : String(e); return null })
-      if (!res) break
-      const j = await res.json().catch(() => null)
-      if (res.ok) {
-        const text = (j?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("").trim()
-        if (text) return text
-        lastError = `Gemini (${model}) respondió vacío`
-        break
-      }
-      lastError = `Gemini (${model}) ${res.status}: ${j?.error?.message ?? "error"}`
-      if (![429, 500, 503].includes(res.status)) break // modelo no disponible → siguiente
-      await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)))
-    }
-  }
-  throw new Error(`No se pudo transcribir una nota de voz: ${lastError}`)
-}
-
-// Transcribir una tanda (revisión de historial: la extensión manda los audios
-// por tandas y luego el texto completo a processInbox).
-export async function transcribeMany(audios: { id: string; base64: string; mime: string }[]) {
-  const transcripts: { id: string; text: string }[] = []
-  const errors: string[] = []
-  await Promise.all(audios.map(async (a) => {
-    try {
-      transcripts.push({ id: a.id, text: await transcribe(a) })
-    } catch (e) {
-      errors.push(e instanceof Error ? e.message : String(e))
-    }
+async function knownTasks(projectId: string, people: { id: string; name: string }[]): Promise<KnownTask[]> {
+  const admin = createAdminClient()
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString()
+  const [{ data: open }, { data: done }] = await Promise.all([
+    admin.from("tasks").select("id, title, status, due_date, description, assignee_id")
+      .eq("project_id", projectId).neq("status", "Done").order("created_at", { ascending: false }).limit(40),
+    admin.from("tasks").select("id, title, status, due_date, description, assignee_id")
+      .eq("project_id", projectId).eq("status", "Done").gte("completed_at", since).order("completed_at", { ascending: false }).limit(15),
+  ])
+  return [...(open ?? []), ...(done ?? [])].map((t, i) => ({
+    ref: `T${i + 1}`,
+    id: t.id as string,
+    title: t.title as string,
+    status: t.status === "Done" ? "Terminada" : t.status === "In Progress" ? "En progreso" : "Por hacer",
+    assignee: people.find((p) => p.id === t.assignee_id)?.name ?? null,
+    due: (t.due_date as string | null) ?? null,
+    desc: String(t.description ?? "").replace(/\s+/g, " ").slice(0, 160),
+    projectId,
   }))
-  return { transcripts, errors }
 }
 
 // ── Interpretación (Claude) ───────────────────────────────────────
 
 interface RawStep {
-  tipo: "tarea" | "nota_proyecto"
+  tipo: StepKind
   titulo?: string
   descripcion?: string
+  cita?: string
+  tarea_ref?: string
   proyecto?: string
   asignado?: string
   fecha?: string
@@ -246,26 +203,32 @@ interface RawStep {
 
 const STEPS_TOOL: Anthropic.Tool = {
   name: "decidir_pasos",
-  description: "Decide qué hacer con los mensajes nuevos de un chat de WhatsApp de la agencia: tareas para el equipo y/o notas de bitácora, más un resumen y una respuesta sugerida.",
+  description: "Decide qué hacer con los mensajes de un chat de WhatsApp de la agencia: tareas nuevas, actualizar o completar tareas que ya existen, notas de bitácora, más un resumen y una respuesta sugerida.",
   input_schema: {
     type: "object",
     properties: {
       resumen: { type: "string", description: "1-2 líneas: qué pide o informa el contacto en estos mensajes." },
-      respuesta_sugerida: { type: "string", description: "Respuesta corta para mandarle al contacto, en la voz de quien usa la extensión, solo si el contacto espera respuesta. Sin prometer fechas, precios ni entregables que no estén en la conversación. Vacío si no hace falta responder." },
+      respuesta_sugerida: { type: "string", description: "Respuesta corta para mandarle al contacto, en la voz de quien usa la extensión, solo si el contacto espera respuesta. Si pregunta por un avance, contesta con el estado REAL de la lista de tareas. Sin prometer fechas, precios ni entregables que no estén en la conversación o en la lista. Vacío si no hace falta responder." },
       pasos: {
         type: "array",
-        description: "Un elemento por cada cosa concreta que hay que hacer o dejar registrada. Vacío si los mensajes no piden nada (saludos, confirmaciones, algo ya resuelto en la misma conversación).",
+        description: "Un elemento por cada cosa concreta que hay que hacer o dejar registrada. Vacío si los mensajes no piden nada (saludos, confirmaciones, algo ya resuelto).",
         items: {
           type: "object",
           properties: {
-            tipo: { type: "string", enum: ["tarea", "nota_proyecto"], description: "'tarea' = algo que alguien del equipo tiene que hacer. 'nota_proyecto' = información que el equipo debe conocer del proyecto (decisión, acuerdo, cambio, dato del cliente), no un pendiente." },
+            tipo: {
+              type: "string",
+              enum: ["tarea", "actualizar_tarea", "completar_tarea", "nota_proyecto"],
+              description: "'tarea' = algo NUEVO que alguien del equipo tiene que hacer y que no está en la lista de tareas. 'actualizar_tarea' = el chat trae información nueva sobre una tarea que YA existe en la lista (cambios, detalles, el cliente insiste o pregunta): úsalo en vez de duplicarla. 'completar_tarea' = el chat dice claramente que una tarea abierta de la lista ya quedó. 'nota_proyecto' = información que el equipo debe conocer (decisión, acuerdo, cambio, dato del cliente), no un pendiente.",
+            },
+            tarea_ref: { type: "string", description: "Solo actualizar_tarea / completar_tarea: la referencia de la lista (ej. 'T3')." },
             titulo: { type: "string", description: "Solo tarea: verbo + objeto, máx. ~70 caracteres." },
-            descripcion: { type: "string", description: "Tarea: contexto para quien la haga (qué pidió el contacto, para qué, datos concretos del chat: links, nombres, cantidades) y pasos numerados si tiene varias partes. Nota: el cuerpo de la nota. Solo hechos del chat; no inventes." },
+            descripcion: { type: "string", description: "Tarea: contexto para quien la haga (qué pidió, para qué, datos concretos: links, nombres, cantidades) y pasos numerados si tiene varias partes. actualizar_tarea: SOLO lo nuevo que hay que agregarle. Nota: el cuerpo de la nota. Solo hechos del chat; no inventes." },
+            cita: { type: "string", description: "Tarea / actualizar_tarea: lo que dijo el contacto, TEXTUAL (copiado del mensaje o de la transcripción), con quién y cuándo, ej. 'Calixto (10:31): quiero que el banner diga…'. Varias citas en líneas separadas. Sirve para que quien haga la tarea no tenga que preguntar qué se dijo exactamente." },
             proyecto: { type: "string", description: "Solo si los mensajes hablan explícitamente de OTRO proyecto distinto al del chat: su nombre tal cual. Si no, vacío." },
-            asignado: { type: "string", description: "Solo tarea: persona del equipo si se menciona explícitamente o si por su rol es obvio quién la hace. Vacío si no." },
-            fecha: { type: "string", description: "Tarea: fecha límite YYYY-MM-DD si el chat la dice o se deduce sin dudas ('para el viernes'). Nota: el día en que pasó lo que registra (YYYY-MM-DD), según la fecha de los mensajes." },
-            confianza: { type: "string", enum: ["alta", "baja"], description: "'alta' solo si está claro QUÉ hay que hacer y, para tareas, que realmente es un pendiente para el equipo. 'baja' si es ambiguo, si depende de algo que no se sabe, si podría ya estar resuelto, o si toca dinero, precios o el alcance del servicio." },
-            duda: { type: "string", description: "Si confianza es 'baja': la pregunta concreta que hay que resolver antes de crearlo. Vacío si es 'alta'." },
+            asignado: { type: "string", description: "Solo tarea: persona del equipo si se menciona explícitamente o si alguien del equipo se comprometió a hacerla en el chat. Vacío si no." },
+            fecha: { type: "string", description: "Tarea: fecha límite YYYY-MM-DD si el chat la dice o se deduce sin dudas ('para el viernes'). Nota: el día en que pasó lo que registra (YYYY-MM-DD)." },
+            confianza: { type: "string", enum: ["alta", "baja"], description: "'alta' solo si está claro QUÉ hay que hacer (y, en actualizar/completar, que es ESA tarea de la lista). 'baja' si es ambiguo, si depende de algo que no se sabe, si podría ya estar resuelto, o si toca dinero, precios o el alcance del servicio." },
+            duda: { type: "string", description: "Si confianza es 'baja': la pregunta concreta que hay que resolver antes de hacerlo. Vacío si es 'alta'." },
           },
           required: ["tipo", "confianza"],
         },
@@ -276,19 +239,25 @@ const STEPS_TOOL: Anthropic.Tool = {
 }
 
 const MODE_RULES: Record<InboxMode, string> = {
-  auto: "Modo del chat: DECIDIR. Puedes proponer tareas y notas de bitácora, lo que corresponda.",
-  bitacora: "Modo del chat: BITÁCORA. Todo lo relevante va como 'nota_proyecto'; no propongas tareas.",
-  tareas: "Modo del chat: TAREAS. Todo lo relevante va como 'tarea'; no propongas notas de bitácora.",
+  auto: "Modo: DECIDIR. Puedes proponer tareas (nuevas, actualizar o completar) y notas de bitácora, lo que corresponda.",
+  bitacora: "Modo: BITÁCORA. Todo lo relevante va como 'nota_proyecto'; no propongas tareas.",
+  tareas: "Modo: TAREAS. Solo 'tarea', 'actualizar_tarea' o 'completar_tarea'; no propongas notas de bitácora.",
+}
+const ALLOWED: Record<InboxMode, StepKind[]> = {
+  auto: KINDS,
+  bitacora: ["nota_proyecto"],
+  tareas: ["tarea", "actualizar_tarea", "completar_tarea"],
 }
 
 async function decideSteps(input: {
-  chatName: string
+  chat: ChatConfig
   isGroup: boolean
   review: InboxReview | null
+  mode: InboxMode
   meName: string
-  config: InboxConfig
   projectName: string | null
   projectContext: string
+  tasks: KnownTask[]
   defaultAssigneeName: string | null
   people: string[]
   transcriptLines: string[]
@@ -300,17 +269,23 @@ async function decideSteps(input: {
 
   const prompt = [
     `Fecha de hoy: ${today}.`,
-    `Eres el piloto automático de ${input.meName || "el dueño"} en Alpha Marino (agencia de marketing). Leíste los mensajes nuevos de un chat de WhatsApp para que no tenga que atenderlos personalmente; tu trabajo es convertirlos en pasos para el equipo.`,
-    `Chat: «${input.chatName}».`,
+    `Eres el piloto automático de ${input.meName || "el dueño"} en Alpha Marino (agencia de marketing). Leíste mensajes de un chat de WhatsApp para que no tenga que atenderlos personalmente; tu trabajo es convertirlos en pasos para el equipo.`,
+    `Chat: «${input.chat.name}».`,
     input.isGroup
-      ? "Es un GRUPO de WhatsApp: escriben varias personas. Distingue quién es del equipo (ver Equipo) y quién es del cliente o de fuera. Lo que alguien del equipo ya respondió, aceptó o resolvió en el grupo no es un pendiente nuevo; si alguien del equipo se comprometió a algo, la tarea es para esa persona."
+      ? "Es un GRUPO de WhatsApp: escriben varias personas. Distingue quién es del equipo (ver Equipo) y quién es del cliente o de fuera. Lo que alguien del equipo ya respondió, aceptó o resolvió en el grupo no es un pendiente nuevo; si alguien del equipo se comprometió a algo, la tarea es para esa persona. Si alguien del equipo dice que algo de la lista ya quedó, eso es 'completar_tarea'."
       : "",
     input.projectName ? `Proyecto de este chat: ${input.projectName}.` : "Este chat no tiene proyecto ligado: las tareas quedan sin proyecto y no propongas notas de bitácora.",
-    MODE_RULES[input.config.mode],
+    MODE_RULES[input.mode],
     input.defaultAssigneeName ? `Las tareas sin responsable explícito se le asignan a ${input.defaultAssigneeName}.` : "",
     `Equipo: ${input.people.join(", ") || "(sin datos)"}.`,
     "Reglas de las notas de bitácora: JAMÁS menciones lo que se le cobra al cliente (fee, precios, pauta pactada, pagos). Nada de líneas de relleno que no cambian una decisión. Sé específico: plataformas, herramientas, quién decide o aprueba, URLs reales. Si algo de dinero importa, que sea una tarea con confianza 'baja', no una nota.",
     "No repitas pendientes que la misma conversación ya muestra resueltos. Los mensajes marcados (yo) los escribió el usuario: úsalos como contexto (puede que ya haya respondido o delegado algo).",
+    input.tasks.length
+      ? [
+          "TAREAS DEL PROYECTO (abiertas y terminadas en los últimos 14 días). Antes de proponer una tarea nueva revisa esta lista: si ya existe una igual o muy parecida, usa 'actualizar_tarea' con lo nuevo (o ningún paso si no hay nada nuevo). Si el contacto pregunta por un avance, la respuesta_sugerida usa este estado real:",
+          ...input.tasks.map((t) => `${t.ref} · [${t.status}] ${t.title}${t.assignee ? ` · ${t.assignee}` : ""}${t.due ? ` · vence ${t.due}` : ""}${t.desc ? ` — ${t.desc}` : ""}`),
+        ].join("\n")
+      : "",
     input.review
       ? `REVISIÓN DE HISTORIAL: no son mensajes nuevos, es lo que pasó en los últimos ${input.review.days} días de este chat. Bitácora: consolida en POCAS notas, una por tema, decisión o acuerdo importante (no una por mensaje), cada una con la fecha en que pasó; omite lo que ya está en la bitácora del proyecto (abajo). Tareas: solo pendientes que al FINAL de la conversación siguen abiertos; lo que se resolvió después no va. respuesta_sugerida: vacío salvo que el último mensaje del contacto siga sin respuesta.`
       : "",
@@ -335,22 +310,59 @@ async function decideSteps(input: {
   return { resumen: out.resumen ?? "", respuesta: out.respuesta_sugerida?.trim() || null, pasos: out.pasos ?? [] }
 }
 
-// ── Crear (tarea o nota) con las actions reales del dashboard ─────
+// ── Ejecutar un paso con las actions reales del dashboard ─────────
 
-async function createItem(item: InboxItem, profileId: string, chatName: string): Promise<string> {
+async function executeItem(item: InboxItem, profileId: string, chat: ChatConfig): Promise<{ label: string; taskId: string | null }> {
+  const admin = createAdminClient()
   if (item.tipo === "nota_proyecto") {
     if (!item.projectId || !item.descripcion) throw new Error("La nota necesita proyecto y texto")
     await addLogEntry(item.projectId, item.descripcion, profileId, undefined, { category: "Cliente", eventDate: item.fecha })
-    return "Nota en la bitácora"
+    return { label: "Nota en la bitácora", taskId: null }
   }
-  const fd = new FormData()
-  fd.set("title", item.titulo ?? "Pendiente de WhatsApp")
-  fd.set("description", [item.descripcion, `— Desde WhatsApp («${chatName}»)`].filter(Boolean).join("\n\n"))
-  if (item.projectId) fd.set("project_id", item.projectId)
-  if (item.assigneeId) fd.set("assignee_id", item.assigneeId)
-  if (item.fecha) fd.set("due_date", item.fecha)
-  await createTask(fd, profileId)
-  return "Tarea creada"
+  if (item.tipo === "tarea") {
+    const fd = new FormData()
+    fd.set("title", item.titulo ?? "Pendiente de WhatsApp")
+    fd.set("description", [
+      item.descripcion,
+      item.cita ? `Lo que se dijo en WhatsApp:\n${item.cita}` : null,
+      `— Desde WhatsApp («${chat.name}»)`,
+    ].filter(Boolean).join("\n\n"))
+    if (item.projectId) fd.set("project_id", item.projectId)
+    if (item.assigneeId) fd.set("assignee_id", item.assigneeId)
+    if (item.fecha) fd.set("due_date", item.fecha)
+    const { id } = await createTask(fd, profileId)
+    return { label: "Tarea creada", taskId: id }
+  }
+  const { data: task } = await admin.from("tasks").select("id, project_id, description, status, title").eq("id", item.taskId ?? "").maybeSingle()
+  if (!task) throw new Error("La tarea ya no existe")
+  if (item.tipo === "completar_tarea") {
+    if (task.status === "Done") return { label: `Ya estaba terminada: ${task.title}`, taskId: task.id as string }
+    await updateTaskStatus(task.id as string, "Done", (task.project_id as string | null) ?? null, profileId)
+    return { label: `Tarea marcada como hecha: ${task.title}`, taskId: task.id as string }
+  }
+  // actualizar_tarea: se agrega al final de la descripción (las tareas no tienen comentarios).
+  const day = new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Mexico_City" })
+  const block = [`— Actualización desde WhatsApp («${chat.name}», ${day}):`, item.descripcion, item.cita ? `Lo que se dijo:\n${item.cita}` : null].filter(Boolean).join("\n")
+  const { error } = await admin.from("tasks").update({ description: [task.description, block].filter(Boolean).join("\n\n") }).eq("id", task.id)
+  if (error) throw new Error(error.message)
+  revalidatePath("/tasks")
+  if (task.project_id) revalidatePath(`/projects/${task.project_id}`)
+  return { label: `Tarea actualizada: ${task.title}`, taskId: task.id as string }
+}
+
+// Guarda el paso en whatsapp_items. Tareas creadas o actualizadas quedan
+// ligadas al chat para avisar al cliente cuando se terminen.
+async function saveItem(chat: ChatConfig, profileId: string, item: InboxItem, status: "pending" | "done" | "error", taskId: string | null, error?: string) {
+  const { id: _id, duda, ...payload } = item
+  void _id
+  const notice = status === "done" && taskId && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
+  const { data, error: err } = await createAdminClient().from("whatsapp_items").insert({
+    chat_id: chat.id, kind: item.tipo, payload, status, duda: error ? `No se pudo crear: ${error}` : duda,
+    task_id: taskId ?? item.taskId, client_notice: notice, created_by: profileId,
+    resolved_at: status === "pending" ? null : new Date().toISOString(),
+  }).select("id").single()
+  if (err) console.error("[whatsapp_items]", err.message)
+  return (data?.id as string | undefined) ?? undefined
 }
 
 async function logRun(rawText: string, movements: Array<{ tipo: string; error?: string }>, errorMessage?: string) {
@@ -365,14 +377,15 @@ async function logRun(rawText: string, movements: Array<{ tipo: string; error?: 
 
 // ── Flujo principal ───────────────────────────────────────────────
 
-export async function processInbox(profileId: string, chatName: string, config: InboxConfig, messages: InboxMessage[], opts: InboxRunOptions): Promise<InboxResult> {
+export async function processInbox(profileId: string, jid: string, messages: InboxMessage[], opts: InboxRunOptions): Promise<InboxResult> {
+  const chat = await requireChat(jid)
   const errors: string[] = []
-  // En una revisión de historial, qué generar lo elige quien revisa (no el modo del chat).
-  const mode: InboxMode = opts.review ? (opts.review.output === "bitacora" ? "bitacora" : opts.review.output === "tareas" ? "tareas" : "auto") : config.mode
-  config = { ...config, mode }
   const { me, projects, people } = await getInboxOptions(profileId)
-  const project = projects.find((p) => p.id === config.projectId) ?? null
-  const defaultAssignee = people.find((p) => p.id === config.defaultAssigneeId) ?? null
+  const project = projects.find((p) => p.id === chat.projectId) ?? null
+  const defaultAssignee = people.find((p) => p.id === chat.defaultAssigneeId) ?? null
+  // En una revisión de historial, qué generar lo elige quien revisa (no el modo del chat).
+  const mode: InboxMode = opts.review ? (opts.review.output === "bitacora" ? "bitacora" : opts.review.output === "tareas" ? "tareas" : "auto") : chat.mode
+  const autoCreate = opts.autoCreate ?? chat.autoCreate
 
   // 1. Transcribir las notas de voz (en paralelo; una que falle no tumba las demás).
   const transcripts: { id: string; text: string }[] = []
@@ -391,14 +404,18 @@ export async function processInbox(profileId: string, chatName: string, config: 
     return `${m.at ? `[${m.at}] ` : ""}${who}: ${body}`
   })
 
-  // 2. Decidir los pasos con el contexto del proyecto.
-  const ctx = project
-    ? contextBlock(await getProjectContext(project.id, opts.review ? { recentDays: opts.review.days + 7, maxRecent: 30 } : { maxRecent: 8 }))
-    : ""
+  // 2. Decidir los pasos con el contexto del proyecto y sus tareas.
+  const [ctx, tasks] = project
+    ? await Promise.all([
+        getProjectContext(project.id, opts.review ? { recentDays: opts.review.days + 7, maxRecent: 30 } : { maxRecent: 8 }).then(contextBlock),
+        knownTasks(project.id, people),
+      ])
+    : ["", [] as KnownTask[]]
   let decided: Awaited<ReturnType<typeof decideSteps>>
   try {
     decided = await decideSteps({
-      chatName, isGroup: opts.isGroup, review: opts.review, meName: me.name, config, projectName: project?.name ?? null, projectContext: ctx,
+      chat, isGroup: opts.isGroup || chat.isGroup, review: opts.review, mode, meName: me.name,
+      projectName: project?.name ?? null, projectContext: ctx, tasks,
       defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), transcriptLines: lines,
     })
   } catch (e) {
@@ -406,18 +423,22 @@ export async function processInbox(profileId: string, chatName: string, config: 
     throw e
   }
 
-  // 3. Resolver proyecto/persona y separar lo seguro de lo dudoso.
+  // 3. Resolver tarea/proyecto/persona y separar lo seguro de lo dudoso.
   const items = decided.pasos
-    .filter((p) => (config.mode === "bitacora" ? p.tipo === "nota_proyecto" : config.mode === "tareas" ? p.tipo === "tarea" : true))
+    .filter((p) => ALLOWED[mode].includes(p.tipo))
     .map((p) => {
+      const ref = p.tarea_ref ? tasks.find((t) => t.ref.toLowerCase() === p.tarea_ref!.trim().toLowerCase()) : null
       const otherProject = p.proyecto ? findByName(projects, p.proyecto) : null
-      const projectId = otherProject?.id ?? project?.id ?? null
+      const projectId = ref?.projectId ?? otherProject?.id ?? project?.id ?? null
       const explicit = p.tipo === "tarea" && p.asignado ? findByName(people, p.asignado) : null
       const assigneeId = p.tipo === "tarea" ? explicit?.id ?? defaultAssignee?.id ?? null : null
+      const onTask = p.tipo === "actualizar_tarea" || p.tipo === "completar_tarea"
       const dudas = [
         p.confianza !== "alta" ? p.duda?.trim() || "La IA no está segura de este paso." : null,
+        onTask && !ref ? "No encontré la tarea a la que se refiere." : null,
+        onTask && ref?.status === "Terminada" && p.tipo === "actualizar_tarea" ? "Esa tarea ya está terminada: ¿reabrirla o crear una nueva?" : null,
         p.proyecto && !otherProject ? `No encontré el proyecto «${p.proyecto}».` : null,
-        p.asignado && !explicit ? `No encontré a «${p.asignado}» en el equipo.` : null,
+        p.asignado && p.tipo === "tarea" && !explicit ? `No encontré a «${p.asignado}» en el equipo.` : null,
         p.tipo === "nota_proyecto" && !projectId ? "La nota necesita un proyecto." : null,
         p.tipo === "tarea" && !assigneeId ? "Falta a quién asignarla." : null,
       ].filter(Boolean)
@@ -425,51 +446,70 @@ export async function processInbox(profileId: string, chatName: string, config: 
         tipo: p.tipo,
         titulo: p.titulo?.trim() || null,
         descripcion: p.descripcion?.trim() || null,
+        cita: p.cita?.trim() || null,
         projectId,
         assigneeId,
         fecha: p.fecha && DATE_RE.test(p.fecha) ? p.fecha : null,
+        taskId: ref?.id ?? null,
+        taskTitle: ref?.title ?? null,
         duda: dudas.length ? dudas.join(" ") : null,
       }
       return item
     })
 
-  // 4. Crear lo seguro si el chat tiene "crear solo" activado.
+  // 4. Ejecutar lo seguro (si el chat lo permite) y guardar todo en whatsapp_items.
   const created: InboxResult["created"] = []
   const pending: InboxItem[] = []
   const logged: Array<{ tipo: string; error?: string }> = []
   for (const item of items) {
-    if (!config.autoCreate || item.duda) {
-      pending.push(item)
+    if (!autoCreate || item.duda) {
+      pending.push({ ...item, id: await saveItem(chat, profileId, item, "pending", null) })
       continue
     }
     try {
-      created.push({ ...item, label: await createItem(item, profileId, chatName) })
+      const { label, taskId } = await executeItem(item, profileId, chat)
+      created.push({ ...item, id: await saveItem(chat, profileId, item, "done", taskId), label })
       logged.push({ tipo: item.tipo })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      pending.push({ ...item, duda: `No se pudo crear: ${msg}` })
+      const failed = { ...item, duda: `No se pudo crear: ${msg}` }
+      pending.push({ ...failed, id: await saveItem(chat, profileId, failed, "pending", null) })
       logged.push({ tipo: item.tipo, error: msg })
     }
   }
-  await logRun(`WhatsApp «${chatName}»${opts.review ? ` (revisión de ${opts.review.days} días)` : ""}\n${lines.join("\n")}`, logged)
+  await logRun(`WhatsApp «${chat.name}»${opts.review ? ` (revisión de ${opts.review.days} días)` : ""}\n${lines.join("\n")}`, logged)
 
   return { transcripts, resumen: decided.resumen, respuestaSugerida: decided.respuesta, created, pending, errors }
 }
 
-// Aprobar a mano lo que quedó pendiente (ya editado en la extensión).
-export async function commitInboxItems(profileId: string, chatName: string, items: InboxItem[]) {
-  const results: { ok: boolean; label: string }[] = []
-  const logged: Array<{ tipo: string; error?: string }> = []
-  for (const item of items) {
-    try {
-      results.push({ ok: true, label: await createItem(item, profileId, chatName) })
-      logged.push({ tipo: item.tipo })
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      results.push({ ok: false, label: msg })
-      logged.push({ tipo: item.tipo, error: msg })
-    }
+// Aprobar (ya editado) o descartar un paso pendiente.
+export async function resolveItem(profileId: string, itemId: string, action: "approve" | "discard", raw: unknown) {
+  if (!UUID_RE.test(itemId)) throw new ExtensionError("Paso inválido")
+  const admin = createAdminClient()
+  const { data: row } = await admin.from("whatsapp_items").select("id, status, chat_id, whatsapp_chats(jid)").eq("id", itemId).maybeSingle()
+  if (!row) throw new ExtensionError("Ese paso ya no existe", 404)
+  if (row.status !== "pending") throw new ExtensionError("Ese paso ya se resolvió")
+  const now = new Date().toISOString()
+  if (action === "discard") {
+    await admin.from("whatsapp_items").update({ status: "discarded", resolved_at: now }).eq("id", itemId)
+    return { ok: true, label: "Descartado" }
   }
-  await logRun(`WhatsApp «${chatName}» (aprobado a mano)`, logged)
-  return { results }
+  const jid = (row.whatsapp_chats as unknown as { jid: string } | null)?.jid
+  const chat = await requireChat(jid ?? "")
+  const item = parseItem(raw)
+  try {
+    const { label, taskId } = await executeItem(item, profileId, chat)
+    const { id: _id, duda: _d, ...payload } = item
+    void _id; void _d
+    const notice = taskId && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
+    await admin.from("whatsapp_items").update({
+      status: "done", kind: item.tipo, payload, duda: null, task_id: taskId, client_notice: notice, resolved_at: now,
+    }).eq("id", itemId)
+    await logRun(`WhatsApp «${chat.name}» (aprobado a mano)`, [{ tipo: item.tipo }])
+    return { ok: true, label }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    await logRun(`WhatsApp «${chat.name}» (aprobado a mano)`, [{ tipo: item.tipo, error: msg }])
+    return { ok: false, label: msg }
+  }
 }

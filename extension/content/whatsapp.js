@@ -1,16 +1,19 @@
 // Piloto de WhatsApp Web: escucha notas de voz y lee mensajes del chat
-// abierto, y según el modo elegido para ESE chat crea tareas / notas de
-// bitácora en el dashboard (lo seguro solo, lo dudoso para aprobar aquí).
-// Backend: /api/extension/inbox (lib/inbox/whatsapp.ts).
-// Guía: docs/agent-guides/piloto-whatsapp.md
+// abierto y, según la configuración de ESE chat (guardada en el dashboard),
+// crea tareas / notas de bitácora, actualiza o completa tareas que ya existen
+// (lo seguro solo, lo dudoso queda para aprobar) y avisa cuando una tarea del
+// chat se terminó para decírselo al cliente.
+// Backend: /api/extension/inbox* (lib/inbox/*). Guía: docs/agent-guides/piloto-whatsapp.md
 //
 // Funciona en chats individuales y en grupos. «Revisar historial» sube por la
 // conversación para cargar los últimos N días y genera bitácora y/o tareas de
-// lo que ya pasó.
+// lo que ya pasó. Un chat con «procesar al abrir» se procesa solo al abrirlo,
+// y en la lista de chats se marcan los configurados (🤖) y si tienen mensajes
+// sin leer (🤖•).
 //
 // WhatsApp no tiene API para esto: se lee el DOM. Lo que depende de su
-// estructura está junto en SEL, metaOf(), participantOf(), parseDate() y
-// readRows(); si WhatsApp cambia algo, se ajusta ahí.
+// estructura está junto en SEL, chatJid(), metaOf(), participantOf(),
+// parseDate(), readRows() y placeBadges(); si WhatsApp cambia algo, se ajusta ahí.
 
 ;(() => {
   if (window.__AMX_WA) return
@@ -24,6 +27,8 @@
     text: ".copyable-text[data-pre-plain-text]",
     body: ".selectable-text",
     composer: '#main footer [contenteditable="true"]',
+    listItem: '#pane-side [role="listitem"], #pane-side [role="row"]',
+    unread: /no le[ií]do|unread/i,
     play: [
       'button[aria-label*="eproducir" i]',
       'button[aria-label*="play" i]',
@@ -144,27 +149,53 @@
     })
   }
 
-  // ── Configuración por chat (chrome.storage.local) ──────────────
-  const store = {
-    async all() { return (await chrome.storage.local.get("waChats")).waChats || {} },
-    async get(name) { return (await this.all())[name] || null },
-    async set(name, patch) {
-      const all = await this.all()
-      all[name] = { ...(all[name] || { done: [] }), ...patch }
-      await chrome.storage.local.set({ waChats: all })
-      return all[name]
+  // id de WhatsApp del chat abierto (jid): 2ª parte del data-id de cualquier
+  // mensaje ("false_<jid>_<mensaje>…"). No cambia aunque cambie el nombre.
+  const chatJid = () => {
+    const el = rows()[0]
+    return el ? el.dataset.id.split("_")[1] || "" : ""
+  }
+
+  // ── Estado ─────────────────────────────────────────────────────
+  // La configuración, lo pendiente de aprobar y los avisos viven en el
+  // dashboard (whatsapp_chats / whatsapp_items). En el navegador solo quedan
+  // los ids de mensajes ya procesados (waDone[jid]).
+  const done = {
+    async get(jid) {
+      return ((await chrome.storage.local.get("waDone")).waDone || {})[jid] || []
     },
-    async markDone(name, ids) {
-      const cur = (await this.get(name)) || { done: [] }
-      const done = [...new Set([...(cur.done || []), ...ids])].slice(-MAX_DONE)
-      return this.set(name, { done })
+    async add(jid, ids) {
+      const all = (await chrome.storage.local.get("waDone")).waDone || {}
+      all[jid] = [...new Set([...(all[jid] || []), ...ids])].slice(-MAX_DONE)
+      await chrome.storage.local.set({ waDone: all })
     },
   }
 
-  let options = null // { me, projects, people }
-  async function loadOptions() {
-    if (!options) options = await send({ type: "api", path: "/api/extension/inbox" })
+  let options = null // { me, projects, people, chats }
+  async function loadOptions(force) {
+    if (!options || force) options = await send({ type: "api", path: "/api/extension/inbox" })
     return options
+  }
+  const states = new Map() // jid → { config, pending, notices }
+  async function loadState(jid, force) {
+    if (!force && states.has(jid)) return states.get(jid)
+    const st = await send({ type: "api", path: `/api/extension/inbox/chat?jid=${encodeURIComponent(jid)}` })
+    states.set(jid, st)
+    return st
+  }
+  const saveChat = (body) => send({ type: "api", path: "/api/extension/inbox/chat", method: "POST", body })
+
+  // v0.8 guardaba la configuración en el navegador, por nombre de chat: se sube una vez al dashboard.
+  async function migrateLocal(jid, name) {
+    const { waChats } = await chrome.storage.local.get("waChats")
+    const old = waChats?.[name]
+    if (!old?.mode) return false
+    await saveChat({ jid, name, isGroup: isGroupChat(), projectId: old.projectId, mode: old.mode, defaultAssigneeId: old.defaultAssigneeId, autoCreate: old.autoCreate !== false, autoProcess: false })
+    if (old.done?.length) await done.add(jid, old.done)
+    delete waChats[name]
+    await chrome.storage.local.set({ waChats })
+    options = null
+    return true
   }
 
   // ── UI (Shadow DOM propio) ─────────────────────────────────────
@@ -194,6 +225,8 @@
       .sep { border-top: 1px solid #27272a; margin: 12px 0; }
       details summary { cursor: pointer; color: #a1a1aa; font-size: 12px; margin-top: 8px; }
       pre { white-space: pre-wrap; font-size: 12px; color: #d4d4d8; margin: 6px 0 0; }
+      .badge { position: absolute; font-size: 11px; background: #0b0b0f; color: #a5b4fc; border: 1px solid #27272a; border-radius: 999px; padding: 1px 5px; pointer-events: none; }
+      .badge.hot { border-color: #6366f1; color: #fff; background: #4f46e5; }
       .mini { position: absolute; font-size: 12px; border: 1px solid #27272a; background: #0b0b0f; color: #a5b4fc; border-radius: 999px; padding: 3px 8px; cursor: pointer; }
     </style>
     <button class="fab">🤖 <b>Piloto</b></button>
@@ -228,42 +261,52 @@
     if (panel.classList.contains("open")) render()
   })
 
-  let lastResult = null // { chat, result }
+  const muted = (text) => h("div", { class: "muted" }, text)
+  const KIND_LABEL = { tarea: "Tarea nueva", nota_proyecto: "Nota de bitácora", actualizar_tarea: "Actualizar tarea", completar_tarea: "Marcar tarea como hecha" }
+  let lastResult = null // { jid, result }
 
   async function render() {
-    const chat = chatName()
+    const name = chatName()
+    const jid = chatJid()
     panel.replaceChildren()
-    if (!chat) return panel.append(h("div", { class: "muted" }, "Abre un chat para usar el piloto."))
-    let opts
+    if (!name) return panel.append(muted("Abre un chat para usar el piloto."))
+    if (!jid) return panel.append(h("h3", {}, name), muted("Este chat todavía no tiene mensajes cargados."))
+    let opts, st
     try {
       opts = await loadOptions()
+      st = await loadState(jid)
+      if (!st.config && (await migrateLocal(jid, name))) st = await loadState(jid, true)
     } catch (e) {
       return panel.append(h("h3", {}, "Piloto de WhatsApp"), h("div", { class: "duda" }, e.message))
     }
-    const cfg = await store.get(chat)
-    panel.append(h("h3", {}, chat), h("div", { class: "muted" }, cfg?.mode ? describe(cfg, opts) : "Chat sin configurar"))
-    if (!cfg?.mode) return panel.append(configForm(chat, cfg, opts))
+    if (chatJid() !== jid) return // cambió de chat mientras cargaba
+    const cfg = st.config
+    panel.append(h("h3", {}, name), muted(cfg ? describe(cfg, opts) : "Chat sin configurar"))
+    if (!cfg) return panel.append(configForm(jid, name, null, opts))
 
-    const pending = rows().filter((r) => !(cfg.done || []).includes(r.dataset.id))
+    const seen = await done.get(jid)
+    const pending = rows().filter((r) => !seen.includes(r.dataset.id))
     const batch = pending.slice(-MAX_BATCH)
     panel.append(
       h("div", { class: "row" },
-        h("button", { class: "btn", disabled: !batch.length, onclick: () => run(chat, readRows(batch)) },
+        h("button", { class: "btn", disabled: !batch.length, onclick: () => run(jid, readRows(batch)) },
           batch.length ? `Procesar ${batch.length} mensaje${batch.length === 1 ? "" : "s"} nuevo${batch.length === 1 ? "" : "s"}` : "Sin mensajes nuevos"),
-        h("button", { class: "btn ghost", onclick: async () => { await store.markDone(chat, rows().map((r) => r.dataset.id)); render() } }, "Marcar todo como visto"),
-        h("button", { class: "btn ghost", onclick: () => { panel.replaceChildren(h("h3", {}, chat), configForm(chat, cfg, opts)) } }, "Ajustes"),
+        h("button", { class: "btn ghost", onclick: async () => { await done.add(jid, rows().map((r) => r.dataset.id)); render() } }, "Marcar todo como visto"),
+        h("button", { class: "btn ghost", onclick: () => panel.replaceChildren(h("h3", {}, name), configForm(jid, name, cfg, opts)) }, "Ajustes"),
       ),
     )
-    if (pending.length > MAX_BATCH) panel.append(h("div", { class: "muted" }, `Hay ${pending.length} sin procesar; se toman los últimos ${MAX_BATCH}. Para más, usa «Revisar historial».`))
-    panel.append(reviewForm(chat, cfg))
-    if (lastResult?.chat === chat) panel.append(h("div", { class: "sep" }), resultView(chat, lastResult.result, opts))
+    if (pending.length > MAX_BATCH) panel.append(muted(`Hay ${pending.length} sin procesar; se toman los últimos ${MAX_BATCH}. Para más, usa «Revisar historial».`))
+    panel.append(reviewForm(jid, cfg))
+    if (st.notices.length) panel.append(h("div", { class: "sep" }), noticesView(jid, st.notices))
+    if (lastResult?.jid === jid) panel.append(h("div", { class: "sep" }), resultView(lastResult.result, opts))
+    if (st.pending.length) panel.append(h("div", { class: "sep" }), pendingView(jid, st.pending, opts))
   }
 
   function describe(cfg, opts) {
     const p = opts.projects.find((x) => x.id === cfg.projectId)?.name || "sin proyecto"
     const who = opts.people.find((x) => x.id === cfg.defaultAssigneeId)?.name
     const mode = MODES.find((m) => m.id === cfg.mode)?.name
-    return `${p} · ${mode}${who ? ` · tareas a ${who}` : ""} · ${cfg.autoCreate === false ? "todo se aprueba a mano" : "lo seguro se crea solo"}`
+    return [p, mode, who && `tareas a ${who}`, cfg.autoCreate ? "lo seguro se crea solo" : "todo se aprueba a mano", cfg.autoProcess && "procesa al abrir"].filter(Boolean).join(" · ")
   }
 
   const OUTPUTS = [
@@ -272,9 +315,9 @@
     { id: "tareas", name: "Solo tareas" },
   ]
 
-  function reviewForm(chat, cfg) {
-    const days = h("input", { type: "number", min: 1, max: 90, value: cfg.reviewDays || 7 })
-    const output = select(OUTPUTS, cfg.reviewOutput || (cfg.mode === "auto" ? "ambos" : cfg.mode))
+  function reviewForm(jid, cfg) {
+    const days = h("input", { type: "number", min: 1, max: 90, value: 7 })
+    const output = select(OUTPUTS, cfg.mode === "auto" ? "ambos" : cfg.mode)
     const auto = h("input", { type: "checkbox", checked: false })
     return h("details", {},
       h("summary", {}, "Revisar historial (conversación ya empezada)"),
@@ -284,49 +327,53 @@
       h("div", { class: "row" },
         h("button", {
           class: "btn",
-          onclick: async () => {
-            const n = Math.min(90, Math.max(1, Math.round(+days.value) || 7))
-            await store.set(chat, { reviewDays: n, reviewOutput: output.value })
-            reviewHistory(chat, n, output.value, auto.checked)
-          },
+          onclick: () => reviewHistory(jid, Math.min(90, Math.max(1, Math.round(+days.value) || 7)), output.value, auto.checked),
         }, "Revisar"),
       ),
-      h("div", { class: "muted" }, "Sube por el chat para cargar esos días, escucha las notas de voz (en silencio) y propone notas consolidadas y los pendientes que siguen abiertos. Déjalo trabajar con el chat abierto."),
+      muted("Sube por el chat para cargar esos días, escucha las notas de voz (en silencio) y propone notas consolidadas y los pendientes que siguen abiertos. Déjalo trabajar con el chat abierto."),
     )
   }
 
-  function configForm(chat, cfg, opts) {
+  function configForm(jid, name, cfg, opts) {
     const project = select(opts.projects, cfg?.projectId, "Sin proyecto")
     const mode = select(MODES, cfg?.mode || "auto")
     const who = select(opts.people, cfg?.defaultAssigneeId, "Nadie (preguntar)")
-    const auto = h("input", { type: "checkbox", checked: cfg?.autoCreate !== false })
+    const auto = h("input", { type: "checkbox", checked: cfg ? cfg.autoCreate : true })
+    const onOpen = h("input", { type: "checkbox", checked: !!cfg?.autoProcess })
+    const save = h("button", {
+      class: "btn",
+      onclick: async () => {
+        save.disabled = true
+        try {
+          await saveChat({ jid, name, isGroup: isGroupChat(), projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: auto.checked, autoProcess: onOpen.checked })
+          // Chat nuevo: lo ya cargado cuenta como visto salvo los últimos 5, para no procesar todo el historial.
+          if (!cfg) await done.add(jid, rows().slice(0, -5).map((r) => r.dataset.id))
+          states.delete(jid)
+          options = null
+          render()
+        } catch (e) {
+          toast(e.message, "err")
+          save.disabled = false
+        }
+      },
+    }, "Guardar")
     return h("div", {},
       h("label", {}, "Proyecto de este chat"), project,
       h("label", {}, "Qué hacer con lo que llegue"), mode,
       h("label", {}, "Tareas sin responsable van a"), who,
       h("label", { class: "check" }, auto, "Crear lo seguro sin preguntar (lo dudoso queda para aprobar)"),
-      h("div", { class: "row" },
-        h("button", {
-          class: "btn",
-          onclick: async () => {
-            const first = !cfg?.mode
-            await store.set(chat, { projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: auto.checked })
-            // Chat nuevo: lo ya cargado cuenta como visto salvo los últimos 5, para no procesar todo el historial.
-            if (first) await store.markDone(chat, rows().slice(0, -5).map((r) => r.dataset.id))
-            render()
-          },
-        }, "Guardar"),
-      ),
+      h("label", { class: "check" }, onOpen, "Procesar solo al abrir este chat"),
+      h("div", { class: "row" }, save),
+      muted("Se guarda en el dashboard: sirve en cualquier computadora y el proyecto muestra sus chats ligados."),
     )
   }
 
-  // ── Procesar ───────────────────────────────────────────────────
+  // ── Procesar mensajes nuevos ───────────────────────────────────
   let busy = false
-  async function run(chat, list) {
+  async function run(jid, list, { auto = false } = {}) {
     if (busy) return
     busy = true
-    const cfg = await store.get(chat)
-    const status = toast("Preparando mensajes…", "", { ms: 0 })
+    const status = toast(auto ? "🤖 Procesando mensajes nuevos…" : "Preparando mensajes…", "", { ms: 0 })
     try {
       const messages = []
       for (const r of list) {
@@ -343,24 +390,24 @@
       }
       if (!messages.length) throw new Error("No hay texto ni audio que procesar en esos mensajes")
       status.textContent = "Transcribiendo y decidiendo pasos…"
-      const result = await send({
-        type: "api",
-        path: "/api/extension/inbox",
-        method: "POST",
-        body: { chat, isGroup: isGroupChat(), config: { projectId: cfg.projectId, mode: cfg.mode, defaultAssigneeId: cfg.defaultAssigneeId, autoCreate: cfg.autoCreate !== false }, messages },
-      })
-      await store.markDone(chat, list.map((r) => r.id))
-      lastResult = { chat, result }
-      const n = result.created.length, p = result.pending.length
-      toast(`Listo: ${n} creado${n === 1 ? "" : "s"}${p ? `, ${p} para aprobar` : ""}.`, p ? "warn" : "ok")
-      panel.classList.add("open")
-      render()
+      const result = await send({ type: "api", path: "/api/extension/inbox", method: "POST", body: { jid, isGroup: isGroupChat(), messages } })
+      await done.add(jid, list.map((r) => r.id))
+      finish(jid, result, "Listo")
     } catch (e) {
       toast(e.message, "err")
     } finally {
       status.remove()
       busy = false
     }
+  }
+
+  function finish(jid, result, word) {
+    lastResult = { jid, result }
+    states.delete(jid)
+    const n = result.created.length, p = result.pending.length
+    toast(`${word}: ${n} hecho${n === 1 ? "" : "s"}${p ? `, ${p} para aprobar` : ""}.`, p ? "warn" : "ok")
+    if (n || p || result.respuestaSugerida) panel.classList.add("open")
+    if (panel.classList.contains("open")) render()
   }
 
   // ── Revisar historial ──────────────────────────────────────────
@@ -385,17 +432,16 @@
       if (oldest?.date && oldest.date < cutoff) break
       const before = rows().length
       sc.scrollTop = 0
-      await sleep(1200)
+      await sleep(1500 + Math.random() * 1000) // ritmo humano: WhatsApp carga por tandas
       const after = rows().length
       onProgress(after)
       stale = after > before ? 0 : stale + 1
     }
   }
 
-  async function reviewHistory(chat, days, output, autoCreate) {
+  async function reviewHistory(jid, days, output, autoCreate) {
     if (busy) return
     busy = true
-    const cfg = await store.get(chat)
     const status = toast("Cargando historial…", "", { ms: 0 })
     const sc = scroller()
     try {
@@ -430,6 +476,7 @@
       }
       for (const [i, r] of toHear.entries()) {
         status.textContent = `Escuchando nota de voz ${i + 1} de ${toHear.length}…`
+        if (i) await sleep(800 + Math.random() * 1200) // pausas variables entre audios, como una persona
         try {
           const a = await captureAudio(r)
           if (batch.length >= 8 || size + a.base64.length > 2_500_000) await flush()
@@ -454,18 +501,12 @@
         type: "api",
         path: "/api/extension/inbox",
         method: "POST",
-        body: {
-          chat, isGroup: isGroupChat(), messages, review: { days, output },
-          config: { projectId: cfg.projectId, mode: cfg.mode, defaultAssigneeId: cfg.defaultAssigneeId, autoCreate },
-        },
+        body: { jid, isGroup: isGroupChat(), messages, review: { days, output }, autoCreate },
       })
       // Lo revisado y lo más viejo que se cargó al subir ya no cuenta como "nuevo".
-      await store.markDone(chat, rows().map((el) => el.dataset.id))
-      lastResult = { chat, result }
-      const n = result.created.length, p = result.pending.length
-      toast(`Revisión lista: ${n} creado${n === 1 ? "" : "s"}${p ? `, ${p} para aprobar` : ""}.`, p ? "warn" : "ok")
+      await done.add(jid, rows().map((el) => el.dataset.id))
       panel.classList.add("open")
-      render()
+      finish(jid, result, "Revisión lista")
     } catch (e) {
       toast(e.message, "err")
     } finally {
@@ -475,18 +516,81 @@
     }
   }
 
-  function resultView(chat, r, opts) {
-    const name = (list, id) => list.find((x) => x.id === id)?.name
+  const nameIn = (list, id) => list.find((x) => x.id === id)?.name
+
+  function resultView(r, opts) {
     const box = h("div", {})
     if (r.resumen) box.append(h("div", {}, r.resumen))
     for (const err of r.errors || []) box.append(h("div", { class: "duda" }, err))
     for (const c of r.created) {
+      const what = c.tipo === "tarea" ? c.titulo : c.tipo === "nota_proyecto" ? (c.descripcion || "").slice(0, 120) : c.tipo === "actualizar_tarea" ? (c.descripcion || "").slice(0, 120) : ""
       box.append(h("div", { class: "card ok" },
-        h("div", {}, `✓ ${c.label}: ${c.tipo === "tarea" ? c.titulo : (c.descripcion || "").slice(0, 120)}`),
-        h("div", { class: "muted" }, [name(opts.projects, c.projectId), c.tipo === "tarea" ? name(opts.people, c.assigneeId) : null, c.fecha].filter(Boolean).join(" · ")),
+        h("div", {}, `✓ ${c.label}${what ? `: ${what}` : ""}`),
+        muted([nameIn(opts.projects, c.projectId), c.tipo === "tarea" ? nameIn(opts.people, c.assigneeId) : null, c.fecha].filter(Boolean).join(" · ")),
       ))
     }
-    const cards = r.pending.map((item) => pendingCard(chat, item, opts))
+    if (r.pending.length) box.append(muted(`${r.pending.length} paso${r.pending.length === 1 ? " quedó" : "s quedaron"} para aprobar (abajo).`))
+    if (!r.created.length && !r.pending.length) box.append(muted("No hay nada que hacer con estos mensajes."))
+    if (r.respuestaSugerida) box.append(replyCard("Respuesta sugerida (no se envía sola)", r.respuestaSugerida))
+    if (r.transcripts?.length) {
+      box.append(h("details", {}, h("summary", {}, `Transcripciones (${r.transcripts.length})`), r.transcripts.map((t) => h("pre", {}, t.text))))
+    }
+    return box
+  }
+
+  function replyCard(title, text, onPasted) {
+    const ta = h("textarea", { value: text })
+    return h("div", { class: "card" },
+      muted(title), ta,
+      h("div", { class: "row" },
+        h("button", { class: "btn ghost", onclick: () => navigator.clipboard.writeText(ta.value).then(() => toast("Copiada", "ok", { ms: 1500 })) }, "Copiar"),
+        h("button", { class: "btn ghost", onclick: () => { if (pasteInChat(ta.value)) onPasted?.() } }, "Pegar en el chat"),
+      ))
+  }
+
+  // ── Tareas terminadas: avisar al cliente ───────────────────────
+  function noticesView(jid, notices) {
+    const box = h("div", {}, h("div", {}, `📣 Terminadas — ¿avisar al cliente? (${notices.length})`))
+    const act = (taskId, action) => send({ type: "api", path: "/api/extension/inbox/notice", method: "POST", body: { jid, taskId, action } })
+    for (const n of notices) {
+      const card = h("div", { class: "card ok" })
+      const close = async (action) => {
+        try {
+          await act(n.taskId, action)
+          card.remove()
+          states.delete(jid)
+        } catch (e) {
+          toast(e.message, "err")
+        }
+      }
+      const draft = h("button", {
+        class: "btn",
+        onclick: async () => {
+          draft.disabled = true
+          try {
+            const { text } = await act(n.taskId, "draft")
+            draft.replaceWith(replyCard("Aviso para el cliente (no se envía solo)", text, () => close("sent")))
+          } catch (e) {
+            toast(e.message, "err")
+            draft.disabled = false
+          }
+        },
+      }, "Redactar aviso")
+      card.append(
+        h("div", {}, `✅ ${n.assignee ? `${n.assignee} terminó` : "Terminada"}: ${n.title}`),
+        h("div", { class: "row" }, draft,
+          h("button", { class: "btn ghost", onclick: () => close("sent") }, "Ya avisé"),
+          h("button", { class: "btn ghost", onclick: () => close("skipped") }, "No avisar")),
+      )
+      box.append(card)
+    }
+    return box
+  }
+
+  // ── Por aprobar (guardado en el dashboard) ─────────────────────
+  function pendingView(jid, items, opts) {
+    const box = h("div", {}, h("div", {}, `⏳ Por aprobar (${items.length})`))
+    const cards = items.map((item) => pendingCard(jid, item, opts))
     if (cards.length > 1) {
       const all = h("button", {
         class: "btn",
@@ -499,72 +603,88 @@
       box.append(h("div", { class: "row" }, all))
     }
     box.append(...cards)
-    if (!r.created.length && !r.pending.length) box.append(h("div", { class: "muted" }, "No hay nada que hacer con estos mensajes."))
-    if (r.respuestaSugerida) {
-      const ta = h("textarea", { value: r.respuestaSugerida })
-      box.append(h("div", { class: "card" },
-        h("div", { class: "muted" }, "Respuesta sugerida (no se envía sola)"), ta,
-        h("div", { class: "row" },
-          h("button", { class: "btn ghost", onclick: () => navigator.clipboard.writeText(ta.value).then(() => toast("Copiada", "ok", { ms: 1500 })) }, "Copiar"),
-          h("button", { class: "btn ghost", onclick: () => pasteInChat(ta.value) }, "Pegar en el chat"),
-        )))
-    }
-    if (r.transcripts?.length) {
-      box.append(h("details", {}, h("summary", {}, `Transcripciones (${r.transcripts.length})`), r.transcripts.map((t) => h("pre", {}, t.text))))
-    }
     return box
   }
 
-  function pendingCard(chat, item, opts) {
-    const tipo = select([{ id: "tarea", name: "Tarea" }, { id: "nota_proyecto", name: "Nota de bitácora" }], item.tipo)
+  function pendingCard(jid, item, opts) {
+    const onTask = item.tipo === "actualizar_tarea" || item.tipo === "completar_tarea"
+    const tipo = onTask ? null : select([{ id: "tarea", name: "Tarea nueva" }, { id: "nota_proyecto", name: "Nota de bitácora" }], item.tipo)
     const titulo = h("input", { value: item.titulo || "", placeholder: "Título de la tarea" })
     const desc = h("textarea", { value: item.descripcion || "" })
+    const cita = h("textarea", { value: item.cita || "", placeholder: "Lo que dijo el contacto, textual" })
     const project = select(opts.projects, item.projectId, "Sin proyecto")
     const who = select(opts.people, item.assigneeId, "Sin responsable")
     const fecha = h("input", { type: "date", value: item.fecha || "" })
-    const card = h("div", { class: "card warn" },
-      item.duda ? h("div", { class: "duda" }, `⚠ ${item.duda}`) : null,
-      h("label", {}, "Tipo"), tipo, h("label", {}, "Título"), titulo, h("label", {}, "Detalle"), desc,
-      h("label", {}, "Proyecto"), project, h("label", {}, "Responsable"), who, h("label", {}, "Fecha (tarea: límite · nota: cuándo pasó)"), fecha,
-    )
-    const approve = h("button", {
-      class: "btn",
-      onclick: () => card.approve(),
-    }, "Aprobar")
+    const card = h("div", { class: "card warn" }, item.duda ? h("div", { class: "duda" }, `⚠ ${item.duda}`) : null)
+    if (onTask) {
+      card.append(h("div", {}, `${KIND_LABEL[item.tipo]}: ${item.taskTitle || "(tarea)"}`))
+      if (item.tipo === "actualizar_tarea") card.append(h("label", {}, "Qué agregarle"), desc, h("label", {}, "Lo que se dijo"), cita)
+    } else {
+      card.append(
+        h("label", {}, "Tipo"), tipo, h("label", {}, "Título"), titulo, h("label", {}, "Detalle"), desc,
+        h("label", {}, "Lo que se dijo (va en la tarea)"), cita,
+        h("label", {}, "Proyecto"), project, h("label", {}, "Responsable"), who,
+        h("label", {}, "Fecha (tarea: límite · nota: cuándo pasó)"), fecha,
+      )
+    }
+    const commit = (body) => send({ type: "api", path: "/api/extension/inbox/commit", method: "POST", body: { id: item.id, ...body } })
+    const approve = h("button", { class: "btn", onclick: () => card.approve() }, "Aprobar")
     card.approve = async () => {
       if (approve.disabled) return
       approve.disabled = true
       try {
-        const { results } = await send({
-          type: "api", path: "/api/extension/inbox/commit", method: "POST",
-          body: { chat, items: [{ tipo: tipo.value, titulo: titulo.value, descripcion: desc.value, projectId: project.value || null, assigneeId: who.value || null, fecha: fecha.value || null }] },
+        const res = await commit({
+          action: "approve",
+          item: {
+            tipo: tipo ? tipo.value : item.tipo, titulo: titulo.value, descripcion: desc.value, cita: cita.value,
+            projectId: onTask ? item.projectId : project.value || null, assigneeId: onTask ? null : who.value || null,
+            fecha: onTask ? null : fecha.value || null, taskId: item.taskId, taskTitle: item.taskTitle,
+          },
         })
-        if (!results[0]?.ok) throw new Error(results[0]?.label || "No se pudo crear")
-        card.replaceChildren(h("div", {}, `✓ ${results[0].label}`))
+        if (!res.ok) throw new Error(res.label || "No se pudo")
+        card.replaceChildren(h("div", {}, `✓ ${res.label}`))
         card.className = "card ok"
         card.approve = null
+        states.delete(jid)
       } catch (e) {
         toast(e.message, "err")
         approve.disabled = false
       }
     }
-    card.append(h("div", { class: "row" }, approve, h("button", { class: "btn ghost", onclick: () => card.remove() }, "Descartar")))
+    const discard = h("button", {
+      class: "btn ghost",
+      onclick: async () => {
+        try {
+          await commit({ action: "discard" })
+          card.remove()
+          states.delete(jid)
+        } catch (e) {
+          toast(e.message, "err")
+        }
+      },
+    }, "Descartar")
+    card.append(h("div", { class: "row" }, approve, discard))
     return card
   }
 
   function pasteInChat(text) {
     const box = document.querySelector(SEL.composer)
-    if (!box) return toast("No encontré la caja de texto del chat", "err")
+    if (!box) {
+      toast("No encontré la caja de texto del chat", "err")
+      return false
+    }
     box.focus()
     document.execCommand("insertText", false, text)
+    return true
   }
 
-  // ── Botón 🤖 junto a cada nota de voz ──────────────────────────
+  // ── Botón 🤖 junto a cada nota de voz + marcas en la lista de chats ─
   const minis = root.querySelector(".minis")
   let scheduled = false
   function placeMinis() {
     scheduled = false
     minis.replaceChildren()
+    placeBadges()
     if (!chatName()) return
     for (const el of rows()) {
       if (!el.querySelector(SEL.play)) continue
@@ -575,13 +695,15 @@
         class: "mini",
         title: "Procesar esta nota de voz con el piloto",
         onclick: async () => {
-          const chat = chatName()
-          if (!(await store.get(chat))?.mode) {
+          const jid = chatJid()
+          const st = await loadState(jid).catch((e) => { toast(e.message, "err"); return null })
+          if (!st) return
+          if (!st.config) {
             panel.classList.add("open")
             render()
             return toast("Primero configura este chat en el piloto.", "warn")
           }
-          run(chat, readRows([el]))
+          run(jid, readRows([el]))
         },
       }, "🤖")
       btn.style.top = `${b.top + b.height / 2 - 12}px`
@@ -589,20 +711,55 @@
       minis.append(btn)
     }
   }
+
+  // Lista de chats: 🤖 en los configurados; 🤖• si además tienen mensajes sin leer.
+  // La lista no expone el jid, así que se compara por nombre.
+  function placeBadges() {
+    const names = new Set((options?.chats || []).map((c) => c.name))
+    if (!names.size) return
+    for (const item of document.querySelectorAll(SEL.listItem)) {
+      const title = item.querySelector("span[title]")?.getAttribute("title")
+      if (!title || !names.has(title)) continue
+      const b = item.getBoundingClientRect()
+      if (!b.height || b.bottom < 0 || b.top > window.innerHeight) continue
+      const unread = [...item.querySelectorAll("[aria-label]")].some((e) => SEL.unread.test(e.getAttribute("aria-label") || ""))
+      const tag = h("span", { class: `badge${unread ? " hot" : ""}`, title: unread ? "Piloto: tiene mensajes sin procesar" : "Configurado en el piloto" }, unread ? "🤖•" : "🤖")
+      tag.style.top = `${b.top + 4}px`
+      tag.style.left = `${b.left + 4}px`
+      minis.append(tag)
+    }
+  }
+
   const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(placeMinis) } }
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true })
   document.addEventListener("scroll", schedule, true)
   window.addEventListener("resize", schedule)
+  loadOptions().then(schedule).catch(() => {}) // para las marcas de la lista (sin conexión configurada, no pasa nada)
   schedule()
 
-  // Al cambiar de chat, refrescar el panel si está abierto.
-  let lastChat = ""
+  // ── Cambio de chat: refrescar el panel y, si el chat lo pide, procesar solo ─
+  let lastJid = ""
+  let autoTimer = null
   setInterval(() => {
-    const c = chatName()
     schedule()
-    if (c !== lastChat) {
-      lastChat = c
-      if (panel.classList.contains("open")) render()
-    }
+    const jid = chatJid()
+    if (jid === lastJid) return
+    lastJid = jid
+    if (panel.classList.contains("open")) render()
+    clearTimeout(autoTimer)
+    if (!jid) return
+    // Espera a que WhatsApp termine de pintar los mensajes del chat.
+    autoTimer = setTimeout(async () => {
+      if (busy || chatJid() !== jid) return
+      try {
+        const st = await loadState(jid, true)
+        if (!st.config?.autoProcess) return
+        const seen = await done.get(jid)
+        const batch = rows().filter((r) => !seen.includes(r.dataset.id)).slice(-MAX_BATCH)
+        if (batch.length && chatJid() === jid) run(jid, readRows(batch), { auto: true })
+      } catch {
+        // sin conexión o sin permiso: el panel muestra el error al abrirlo
+      }
+    }, 2500)
   }, 1000)
 })()

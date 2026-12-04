@@ -4,6 +4,7 @@ import { runDailyCycleCheck } from "@/lib/actions/projects"
 import { runBonusReportReminders } from "@/lib/actions/my-compensation"
 import { runTrusted } from "@/lib/trusted-context"
 import { refreshMxnFees } from "@/lib/finance/project-fee"
+import { runWhatsappDigest } from "@/lib/inbox/chats"
 
 // Triggered once a day by a scheduler (Vercel Cron via vercel.json, or any
 // external cron hitting this URL with the right header — the route itself
@@ -30,5 +31,7 @@ export async function GET(req: NextRequest) {
   const bonus = await runBonusReportReminders(secret).catch((e) => ({ reminded: 0, error: String(e) }))
   // Fees pactados en MXN: equivalente en USD con el tipo de cambio de hoy (MRR).
   const mxnFeesUpdated = await refreshMxnFees().catch((e) => ({ error: String(e) }))
-  return NextResponse.json({ ok: true, ...result, bonusReminders: bonus, mxnFeesUpdated })
+  // Resumen diario del piloto de WhatsApp por Telegram (8:00 CDMX, igual que este cron).
+  const whatsappDigest = await runWhatsappDigest().catch((e) => ({ error: String(e) }))
+  return NextResponse.json({ ok: true, ...result, bonusReminders: bonus, mxnFeesUpdated, whatsappDigest })
 }
