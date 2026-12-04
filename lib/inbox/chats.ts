@@ -79,7 +79,7 @@ export async function upsertChat(profileId: string, raw: Record<string, unknown>
     project_id: uuid(raw.projectId),
     mode: MODES.includes(raw.mode as InboxMode) ? raw.mode : "auto",
     default_assignee_id: uuid(raw.defaultAssigneeId),
-    auto_create: raw.autoCreate !== false,
+    auto_create: raw.autoCreate === true, // autopiloto: apagado salvo que se encienda
     auto_process: raw.autoProcess === true,
     // Solo se toca si llega (la migración de la config vieja no lo manda).
     ...(typeof raw.clientContext === "string" ? { client_context: raw.clientContext.trim().slice(0, 4000) || null } : {}),
@@ -96,10 +96,26 @@ export async function upsertChat(profileId: string, raw: Record<string, unknown>
 
 // Al abrir un chat: su configuración, lo que espera aprobación y las tareas
 // terminadas de las que el cliente todavía no se entera.
+const KIND_LABEL: Record<string, string> = { tarea: "Tarea", nota_proyecto: "Nota en bitácora", actualizar_tarea: "Actualizar tarea", completar_tarea: "Completar tarea" }
+const STATUS_LABEL: Record<string, string> = { pending: "por aprobar", done: "hecho", discarded: "descartado", error: "con error" }
+
 export async function getChatState(jid: string) {
   const chat = await getChat(jid)
-  if (!chat) return { config: null, pending: [], notices: [] }
+  if (!chat) return { config: null, pending: [], notices: [], used: [], runs: {} }
   const admin = createAdminClient()
+  // Mensajes ya usados (los más recientes) y qué generó cada corrida.
+  const { data: used } = await admin.from("whatsapp_messages").select("msg_id, transcript, run_id, processed_at")
+    .eq("chat_id", chat.id).order("processed_at", { ascending: false }).limit(1500)
+  const runIds = [...new Set((used ?? []).map((u) => u.run_id as string | null).filter(Boolean) as string[])].slice(0, 300)
+  const { data: runItems } = runIds.length
+    ? await admin.from("whatsapp_items").select("run_id, kind, status, payload").in("run_id", runIds)
+    : { data: [] }
+  const runs: Record<string, string[]> = {}
+  for (const it of runItems ?? []) {
+    const p = (it.payload ?? {}) as { titulo?: string | null; descripcion?: string | null; taskTitle?: string | null }
+    const what = p.titulo || p.taskTitle || (p.descripcion ? p.descripcion.slice(0, 70) : "")
+    ;(runs[it.run_id as string] ??= []).push(`${KIND_LABEL[it.kind as string] ?? it.kind}${what ? `: ${what}` : ""} (${STATUS_LABEL[it.status as string] ?? it.status})`)
+  }
   const [{ data: pending }, { data: linked }] = await Promise.all([
     admin.from("whatsapp_items").select("id, kind, payload, duda, created_at")
       .eq("chat_id", chat.id).eq("status", "pending").order("created_at").limit(40),
@@ -123,6 +139,8 @@ export async function getChatState(jid: string) {
     config: chat,
     pending: (pending ?? []).map((p) => ({ ...(p.payload as object), id: p.id as string, tipo: p.kind as string, duda: (p.duda as string | null) ?? null })),
     notices,
+    used: (used ?? []).map((u) => ({ id: u.msg_id as string, transcript: (u.transcript as string | null) ?? null, run: (u.run_id as string | null) ?? null, at: u.processed_at as string })),
+    runs,
   }
 }
 

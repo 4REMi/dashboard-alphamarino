@@ -121,7 +121,7 @@ Qué pasa al crear un proyecto real con ese tipo:
 Buenas prácticas de diseño:
 - Fases = etapas que el cliente reconocería (Onboarding, Diseño, QA, Lanzamiento…); 4-8 por tipo.
 - Tareas = acciones con un responsable claro (verbo + objeto); checklist = pasos verificables de esa tarea.
-- Reutiliza puestos y SOPs existentes (ops_ver_plantillas los lista); si falta un puesto, créalo antes con ops_puesto.
+- Reutiliza puestos y SOPs existentes (puestos: ops_ver_plantillas; SOPs: sops_listar); si falta un puesto, créalo antes con ops_puesto; si falta un SOP, créalo con sop_crear.
 
 Herramientas:
 - Crear una plantilla completa: ops_importar_plantilla con el JSON (primero vista previa).

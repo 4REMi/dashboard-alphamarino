@@ -32,7 +32,8 @@ export interface InboxMessage {
   at: string | null
   text?: string
   audio?: { base64: string; mime: string }
-  transcript?: string // nota de voz ya transcrita (revisión de historial: se transcribe antes, por tandas)
+  transcript?: string // nota de voz ya transcrita (revisión de historial o ya procesada antes)
+  context?: boolean   // ya se usó en otro procesamiento: la IA lo lee, pero no saca pasos de ahí
 }
 
 // Revisar lo que ya pasó en un chat (últimos N días) en vez de solo lo nuevo.
@@ -62,6 +63,7 @@ export interface InboxItem {
 }
 
 export interface InboxResult {
+  runId: string
   transcripts: { id: string; text: string }[]
   resumen: string
   respuestaSugerida: string | null
@@ -112,11 +114,12 @@ export function parseMessages(raw: unknown): InboxMessage[] {
     const text = str(m.text) || undefined
     const transcript = str(m.transcript, 8000) || undefined
     chars += (text?.length ?? 0) + (transcript?.length ?? 0)
-    return { id: str(m.id, 200) || `m${i}`, mine: m.mine === true, sender: str(m.sender, 120), at: str(m.at, 60) || null, text, audio, transcript }
+    const context = m.context === true
+    return { id: str(m.id, 200) || `m${i}`, mine: m.mine === true, sender: str(m.sender, 120), at: str(m.at, 60) || null, text, audio: context ? undefined : audio, transcript, context }
   })
   if (audioCount > MAX_AUDIO_MESSAGES || audioSize > MAX_AUDIO_B64) throw new ExtensionError("Demasiado audio en un solo envío: procesa menos notas de voz a la vez")
   if (chars > MAX_TEXT_CHARS) throw new ExtensionError("Demasiado texto: revisa menos días")
-  if (!out.some((m) => m.text || m.audio || m.transcript)) throw new ExtensionError("Los mensajes llegaron vacíos")
+  if (!out.some((m) => !m.context && (m.text || m.audio || m.transcript))) throw new ExtensionError("Elige al menos un mensaje que no se haya procesado")
   return out
 }
 
@@ -260,6 +263,7 @@ async function decideSteps(input: {
   tasks: KnownTask[]
   defaultAssigneeName: string | null
   people: string[]
+  contextLines: string[]
   transcriptLines: string[]
 }): Promise<{ resumen: string; respuesta: string | null; pasos: RawStep[] }> {
   const apiKey = process.env.ANTHROPIC_API_KEY
@@ -298,6 +302,9 @@ async function decideSteps(input: {
       : "",
     input.projectContext,
     "",
+    input.contextLines.length
+      ? ["CONVERSACIÓN PREVIA (ya se procesó antes; solo para entender de qué hablan; NO saques pasos de estos mensajes):", ', ...input.contextLines, ', ""].join("\n")
+      : "",
     input.review ? `Historial de los últimos ${input.review.days} días (las notas de voz vienen transcritas):` : "Mensajes nuevos (las notas de voz vienen transcritas):",
     '"""',
     ...input.transcriptLines,
@@ -383,17 +390,35 @@ async function executeItem(item: InboxItem, profileId: string, chat: ChatConfig)
 
 // Guarda el paso en whatsapp_items. Tareas creadas o actualizadas quedan
 // ligadas al chat para avisar al cliente cuando se terminen.
-async function saveItem(chat: ChatConfig, profileId: string, item: InboxItem, status: "pending" | "done" | "error", taskId: string | null, error?: string) {
+async function saveItem(chat: ChatConfig, profileId: string, item: InboxItem, status: "pending" | "done" | "error", taskId: string | null, runId: string, error?: string) {
   const { id: _id, duda, ...payload } = item
   void _id
   const notice = status === "done" && taskId && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
   const { data, error: err } = await createAdminClient().from("whatsapp_items").insert({
     chat_id: chat.id, kind: item.tipo, payload, status, duda: error ? `No se pudo crear: ${error}` : duda,
-    task_id: taskId ?? item.taskId, client_notice: notice, created_by: profileId,
+    task_id: taskId ?? item.taskId, client_notice: notice, created_by: profileId, run_id: runId,
     resolved_at: status === "pending" ? null : new Date().toISOString(),
   }).select("id").single()
   if (err) console.error("[whatsapp_items]", err.message)
   return (data?.id as string | undefined) ?? undefined
+}
+
+// Los mensajes que entraron a una corrida quedan marcados como usados (y las
+// notas de voz con su transcripción). Solo se llama si la IA ya decidió: un
+// procesamiento que falla no deja marcas a medias.
+async function markUsed(chat: ChatConfig, profileId: string, runId: string, messages: InboxMessage[], transcripts: { id: string; text: string }[]) {
+  if (!messages.length) return
+  const now = new Date().toISOString()
+  const rows = messages.map((m) => ({
+    chat_id: chat.id,
+    msg_id: m.id,
+    transcript: (m.transcript ?? transcripts.find((t) => t.id === m.id)?.text ?? null)?.slice(0, 8000) ?? null,
+    run_id: runId,
+    processed_at: now,
+    created_by: profileId,
+  }))
+  const { error } = await createAdminClient().from("whatsapp_messages").upsert(rows, { onConflict: "chat_id,msg_id" })
+  if (error) console.error("[whatsapp_messages]", error.message)
 }
 
 async function logRun(rawText: string, movements: Array<{ tipo: string; error?: string }>, errorMessage?: string) {
@@ -416,7 +441,8 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   const defaultAssignee = people.find((p) => p.id === chat.defaultAssigneeId) ?? null
   // En una revisión de historial, qué generar lo elige quien revisa (no el modo del chat).
   const mode: InboxMode = opts.review ? (opts.review.output === "bitacora" ? "bitacora" : opts.review.output === "tareas" ? "tareas" : "auto") : chat.mode
-  const autoCreate = opts.autoCreate ?? chat.autoCreate
+  const autoCreate = opts.autoCreate ?? chat.autoCreate // autopiloto del chat
+  const runId = crypto.randomUUID()
 
   // 1. Transcribir las notas de voz (en paralelo; una que falle no tumba las demás).
   const transcripts: { id: string; text: string }[] = []
@@ -428,12 +454,15 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
       errors.push(e instanceof Error ? e.message : String(e))
     }
   }))
-  const lines = messages.map((m) => {
+  const line = (m: InboxMessage) => {
     const who = m.mine ? `${me.name || "Yo"} (yo)` : m.sender || "Contacto"
     const voice = m.transcript ?? transcripts.find((t) => t.id === m.id)?.text
     const body = [m.text, voice ? `[nota de voz] ${voice}` : m.audio ? "[nota de voz que no se pudo transcribir]" : null].filter(Boolean).join(" ") || "[mensaje sin texto]"
     return `${m.at ? `[${m.at}] ` : ""}${who}: ${body}`
-  })
+  }
+  const fresh = messages.filter((m) => !m.context)
+  const lines = fresh.map(line)
+  const contextLines = messages.filter((m) => m.context).map(line)
 
   // 2. Decidir los pasos con el contexto del proyecto y sus tareas.
   const [ctx, tasks] = project
@@ -447,7 +476,7 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
     decided = await decideSteps({
       chat, isGroup: opts.isGroup || chat.isGroup, review: opts.review, mode, meName: me.name,
       projectName: project?.name ?? null, projectContext: ctx, tasks,
-      defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), transcriptLines: lines,
+      defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), contextLines, transcriptLines: lines,
     })
   } catch (e) {
     await logRun(lines.join("\n"), [], e instanceof Error ? e.message : "Error al interpretar")
@@ -494,23 +523,24 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   const logged: Array<{ tipo: string; error?: string }> = []
   for (const item of items) {
     if (!autoCreate || item.duda) {
-      pending.push({ ...item, id: await saveItem(chat, profileId, item, "pending", null) })
+      pending.push({ ...item, id: await saveItem(chat, profileId, item, "pending", null, runId) })
       continue
     }
     try {
       const { label, taskId } = await executeItem(item, profileId, chat)
-      created.push({ ...item, id: await saveItem(chat, profileId, item, "done", taskId), label })
+      created.push({ ...item, id: await saveItem(chat, profileId, item, "done", taskId, runId), label })
       logged.push({ tipo: item.tipo })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       const failed = { ...item, duda: `No se pudo crear: ${msg}` }
-      pending.push({ ...failed, id: await saveItem(chat, profileId, failed, "pending", null) })
+      pending.push({ ...failed, id: await saveItem(chat, profileId, failed, "pending", null, runId) })
       logged.push({ tipo: item.tipo, error: msg })
     }
   }
   await logRun(`WhatsApp «${chat.name}»${opts.review ? ` (revisión de ${opts.review.days} días)` : ""}\n${lines.join("\n")}`, logged)
+  await markUsed(chat, profileId, runId, fresh, transcripts)
 
-  return { transcripts, resumen: decided.resumen, respuestaSugerida: decided.respuesta, created, pending, errors }
+  return { runId, transcripts, resumen: decided.resumen, respuestaSugerida: decided.respuesta, created, pending, errors }
 }
 
 // Aprobar (ya editado) o descartar un paso pendiente.
