@@ -39,6 +39,14 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
     `Solo tareas` (tarea nueva / actualizar / completar).
   - **Tareas sin responsable van a**: p. ej. Leandro. Sin esto, una tarea sin
     responsable queda dudosa.
+  - **Contexto del cliente** (migración 136): texto libre del dueño sobre las
+    personas del chat (quién es quién, qué tanto sabe de lo técnico, cómo se
+    expresa, cómo funcionan de verdad las cosas). Va en el prompt con más peso que
+    el encuadre del contacto: tareas y notas se redactan según lo que de verdad
+    hay que hacer o revisar, en lenguaje neutral; lo que es percepción del cliente
+    se dice como tal («X reporta que…») y su texto literal queda en la cita.
+    También ajusta la respuesta sugerida y el aviso al cliente. No es una regla
+    fija (p. ej. de urgencia): sin contexto, el piloto se comporta como antes.
   - **Crear lo seguro sin preguntar** (default sí) y **Procesar solo al abrir
     este chat** (default no).
   Se guarda en el dashboard: sirve en cualquier computadora y el proyecto muestra
@@ -176,4 +184,5 @@ políticas RLS de las tablas: solo admin/subadmin.
   avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq, con Gemini de respaldo. Sin `"use server"`.
 - `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
   — tarjeta del proyecto.
-- `supabase/migrations/134_*` (source del log) y `135_whatsapp_pilot.sql` (tablas).
+- `supabase/migrations/134_*` (source del log), `135_whatsapp_pilot.sql` (tablas) y
+  `136_whatsapp_client_context.sql` (contexto del cliente).

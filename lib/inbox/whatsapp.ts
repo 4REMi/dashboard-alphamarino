@@ -278,6 +278,13 @@ async function decideSteps(input: {
     MODE_RULES[input.mode],
     input.defaultAssigneeName ? `Las tareas sin responsable explícito se le asignan a ${input.defaultAssigneeName}.` : "",
     `Equipo: ${input.people.join(", ") || "(sin datos)"}.`,
+    input.chat.clientContext
+      ? [
+          `CONTEXTO DEL CLIENTE (lo escribió ${input.meName || "el dueño"}; pesa más que cómo el contacto describe las cosas):`,
+          input.chat.clientContext,
+          "Úsalo para interpretar los mensajes. Lo que el contacto dice sobre temas técnicos o sobre cómo se opera algo es su lectura de la situación, no necesariamente lo que pasa: redacta tareas y notas según lo que de verdad hay que hacer o revisar a la luz de este contexto y del proyecto, en lenguaje neutral, sin adoptar su encuadre ni sus calificativos. Cuando algo sea su percepción y no un hecho, dilo así (p. ej. «Lessly reporta que…», y en la tarea qué hay que revisar para confirmarlo). Sus palabras exactas van en 'cita'. La respuesta_sugerida también se ajusta a cómo hay que hablarle a esta persona.",
+        ].join("\n")
+      : "",
     "Reglas de las notas de bitácora: JAMÁS menciones lo que se le cobra al cliente (fee, precios, pauta pactada, pagos). Nada de líneas de relleno que no cambian una decisión. Sé específico: plataformas, herramientas, quién decide o aprueba, URLs reales. Si algo de dinero importa, que sea una tarea con confianza 'baja', no una nota.",
     "No repitas pendientes que la misma conversación ya muestra resueltos. Los mensajes marcados (yo) los escribió el usuario: úsalos como contexto (puede que ya haya respondido o delegado algo).",
     input.tasks.length

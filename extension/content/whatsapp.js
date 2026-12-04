@@ -367,7 +367,7 @@
     const p = opts.projects.find((x) => x.id === cfg.projectId)?.name || "sin proyecto"
     const who = opts.people.find((x) => x.id === cfg.defaultAssigneeId)?.name
     const mode = MODES.find((m) => m.id === cfg.mode)?.name
-    return [p, mode, who && `tareas a ${who}`, cfg.autoCreate ? "lo seguro se crea solo" : "todo se aprueba a mano", cfg.autoProcess && "procesa al abrir"].filter(Boolean).join(" · ")
+    return [p, mode, who && `tareas a ${who}`, cfg.autoCreate ? "lo seguro se crea solo" : "todo se aprueba a mano", cfg.autoProcess && "procesa al abrir", cfg.clientContext && "con contexto del cliente"].filter(Boolean).join(" · ")
   }
 
   const OUTPUTS = [
@@ -401,12 +401,17 @@
     const who = select(opts.people, cfg?.defaultAssigneeId, "Nadie (preguntar)")
     const auto = h("input", { type: "checkbox", checked: cfg ? cfg.autoCreate : true })
     const onOpen = h("input", { type: "checkbox", checked: !!cfg?.autoProcess })
+    const ctx = h("textarea", {
+      value: cfg?.clientContext || "",
+      rows: 5,
+      placeholder: "Ej.: Lessly es la dueña, no es técnica; suele describir como urgente o como falla cosas que son normales. Los pedidos se revisan en Shopify. Las decisiones de diseño las toma Fernando.",
+    })
     const save = h("button", {
       class: "btn",
       onclick: async () => {
         save.disabled = true
         try {
-          await saveChat({ jid, name, isGroup: isGroupChat(), projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: auto.checked, autoProcess: onOpen.checked })
+          await saveChat({ jid, name, isGroup: isGroupChat(), projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: auto.checked, autoProcess: onOpen.checked, clientContext: ctx.value })
           // Chat nuevo: lo ya cargado cuenta como visto salvo los últimos 5, para no procesar todo el historial.
           if (!cfg) await done.add(jid, rows().slice(0, -5).map((r) => r.dataset.id))
           states.delete(jid)
@@ -422,6 +427,8 @@
       h("label", {}, "Proyecto de este chat"), project,
       h("label", {}, "Qué hacer con lo que llegue"), mode,
       h("label", {}, "Tareas sin responsable van a"), who,
+      h("label", {}, "Contexto del cliente"), ctx,
+      muted("Quién es quién en este chat, qué tanto sabe de lo técnico, cómo se expresa y cómo funcionan de verdad las cosas. El piloto lo usa para matizar lo que dice el cliente en tareas, notas y respuestas."),
       h("label", { class: "check" }, auto, "Crear lo seguro sin preguntar (lo dudoso queda para aprobar)"),
       h("label", { class: "check" }, onOpen, "Procesar solo al abrir este chat"),
       h("div", { class: "row" }, save),

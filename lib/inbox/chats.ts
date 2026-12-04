@@ -29,17 +29,20 @@ export interface ChatConfig {
   defaultAssigneeId: string | null
   autoCreate: boolean
   autoProcess: boolean
+  clientContext: string | null
 }
 
 interface ChatRow {
   id: string; jid: string; name: string; is_group: boolean; project_id: string | null; mode: string
   default_assignee_id: string | null; auto_create: boolean; auto_process: boolean
+  client_context?: string | null
 }
 
 const toConfig = (r: ChatRow): ChatConfig => ({
   id: r.id, jid: r.jid, name: r.name, isGroup: r.is_group, projectId: r.project_id,
   mode: MODES.includes(r.mode as InboxMode) ? (r.mode as InboxMode) : "auto",
   defaultAssigneeId: r.default_assignee_id, autoCreate: r.auto_create, autoProcess: r.auto_process,
+  clientContext: r.client_context?.trim() || null,
 })
 
 export function parseJid(v: unknown): string {
@@ -78,6 +81,8 @@ export async function upsertChat(profileId: string, raw: Record<string, unknown>
     default_assignee_id: uuid(raw.defaultAssigneeId),
     auto_create: raw.autoCreate !== false,
     auto_process: raw.autoProcess === true,
+    // Solo se toca si llega (la migración de la config vieja no lo manda).
+    ...(typeof raw.clientContext === "string" ? { client_context: raw.clientContext.trim().slice(0, 4000) || null } : {}),
     updated_at: new Date().toISOString(),
   }
   const admin = createAdminClient()
@@ -141,6 +146,7 @@ export async function draftClientNotice(jid: string, taskId: string): Promise<st
       content: [
         `Escribe un mensaje corto de WhatsApp (1-3 líneas, tono cercano y profesional, en español, sin firmar) para avisarle al cliente que ya quedó lo que pidió. Lo manda el dueño de la agencia Alpha Marino ${chat.isGroup ? "en el grupo" : "en el chat"} «${chat.name}».`,
         "No inventes links, fechas ni detalles que no estén abajo. No menciones dinero. Responde solo con el mensaje.",
+        chat.clientContext ? `Contexto del cliente (cómo hablarle y qué sabe de lo técnico):\n${chat.clientContext}` : "",
         `Tarea terminada: ${task.title}`,
         who?.full_name ? `La hizo: ${who.full_name}` : "",
         task.description ? `Detalle interno (no lo copies, úsalo para entender qué se hizo):\n${String(task.description).slice(0, 1500)}` : "",
