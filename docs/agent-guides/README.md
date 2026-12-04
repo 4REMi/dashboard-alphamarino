@@ -92,5 +92,6 @@ grep-ear todo el repo desde cero.
 | [extension-chrome.md](./extension-chrome.md) | Extensión de Chrome/Firefox — guardar anuncios de Ads Manager / Ad Library en boards | 2026-11-26 |
 | [auditorias.md](./auditorias.md) | Ad Lab — Auditorías de cuentas publicitarias (`/ad-lab/auditorias`) | 2026-11-26 |
 | [piloto-whatsapp.md](./piloto-whatsapp.md) | Extensión de Chrome — Piloto de WhatsApp Web (audios, chats y grupos → tareas y bitácora; aviso al cliente) | 2026-12-04 |
+| [wp-bridge.md](./wp-bridge.md) | WP Bridge (`/bridge`, solo admin) — compuerta del plugin de WordPress, accesos por empleado, bitácora y versiones | 2026-12-04 |
 
 Actualiza esta tabla cada vez que agregues un archivo nuevo.

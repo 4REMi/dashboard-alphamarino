@@ -1,0 +1,85 @@
+# WP Bridge — Guía para agentes
+
+**Ruta:** /bridge (y `/api/bridge/*` para el plugin)
+**Para quién:** solo admin (role = 'admin'; subadmin NO)
+**Actualizado:** 2026-12-04
+
+## Qué es y para qué sirve
+El plugin de WordPress "Alpha Marino Bridge" (repo privado `4REMi/alphamarino-wp-bridge`)
+le da a la IA de un empleado (Claude Code, Codex, etc.) herramientas que la API
+normal de WordPress no tiene: editar Elementor, ajustes, campos, archivos del
+tema hijo y limpiar caché, con bitácora y respaldos.
+
+Desde la 2.0 el plugin llega **cerrado** a cada sitio y se controla desde aquí:
+se registra solo al activarse, el admin abre la compuerta por persona (nivel y
+vencimiento), cada cambio y cada rechazo llega a la bitácora central, y el admin
+la cierra al terminar. Nadie edita `wp-config.php`.
+
+## Conceptos y vocabulario clave
+- **Sitio**: una instalación del plugin (`bridge_sites`). Cada activación nueva
+  crea un sitio nuevo con su propia llave; si reinstalan, aparece otro registro.
+- **Compuerta**: el conjunto de accesos vigentes de un sitio. *Pendiente* = nadie
+  la ha abierto nunca; *Abierta* = hay al menos un acceso vigente; *Cerrada* =
+  activo pero sin accesos; *Bloqueado* = no da acceso a nadie aunque haya accesos.
+- **Acceso** (`bridge_grants`): persona + sitio + nivel + vencimiento. Uno vigente
+  por persona y sitio; abrir otra vez reemplaza el anterior.
+- **Nivel**: `read` (solo lectura) · `write` (Elementor, ajustes, campos, caché) ·
+  `files` (lo anterior + archivos del tema hijo).
+- **Autoaprobar** (`bridge_employee_settings`): por empleado. Si ESA persona
+  instala el plugin (su usuario de WP con su correo del equipo), se le crea un
+  acceso automático (`auto = true`) con su nivel y días. Solo para quien instaló.
+- **Producción**: el plugin solo deja entrar en hosts de staging. `allow_production`
+  es la excepción para sitios propios (p. ej. alphamarino.com), nunca de clientes.
+- **Versión** (`bridge_releases`): zip firmado; los sitios se actualizan solos.
+
+## Cómo hacer las acciones comunes
+- **Abrir la compuerta**: /bridge → Sitios → el sitio → "Abrir compuerta a
+  alguien" → elegir personas (primero las del proyecto vinculado, luego el resto,
+  o "Todo el equipo") → nivel → días → Abrir. Tarda máximo 5 min en llegar al sitio.
+- **Cerrar**: "Quitar" por persona, o "Cerrar compuerta" para todos.
+- **Vincular a proyecto**: el selector del sitio. Sirve para ordenar a quién se ofrece primero.
+- **Autoaprobar**: pestaña Autoaprobar → palomear persona, nivel, días → Guardar.
+- **Publicar versión**: `./build.sh` en el repo del plugin genera el zip (con la
+  URL del Dashboard y la llave pública grabadas) → pestaña Versiones → versión +
+  zip → Publicar. Debe ser mayor a la última y el zip debe decir `Version: X`.
+- **Retirar versión**: deja de ofrecerse; los sitios ya actualizados no cambian.
+
+## Reglas y restricciones
+- El empleado usa SIEMPRE la contraseña de aplicación de SU propio usuario admin
+  de WordPress, con el MISMO correo que en el Dashboard. El plugin identifica por
+  correo; si no coincide, lo rechaza (y aparece en la bitácora).
+- Los admins de WP del cliente nunca aparecen como opción: solo `profiles` del equipo.
+- Si el Dashboard no responde, el plugin cierra (no hay "modo abierto").
+- Sin `BRIDGE_SIGNING_SEED` (Vercel) nada funciona: el plugin no acepta accesos sin
+  firma. Cambiar esa variable obliga a reconstruir y reinstalar el plugin a mano
+  en todos los sitios (la llave pública va grabada en el zip).
+- El registro (`/api/bridge/register`) es público por diseño; tiene topes (30 por
+  hora en total, 5 por URL al día). El correo de quien instaló lo reporta el
+  propio sitio: autoaprobar en el peor caso le da a ese empleado acceso a un
+  sitio ajeno, nunca le da a alguien ajeno acceso a un sitio nuestro.
+- La IA (MCP) puede LEER el estado y la bitácora, pero no abrir ni cerrar la
+  compuerta: eso es solo desde la página, a propósito.
+- Bitácora central: solo cambios, rechazos y activar/desactivar/actualizar. Las
+  lecturas quedan en la bitácora local del sitio. Detalle 12 meses; después el
+  cron diario lo resume por sitio/persona/día (`bridge_daily_summary`) y lo borra.
+- Avisos (Telegram, a role = 'admin'): sitio nuevo, rechazos (máx. uno cada 30 min
+  por sitio) y plugin desactivado.
+
+## Quién puede ver/hacer qué
+Solo role = 'admin'. Las tablas tienen RLS sin políticas (solo cliente de servicio);
+la página, las server actions (`requireRole(["admin"])`) y las herramientas MCP
+verifican el rol. Los empleados solo ven el efecto: su IA entra o no entra.
+
+## Dónde vive esto en el código
+- `supabase/migrations/137_wp_bridge.sql` — tablas y bucket privado `bridge-releases`.
+- `lib/bridge/crypto.ts` — Ed25519 (firma del Dashboard) y HMAC (firma del sitio).
+- `lib/bridge/core.ts` — registro, autenticación del sitio, accesos firmados,
+  bitácora, versiones y mantenimiento (sin "use server").
+- `app/api/bridge/{register,access,events,update,public-key}/route.ts` — lo que llama el plugin.
+- `lib/actions/bridge.ts` — server actions de /bridge.
+- `app/(dashboard)/bridge/page.tsx`, `components/bridge/bridge-console.tsx` — la página.
+- `lib/mcp/bridge-tools.ts` — `bridge_estado`, `bridge_bitacora` (solo lectura).
+- `app/api/cron/check-cycles/route.ts` — llama `runBridgeMaintenance`.
+- Protocolo: el sitio firma cada llamada con `X-AMD-Site`, `X-AMD-Ts`, `X-AMD-Nonce`,
+  `X-AMD-Sig` = HMAC-SHA256(secreto, `ts\nnonce\nMÉTODO\nruta\nsha256(cuerpo)`), ±300 s.
+  El Dashboard responde accesos y versiones firmados con Ed25519.

@@ -25,6 +25,7 @@ import { registerScriptTools } from "@/lib/mcp/script-tools"
 import { registerConceptTools } from "@/lib/mcp/concept-tools"
 import { registerTaskTools } from "@/lib/mcp/task-tools"
 import { registerAuditTools } from "@/lib/mcp/audit-tools"
+import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
 import { getProjectContext } from "@/lib/project-context"
 import { interpretStandup } from "@/lib/standup-core"
 
@@ -128,6 +129,7 @@ export function registerMcpTools(server: McpServer) {
   // Auditorías de Ad Lab, solo lectura — lib/mcp/audit-tools.ts
   registerAuditTools(server)
   registerTaskTools(server)
+  registerBridgeTools(server)
 
   server.registerTool(
     "crear_tarea",

@@ -607,3 +607,10 @@ ser más específico.
 
 Regla para el modelo: las comparaciones válidas son dentro del mismo conjunto;
 las métricas en "muestra chica" no se usan para concluir.
+
+## WP Bridge (solo admin, solo lectura) — 2026-12-04
+`bridge_estado` (sitios, estado de la compuerta, quién tiene acceso) y
+`bridge_bitacora` (cambios, rechazos, activaciones; filtros sitio, persona,
+solo_rechazos, dias). Solo role = 'admin'. No hay herramienta para abrir o
+cerrar la compuerta: una IA no debe poder darse acceso a sí misma; eso se hace
+en /bridge. Detalle en [wp-bridge.md](./wp-bridge.md).
