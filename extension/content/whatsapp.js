@@ -4,9 +4,13 @@
 // Backend: /api/extension/inbox (lib/inbox/whatsapp.ts).
 // Guía: docs/agent-guides/piloto-whatsapp.md
 //
+// Funciona en chats individuales y en grupos. «Revisar historial» sube por la
+// conversación para cargar los últimos N días y genera bitácora y/o tareas de
+// lo que ya pasó.
+//
 // WhatsApp no tiene API para esto: se lee el DOM. Lo que depende de su
-// estructura está junto en SEL y en readRow(); si WhatsApp cambia algo, se
-// ajusta ahí.
+// estructura está junto en SEL, metaOf(), participantOf(), parseDate() y
+// readRows(); si WhatsApp cambia algo, se ajusta ahí.
 
 ;(() => {
   if (window.__AMX_WA) return
@@ -29,7 +33,10 @@
     ].join(","),
   }
   const MAX_BATCH = 15
-  const MAX_DONE = 400
+  const MAX_DONE = 2000
+  const MAX_REVIEW_MESSAGES = 800 // igual que el servidor
+  const MAX_REVIEW_AUDIOS = 60    // cada nota se reproduce en silencio para leerla: ~1-3 s c/u
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
   const chatName = () => {
     const h = document.querySelector(SEL.header)
@@ -42,15 +49,77 @@
   const rows = () =>
     [...document.querySelectorAll(SEL.row)].filter((el) => /^(true|false)_/.test(el.dataset.id) && !el.parentElement?.closest("[data-id]"))
 
-  function readRow(el) {
-    const id = el.dataset.id
-    const mine = id.startsWith("true_")
-    const meta = el.querySelector(SEL.text)?.getAttribute("data-pre-plain-text") || "" // "[10:32, 4/12/2026] Juan: "
+  // "[10:32, 4/12/2026] Juan: " (solo lo tienen los mensajes con texto).
+  function metaOf(el) {
+    const meta = el.querySelector(SEL.text)?.getAttribute("data-pre-plain-text") || ""
     const m = meta.match(/^\[([^\]]+)\]\s*(.*?):\s*$/)
-    const text = el.querySelector(SEL.body)?.innerText?.trim() || ""
-    const voice = !!el.querySelector(SEL.play)
-    const at = m?.[1] || (el.innerText.match(/\b\d{1,2}:\d{2}(?:\s?[ap]\.?\s?m\.?)?/i) || [null])[0]
-    return { id, el, mine, sender: m?.[2] || (mine ? "Yo" : chatName()), at, text, voice }
+    return m ? { at: m[1], sender: m[2] } : null
+  }
+
+  // Grupos: el data-id es "false_<grupo>@g.us_<mensaje>_<participante>@c.us" (o @lid).
+  const isGroupChat = () => rows().some((el) => el.dataset.id.includes("@g.us"))
+  const participantOf = (id) => {
+    const last = id.split("_").pop() || ""
+    return last.includes("@") && !last.endsWith("@g.us") ? last : null
+  }
+
+  // "10:32, 4/12/2026" → [4, 12, 2026]. El orden día/mes depende del idioma
+  // de WhatsApp (no del de Chrome), así que se deduce de las fechas del chat.
+  const dateParts = (at) => {
+    const m = at && at.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/)
+    return m ? [+m[1], +m[2], +m[3] < 100 ? +m[3] + 2000 : +m[3]] : null
+  }
+  function detectDayFirst(ats) {
+    const all = ats.map(dateParts).filter(Boolean)
+    if (all.some((p) => p[0] > 12)) return true
+    if (all.some((p) => p[1] > 12)) return false
+    const last = all[all.length - 1]
+    if (!last) return !/^en-US/i.test(navigator.language)
+    // Ambiguo (p. ej. 4/12): la lectura que no queda en el futuro y está más cerca de hoy.
+    const now = Date.now() + 86_400_000
+    const df = new Date(last[2], last[1] - 1, last[0]).getTime()
+    const mf = new Date(last[2], last[0] - 1, last[1]).getTime()
+    if (df <= now && mf > now) return true
+    if (mf <= now && df > now) return false
+    return Math.abs(now - df) <= Math.abs(now - mf)
+  }
+  function parseDate(at, dayFirst) {
+    const p = dateParts(at)
+    if (!p) return null
+    return dayFirst ? new Date(p[2], p[1] - 1, p[0]) : new Date(p[2], p[0] - 1, p[1])
+  }
+
+  // Lee filas con el contexto de todo lo cargado: el nombre de cada
+  // participante (en grupos, las notas de voz no traen autor) y la fecha
+  // (los mensajes sin texto toman la del mensaje anterior).
+  function readRows(els) {
+    const all = rows()
+    const names = new Map()
+    const dates = new Map()
+    let lastDate = null
+    const metas = all.map(metaOf)
+    const dayFirst = detectDayFirst(metas.map((m) => m?.at))
+    for (const [i, el] of all.entries()) {
+      const meta = metas[i]
+      const p = participantOf(el.dataset.id)
+      if (meta?.sender && p) names.set(p, meta.sender)
+      lastDate = parseDate(meta?.at, dayFirst) || lastDate
+      dates.set(el.dataset.id, lastDate)
+    }
+    const group = all.some((el) => el.dataset.id.includes("@g.us"))
+    return els.map((el) => {
+      const id = el.dataset.id
+      const mine = id.startsWith("true_")
+      const meta = metaOf(el)
+      const p = participantOf(id)
+      const date = dates.get(id) || null
+      // La hora de envío es la ÚLTIMA hora de la burbuja (la primera puede ser la duración del audio).
+      const time = [...el.innerText.matchAll(/\b\d{1,2}:\d{2}(?:\s?[ap]\.?\s?m\.?)?/gi)].pop()?.[0] || ""
+      const day = date ? `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}` : ""
+      const at = meta?.at || [time, day].filter(Boolean).join(", ") || null
+      const sender = meta?.sender || (mine ? "Yo" : group ? names.get(p) || (p && /@c\.us$/.test(p) ? `+${p.split("@")[0]}` : "Alguien del grupo") : chatName())
+      return { id, el, mine, sender, at, date, text: el.querySelector(SEL.body)?.innerText?.trim() || "", voice: !!el.querySelector(SEL.play) }
+    })
   }
 
   // ── Captura de audio (con content/whatsapp-main.js) ────────────
@@ -179,13 +248,14 @@
     const batch = pending.slice(-MAX_BATCH)
     panel.append(
       h("div", { class: "row" },
-        h("button", { class: "btn", disabled: !batch.length, onclick: () => run(chat, batch.map(readRow)) },
+        h("button", { class: "btn", disabled: !batch.length, onclick: () => run(chat, readRows(batch)) },
           batch.length ? `Procesar ${batch.length} mensaje${batch.length === 1 ? "" : "s"} nuevo${batch.length === 1 ? "" : "s"}` : "Sin mensajes nuevos"),
         h("button", { class: "btn ghost", onclick: async () => { await store.markDone(chat, rows().map((r) => r.dataset.id)); render() } }, "Marcar todo como visto"),
         h("button", { class: "btn ghost", onclick: () => { panel.replaceChildren(h("h3", {}, chat), configForm(chat, cfg, opts)) } }, "Ajustes"),
       ),
     )
-    if (pending.length > MAX_BATCH) panel.append(h("div", { class: "muted" }, `Hay ${pending.length} sin procesar; se toman los últimos ${MAX_BATCH}.`))
+    if (pending.length > MAX_BATCH) panel.append(h("div", { class: "muted" }, `Hay ${pending.length} sin procesar; se toman los últimos ${MAX_BATCH}. Para más, usa «Revisar historial».`))
+    panel.append(reviewForm(chat, cfg))
     if (lastResult?.chat === chat) panel.append(h("div", { class: "sep" }), resultView(chat, lastResult.result, opts))
   }
 
@@ -194,6 +264,35 @@
     const who = opts.people.find((x) => x.id === cfg.defaultAssigneeId)?.name
     const mode = MODES.find((m) => m.id === cfg.mode)?.name
     return `${p} · ${mode}${who ? ` · tareas a ${who}` : ""} · ${cfg.autoCreate === false ? "todo se aprueba a mano" : "lo seguro se crea solo"}`
+  }
+
+  const OUTPUTS = [
+    { id: "ambos", name: "Bitácora y tareas" },
+    { id: "bitacora", name: "Solo bitácora" },
+    { id: "tareas", name: "Solo tareas" },
+  ]
+
+  function reviewForm(chat, cfg) {
+    const days = h("input", { type: "number", min: 1, max: 90, value: cfg.reviewDays || 7 })
+    const output = select(OUTPUTS, cfg.reviewOutput || (cfg.mode === "auto" ? "ambos" : cfg.mode))
+    const auto = h("input", { type: "checkbox", checked: false })
+    return h("details", {},
+      h("summary", {}, "Revisar historial (conversación ya empezada)"),
+      h("label", {}, "Días hacia atrás (hoy cuenta como 1)"), days,
+      h("label", {}, "Qué generar"), output,
+      h("label", { class: "check" }, auto, "Crear lo seguro sin preguntar (si no, todo queda para aprobar)"),
+      h("div", { class: "row" },
+        h("button", {
+          class: "btn",
+          onclick: async () => {
+            const n = Math.min(90, Math.max(1, Math.round(+days.value) || 7))
+            await store.set(chat, { reviewDays: n, reviewOutput: output.value })
+            reviewHistory(chat, n, output.value, auto.checked)
+          },
+        }, "Revisar"),
+      ),
+      h("div", { class: "muted" }, "Sube por el chat para cargar esos días, escucha las notas de voz (en silencio) y propone notas consolidadas y los pendientes que siguen abiertos. Déjalo trabajar con el chat abierto."),
+    )
   }
 
   function configForm(chat, cfg, opts) {
@@ -248,7 +347,7 @@
         type: "api",
         path: "/api/extension/inbox",
         method: "POST",
-        body: { chat, config: { projectId: cfg.projectId, mode: cfg.mode, defaultAssigneeId: cfg.defaultAssigneeId, autoCreate: cfg.autoCreate !== false }, messages },
+        body: { chat, isGroup: isGroupChat(), config: { projectId: cfg.projectId, mode: cfg.mode, defaultAssigneeId: cfg.defaultAssigneeId, autoCreate: cfg.autoCreate !== false }, messages },
       })
       await store.markDone(chat, list.map((r) => r.id))
       lastResult = { chat, result }
@@ -259,6 +358,118 @@
     } catch (e) {
       toast(e.message, "err")
     } finally {
+      status.remove()
+      busy = false
+    }
+  }
+
+  // ── Revisar historial ──────────────────────────────────────────
+  // Contenedor con scroll de la conversación (el ancestro de los mensajes que scrollea).
+  function scroller() {
+    let el = rows()[0]?.parentElement
+    while (el && el !== document.body) {
+      if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return el
+      el = el.parentElement
+    }
+    return null
+  }
+
+  // Sube hasta que el mensaje más viejo cargado sea anterior a `cutoff`, o
+  // WhatsApp deje de cargar más (4 intentos sin mensajes nuevos).
+  async function loadHistory(cutoff, onProgress) {
+    const sc = scroller()
+    if (!sc) return
+    let stale = 0
+    for (let i = 0; i < 120 && stale < 4; i++) {
+      const oldest = readRows(rows().slice(0, 1))[0]
+      if (oldest?.date && oldest.date < cutoff) break
+      const before = rows().length
+      sc.scrollTop = 0
+      await sleep(1200)
+      const after = rows().length
+      onProgress(after)
+      stale = after > before ? 0 : stale + 1
+    }
+  }
+
+  async function reviewHistory(chat, days, output, autoCreate) {
+    if (busy) return
+    busy = true
+    const cfg = await store.get(chat)
+    const status = toast("Cargando historial…", "", { ms: 0 })
+    const sc = scroller()
+    try {
+      const cutoff = new Date()
+      cutoff.setHours(0, 0, 0, 0)
+      cutoff.setDate(cutoff.getDate() - (days - 1))
+      await loadHistory(cutoff, (n) => { status.textContent = `Cargando historial… (${n} mensajes cargados)` })
+
+      let list = readRows(rows()).filter((r) => r.date && r.date >= cutoff)
+      if (!list.length) throw new Error(`No encontré mensajes de los últimos ${days} días en este chat.`)
+      if (list.length > MAX_REVIEW_MESSAGES) {
+        toast(`Son ${list.length} mensajes; se revisan los últimos ${MAX_REVIEW_MESSAGES}.`, "warn")
+        list = list.slice(-MAX_REVIEW_MESSAGES)
+      }
+      const voices = list.filter((r) => r.voice)
+      const toHear = voices.slice(-MAX_REVIEW_AUDIOS)
+      if (voices.length > toHear.length) toast(`Hay ${voices.length} notas de voz; se escuchan las últimas ${toHear.length}.`, "warn")
+
+      // Escuchar y transcribir por tandas (máx. 8 audios / ~2.5 MB por llamada).
+      const transcripts = new Map()
+      let failed = 0
+      let batch = []
+      let size = 0
+      const flush = async () => {
+        if (!batch.length) return
+        status.textContent = `Transcribiendo notas de voz… (${transcripts.size + batch.length}/${toHear.length})`
+        const r = await send({ type: "api", path: "/api/extension/inbox/transcribe", method: "POST", body: { audios: batch } })
+        for (const t of r.transcripts) transcripts.set(t.id, t.text)
+        failed += r.errors.length
+        batch = []
+        size = 0
+      }
+      for (const [i, r] of toHear.entries()) {
+        status.textContent = `Escuchando nota de voz ${i + 1} de ${toHear.length}…`
+        try {
+          const a = await captureAudio(r)
+          if (batch.length >= 8 || size + a.base64.length > 2_500_000) await flush()
+          batch.push({ id: r.id, ...a })
+          size += a.base64.length
+        } catch {
+          failed++
+        }
+      }
+      await flush()
+      if (failed) toast(`${failed} nota${failed === 1 ? "" : "s"} de voz no se pudo${failed === 1 ? "" : "ieron"} escuchar o transcribir.`, "warn")
+
+      const messages = list
+        .map((r) => ({
+          id: r.id, mine: r.mine, sender: r.sender, at: r.at,
+          text: r.text || (r.voice && !transcripts.has(r.id) ? "[nota de voz no disponible]" : undefined),
+          transcript: transcripts.get(r.id),
+        }))
+        .filter((m) => m.text || m.transcript)
+      status.textContent = `Revisando ${messages.length} mensajes de ${days} día${days === 1 ? "" : "s"}…`
+      const result = await send({
+        type: "api",
+        path: "/api/extension/inbox",
+        method: "POST",
+        body: {
+          chat, isGroup: isGroupChat(), messages, review: { days, output },
+          config: { projectId: cfg.projectId, mode: cfg.mode, defaultAssigneeId: cfg.defaultAssigneeId, autoCreate },
+        },
+      })
+      // Lo revisado y lo más viejo que se cargó al subir ya no cuenta como "nuevo".
+      await store.markDone(chat, rows().map((el) => el.dataset.id))
+      lastResult = { chat, result }
+      const n = result.created.length, p = result.pending.length
+      toast(`Revisión lista: ${n} creado${n === 1 ? "" : "s"}${p ? `, ${p} para aprobar` : ""}.`, p ? "warn" : "ok")
+      panel.classList.add("open")
+      render()
+    } catch (e) {
+      toast(e.message, "err")
+    } finally {
+      if (sc) sc.scrollTop = sc.scrollHeight
       status.remove()
       busy = false
     }
@@ -275,7 +486,19 @@
         h("div", { class: "muted" }, [name(opts.projects, c.projectId), c.tipo === "tarea" ? name(opts.people, c.assigneeId) : null, c.fecha].filter(Boolean).join(" · ")),
       ))
     }
-    r.pending.forEach((item) => box.append(pendingCard(chat, item, opts)))
+    const cards = r.pending.map((item) => pendingCard(chat, item, opts))
+    if (cards.length > 1) {
+      const all = h("button", {
+        class: "btn",
+        onclick: async () => {
+          all.disabled = true
+          for (const c of cards) if (c.isConnected && c.approve) await c.approve()
+          all.remove()
+        },
+      }, `Aprobar todo (${cards.length})`)
+      box.append(h("div", { class: "row" }, all))
+    }
+    box.append(...cards)
     if (!r.created.length && !r.pending.length) box.append(h("div", { class: "muted" }, "No hay nada que hacer con estos mensajes."))
     if (r.respuestaSugerida) {
       const ta = h("textarea", { value: r.respuestaSugerida })
@@ -302,26 +525,29 @@
     const card = h("div", { class: "card warn" },
       item.duda ? h("div", { class: "duda" }, `⚠ ${item.duda}`) : null,
       h("label", {}, "Tipo"), tipo, h("label", {}, "Título"), titulo, h("label", {}, "Detalle"), desc,
-      h("label", {}, "Proyecto"), project, h("label", {}, "Responsable"), who, h("label", {}, "Fecha límite"), fecha,
+      h("label", {}, "Proyecto"), project, h("label", {}, "Responsable"), who, h("label", {}, "Fecha (tarea: límite · nota: cuándo pasó)"), fecha,
     )
     const approve = h("button", {
       class: "btn",
-      onclick: async () => {
-        approve.disabled = true
-        try {
-          const { results } = await send({
-            type: "api", path: "/api/extension/inbox/commit", method: "POST",
-            body: { chat, items: [{ tipo: tipo.value, titulo: titulo.value, descripcion: desc.value, projectId: project.value || null, assigneeId: who.value || null, fecha: fecha.value || null }] },
-          })
-          if (!results[0]?.ok) throw new Error(results[0]?.label || "No se pudo crear")
-          card.replaceChildren(h("div", {}, `✓ ${results[0].label}`))
-          card.className = "card ok"
-        } catch (e) {
-          toast(e.message, "err")
-          approve.disabled = false
-        }
-      },
+      onclick: () => card.approve(),
     }, "Aprobar")
+    card.approve = async () => {
+      if (approve.disabled) return
+      approve.disabled = true
+      try {
+        const { results } = await send({
+          type: "api", path: "/api/extension/inbox/commit", method: "POST",
+          body: { chat, items: [{ tipo: tipo.value, titulo: titulo.value, descripcion: desc.value, projectId: project.value || null, assigneeId: who.value || null, fecha: fecha.value || null }] },
+        })
+        if (!results[0]?.ok) throw new Error(results[0]?.label || "No se pudo crear")
+        card.replaceChildren(h("div", {}, `✓ ${results[0].label}`))
+        card.className = "card ok"
+        card.approve = null
+      } catch (e) {
+        toast(e.message, "err")
+        approve.disabled = false
+      }
+    }
     card.append(h("div", { class: "row" }, approve, h("button", { class: "btn ghost", onclick: () => card.remove() }, "Descartar")))
     return card
   }
@@ -355,7 +581,7 @@
             render()
             return toast("Primero configura este chat en el piloto.", "warn")
           }
-          run(chat, [readRow(el)])
+          run(chat, readRows([el]))
         },
       }, "🤖")
       btn.style.top = `${b.top + b.height / 2 - 12}px`

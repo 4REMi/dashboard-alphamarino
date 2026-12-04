@@ -13,7 +13,9 @@ un chat**, decide los siguientes pasos según el modo que se le dio a ese chat y
 los deja en el dashboard: tareas para el equipo (p. ej. Leandro) y/o notas en la
 bitácora del proyecto. Lo seguro se crea solo; lo dudoso queda en el panel para
 aprobarlo (editable). También sugiere una respuesta para el contacto, que **nunca
-se envía sola**.
+se envía sola**. Funciona en chats individuales y en **grupos**, y puede **revisar
+el historial** de una conversación ya empezada (últimos N días) para generar
+bitácora y/o tareas de lo que ya pasó.
 
 ## Conceptos y vocabulario clave
 
@@ -44,6 +46,25 @@ se envía sola**.
   que lo transcribe con Gemini (`GEMINI_API_KEY`) y no lo guarda.
 - **Interpretación**: Claude (`decidir_pasos`) con el contexto fijo y las notas
   recientes de la bitácora del proyecto, el equipo y el modo del chat.
+- **Grupos**: se detectan por el `data-id` (`…@g.us…`). Las notas de voz no traen
+  autor en la página; se toma del participante al final del `data-id` y su nombre
+  de otro mensaje de texto suyo (si no hay, su número o «Alguien del grupo»). A la
+  IA se le avisa que es un grupo: separa equipo de cliente y no repite lo que
+  alguien del equipo ya atendió ahí mismo.
+- **Revisar historial**: elige días hacia atrás (1–90, hoy cuenta como 1) y qué
+  generar (bitácora y tareas / solo bitácora / solo tareas; no depende del modo
+  del chat). La extensión sube por el chat hasta cargar esos días, escucha las
+  notas de voz (máx. 60, las más recientes), las transcribe por tandas
+  (`/api/extension/inbox/transcribe`, 8 audios o ~2.5 MB por llamada) y manda todo
+  el texto junto (máx. 800 mensajes). La IA consolida la bitácora en pocas notas
+  por tema/acuerdo, cada una con la fecha en que pasó, omite lo que ya está en la
+  bitácora y solo propone tareas que siguen abiertas al final. Por default todo
+  queda para aprobar (hay **Aprobar todo**); se puede marcar «Crear lo seguro sin
+  preguntar». Al terminar, todo lo cargado cuenta como visto.
+- **Fechas de WhatsApp**: «4/12/2026» puede ser 4 de dic o 12 de abr según el
+  idioma de WhatsApp (no el de Chrome). Se deduce de las fechas del chat: si algún
+  día pasa de 12 queda claro; si no, la lectura que no cae en el futuro y está
+  más cerca de hoy.
 
 ## Cómo hacer las acciones comunes
 
@@ -57,6 +78,9 @@ elegir proyecto, modo, responsable por default → Guardar.
 **Procesar:**
 - **Procesar N mensajes nuevos** (en el panel): todo lo no visto, texto y audios.
 - **🤖 junto a una nota de voz**: solo ese audio.
+- **Revisar historial** (desplegable en el panel): días + qué generar → Revisar.
+  Dejar el chat abierto mientras trabaja (sube por la conversación y luego regresa
+  al final).
 - **Marcar todo como visto**: para que lo viejo no se procese.
 
 **Revisar el resultado (en el panel):** resumen, ✓ lo creado, tarjetas ⚠ editables
@@ -70,7 +94,9 @@ que la escribe en la caja sin enviarla) y las transcripciones.
   importa, sale como tarea dudosa, nunca como nota. Las notas se crean silenciosas,
   categoría `Cliente`.
 - Las tareas llevan al final `— Desde WhatsApp («chat»)`.
-- Límites por envío: 40 mensajes, ~3 MB de audio, 20 elementos al aprobar.
+- Límites por envío: 40 notas de voz sin transcribir / ~3 MB de audio, 800
+  mensajes / 200 000 caracteres de texto, 20 elementos al aprobar; revisión de
+  máx. 90 días. Una nota de bitácora aprobada usa la fecha como «cuándo pasó».
 - **Depende del DOM de WhatsApp Web** (no hay API): nombre del chat (`#main
   header`), filas `[data-id]` (`true_…` = mío), texto (`data-pre-plain-text`) y el
   botón de reproducir. Todo está junto en `SEL`/`readRow` de
@@ -95,6 +121,7 @@ se crean con las actions reales (`createTask`, `addLogEntry`) a nombre de esa pe
 - `extension/content/whatsapp-main.js` — captura del audio (mundo de la página).
 - `app/api/extension/inbox/route.ts` — GET opciones (proyectos, equipo) / POST procesar.
 - `app/api/extension/inbox/commit/route.ts` — crear lo aprobado a mano.
+- `app/api/extension/inbox/transcribe/route.ts` — transcribir una tanda de audios (revisión).
 - `lib/inbox/whatsapp.ts` — transcripción, interpretación, seguro vs. dudoso,
   creación y registro. Sin `"use server"` a propósito.
 - `lib/ad-lab/extension.ts → withExtensionAuth` — acceso `"ad_lab"` (default) o `"inbox"`.

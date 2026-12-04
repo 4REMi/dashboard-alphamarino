@@ -33,6 +33,18 @@ export interface InboxMessage {
   at: string | null
   text?: string
   audio?: { base64: string; mime: string }
+  transcript?: string // nota de voz ya transcrita (revisión de historial: se transcribe antes, por tandas)
+}
+
+// Revisar lo que ya pasó en un chat (últimos N días) en vez de solo lo nuevo.
+export interface InboxReview {
+  days: number
+  output: "bitacora" | "tareas" | "ambos"
+}
+
+export interface InboxRunOptions {
+  isGroup: boolean
+  review: InboxReview | null
 }
 
 export interface InboxItem {
@@ -41,7 +53,7 @@ export interface InboxItem {
   descripcion: string | null
   projectId: string | null
   assigneeId: string | null
-  fecha: string | null
+  fecha: string | null // tarea: fecha límite · nota: cuándo pasó (event_date)
   duda: string | null
 }
 
@@ -54,8 +66,11 @@ export interface InboxResult {
   errors: string[]
 }
 
-const MAX_MESSAGES = 40
+const MAX_MESSAGES = 800        // con historial: casi todo es texto (los audios llegan transcritos)
+const MAX_AUDIO_MESSAGES = 40   // notas de voz sin transcribir por envío
 const MAX_AUDIO_B64 = 4_000_000 // ~3 MB de audio por envío (WhatsApp: ~1 min ≈ 100 KB)
+const MAX_TEXT_CHARS = 200_000
+const MAX_REVIEW_DAYS = 90
 const MODES: InboxMode[] = ["auto", "bitacora", "tareas"]
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -75,10 +90,35 @@ export function parseConfig(raw: unknown): InboxConfig {
   }
 }
 
+export function parseOptions(body: Record<string, unknown>): InboxRunOptions {
+  const r = body.review as { days?: unknown; output?: unknown } | null | undefined
+  const days = Math.round(Number(r?.days))
+  return {
+    isGroup: body.isGroup === true,
+    review: r && days >= 1
+      ? { days: Math.min(days, MAX_REVIEW_DAYS), output: r.output === "bitacora" || r.output === "tareas" ? r.output : "ambos" }
+      : null,
+  }
+}
+
+export function parseAudios(raw: unknown): { id: string; base64: string; mime: string }[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new ExtensionError("No llegaron audios")
+  if (raw.length > 12) throw new ExtensionError("Máximo 12 audios por tanda")
+  const out = raw.map((r, i) => {
+    const a = (r ?? {}) as Record<string, unknown>
+    const mime = str(a.mime, 60).split(";")[0]
+    return { id: str(a.id, 200) || `a${i}`, base64: str(a.base64, MAX_AUDIO_B64), mime: /^audio\/[\w.+-]+$/.test(mime) ? mime : "audio/ogg" }
+  }).filter((a) => a.base64)
+  if (out.reduce((n, a) => n + a.base64.length, 0) > MAX_AUDIO_B64) throw new ExtensionError("Tanda de audio demasiado grande")
+  return out
+}
+
 export function parseMessages(raw: unknown): InboxMessage[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new ExtensionError("No llegaron mensajes")
   if (raw.length > MAX_MESSAGES) throw new ExtensionError(`Máximo ${MAX_MESSAGES} mensajes por envío`)
   let audioSize = 0
+  let audioCount = 0
+  let chars = 0
   const out = raw.map((r, i) => {
     const m = (r ?? {}) as Record<string, unknown>
     const a = m.audio as { base64?: unknown; mime?: unknown } | undefined
@@ -86,10 +126,15 @@ export function parseMessages(raw: unknown): InboxMessage[] {
       ? { base64: a.base64, mime: /^audio\/[\w.+-]+$/.test(str(a.mime, 60).split(";")[0]) ? str(a.mime, 60).split(";")[0] : "audio/ogg" }
       : undefined
     audioSize += audio?.base64.length ?? 0
-    return { id: str(m.id, 200) || `m${i}`, mine: m.mine === true, sender: str(m.sender, 120), at: str(m.at, 60) || null, text: str(m.text) || undefined, audio }
+    if (audio) audioCount++
+    const text = str(m.text) || undefined
+    const transcript = str(m.transcript, 8000) || undefined
+    chars += (text?.length ?? 0) + (transcript?.length ?? 0)
+    return { id: str(m.id, 200) || `m${i}`, mine: m.mine === true, sender: str(m.sender, 120), at: str(m.at, 60) || null, text, audio, transcript }
   })
-  if (audioSize > MAX_AUDIO_B64) throw new ExtensionError("Demasiado audio en un solo envío: procesa menos notas de voz a la vez")
-  if (!out.some((m) => m.text || m.audio)) throw new ExtensionError("Los mensajes llegaron vacíos")
+  if (audioCount > MAX_AUDIO_MESSAGES || audioSize > MAX_AUDIO_B64) throw new ExtensionError("Demasiado audio en un solo envío: procesa menos notas de voz a la vez")
+  if (chars > MAX_TEXT_CHARS) throw new ExtensionError("Demasiado texto: revisa menos días")
+  if (!out.some((m) => m.text || m.audio || m.transcript)) throw new ExtensionError("Los mensajes llegaron vacíos")
   return out
 }
 
@@ -171,6 +216,21 @@ async function transcribe(audio: { base64: string; mime: string }): Promise<stri
   throw new Error(`No se pudo transcribir una nota de voz: ${lastError}`)
 }
 
+// Transcribir una tanda (revisión de historial: la extensión manda los audios
+// por tandas y luego el texto completo a processInbox).
+export async function transcribeMany(audios: { id: string; base64: string; mime: string }[]) {
+  const transcripts: { id: string; text: string }[] = []
+  const errors: string[] = []
+  await Promise.all(audios.map(async (a) => {
+    try {
+      transcripts.push({ id: a.id, text: await transcribe(a) })
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e))
+    }
+  }))
+  return { transcripts, errors }
+}
+
 // ── Interpretación (Claude) ───────────────────────────────────────
 
 interface RawStep {
@@ -203,7 +263,7 @@ const STEPS_TOOL: Anthropic.Tool = {
             descripcion: { type: "string", description: "Tarea: contexto para quien la haga (qué pidió el contacto, para qué, datos concretos del chat: links, nombres, cantidades) y pasos numerados si tiene varias partes. Nota: el cuerpo de la nota. Solo hechos del chat; no inventes." },
             proyecto: { type: "string", description: "Solo si los mensajes hablan explícitamente de OTRO proyecto distinto al del chat: su nombre tal cual. Si no, vacío." },
             asignado: { type: "string", description: "Solo tarea: persona del equipo si se menciona explícitamente o si por su rol es obvio quién la hace. Vacío si no." },
-            fecha: { type: "string", description: "Solo tarea: fecha límite YYYY-MM-DD si el chat la dice o se deduce sin dudas ('para el viernes')." },
+            fecha: { type: "string", description: "Tarea: fecha límite YYYY-MM-DD si el chat la dice o se deduce sin dudas ('para el viernes'). Nota: el día en que pasó lo que registra (YYYY-MM-DD), según la fecha de los mensajes." },
             confianza: { type: "string", enum: ["alta", "baja"], description: "'alta' solo si está claro QUÉ hay que hacer y, para tareas, que realmente es un pendiente para el equipo. 'baja' si es ambiguo, si depende de algo que no se sabe, si podría ya estar resuelto, o si toca dinero, precios o el alcance del servicio." },
             duda: { type: "string", description: "Si confianza es 'baja': la pregunta concreta que hay que resolver antes de crearlo. Vacío si es 'alta'." },
           },
@@ -223,6 +283,8 @@ const MODE_RULES: Record<InboxMode, string> = {
 
 async function decideSteps(input: {
   chatName: string
+  isGroup: boolean
+  review: InboxReview | null
   meName: string
   config: InboxConfig
   projectName: string | null
@@ -240,15 +302,21 @@ async function decideSteps(input: {
     `Fecha de hoy: ${today}.`,
     `Eres el piloto automático de ${input.meName || "el dueño"} en Alpha Marino (agencia de marketing). Leíste los mensajes nuevos de un chat de WhatsApp para que no tenga que atenderlos personalmente; tu trabajo es convertirlos en pasos para el equipo.`,
     `Chat: «${input.chatName}».`,
+    input.isGroup
+      ? "Es un GRUPO de WhatsApp: escriben varias personas. Distingue quién es del equipo (ver Equipo) y quién es del cliente o de fuera. Lo que alguien del equipo ya respondió, aceptó o resolvió en el grupo no es un pendiente nuevo; si alguien del equipo se comprometió a algo, la tarea es para esa persona."
+      : "",
     input.projectName ? `Proyecto de este chat: ${input.projectName}.` : "Este chat no tiene proyecto ligado: las tareas quedan sin proyecto y no propongas notas de bitácora.",
     MODE_RULES[input.config.mode],
     input.defaultAssigneeName ? `Las tareas sin responsable explícito se le asignan a ${input.defaultAssigneeName}.` : "",
     `Equipo: ${input.people.join(", ") || "(sin datos)"}.`,
     "Reglas de las notas de bitácora: JAMÁS menciones lo que se le cobra al cliente (fee, precios, pauta pactada, pagos). Nada de líneas de relleno que no cambian una decisión. Sé específico: plataformas, herramientas, quién decide o aprueba, URLs reales. Si algo de dinero importa, que sea una tarea con confianza 'baja', no una nota.",
     "No repitas pendientes que la misma conversación ya muestra resueltos. Los mensajes marcados (yo) los escribió el usuario: úsalos como contexto (puede que ya haya respondido o delegado algo).",
+    input.review
+      ? `REVISIÓN DE HISTORIAL: no son mensajes nuevos, es lo que pasó en los últimos ${input.review.days} días de este chat. Bitácora: consolida en POCAS notas, una por tema, decisión o acuerdo importante (no una por mensaje), cada una con la fecha en que pasó; omite lo que ya está en la bitácora del proyecto (abajo). Tareas: solo pendientes que al FINAL de la conversación siguen abiertos; lo que se resolvió después no va. respuesta_sugerida: vacío salvo que el último mensaje del contacto siga sin respuesta.`
+      : "",
     input.projectContext,
     "",
-    "Mensajes nuevos (las notas de voz vienen transcritas):",
+    input.review ? `Historial de los últimos ${input.review.days} días (las notas de voz vienen transcritas):` : "Mensajes nuevos (las notas de voz vienen transcritas):",
     '"""',
     ...input.transcriptLines,
     '"""',
@@ -256,7 +324,7 @@ async function decideSteps(input: {
 
   const response = await client.messages.create({
     model: "claude-sonnet-4-6",
-    max_tokens: 4096,
+    max_tokens: input.review ? 12_000 : 4096,
     tools: [STEPS_TOOL],
     tool_choice: { type: "tool", name: "decidir_pasos" },
     messages: [{ role: "user", content: prompt }],
@@ -272,7 +340,7 @@ async function decideSteps(input: {
 async function createItem(item: InboxItem, profileId: string, chatName: string): Promise<string> {
   if (item.tipo === "nota_proyecto") {
     if (!item.projectId || !item.descripcion) throw new Error("La nota necesita proyecto y texto")
-    await addLogEntry(item.projectId, item.descripcion, profileId, undefined, { category: "Cliente" })
+    await addLogEntry(item.projectId, item.descripcion, profileId, undefined, { category: "Cliente", eventDate: item.fecha })
     return "Nota en la bitácora"
   }
   const fd = new FormData()
@@ -297,8 +365,11 @@ async function logRun(rawText: string, movements: Array<{ tipo: string; error?: 
 
 // ── Flujo principal ───────────────────────────────────────────────
 
-export async function processInbox(profileId: string, chatName: string, config: InboxConfig, messages: InboxMessage[]): Promise<InboxResult> {
+export async function processInbox(profileId: string, chatName: string, config: InboxConfig, messages: InboxMessage[], opts: InboxRunOptions): Promise<InboxResult> {
   const errors: string[] = []
+  // En una revisión de historial, qué generar lo elige quien revisa (no el modo del chat).
+  const mode: InboxMode = opts.review ? (opts.review.output === "bitacora" ? "bitacora" : opts.review.output === "tareas" ? "tareas" : "auto") : config.mode
+  config = { ...config, mode }
   const { me, projects, people } = await getInboxOptions(profileId)
   const project = projects.find((p) => p.id === config.projectId) ?? null
   const defaultAssignee = people.find((p) => p.id === config.defaultAssigneeId) ?? null
@@ -315,17 +386,19 @@ export async function processInbox(profileId: string, chatName: string, config: 
   }))
   const lines = messages.map((m) => {
     const who = m.mine ? `${me.name || "Yo"} (yo)` : m.sender || "Contacto"
-    const voice = transcripts.find((t) => t.id === m.id)?.text
-    const body = [m.text, voice ? `[nota de voz] ${voice}` : m.audio ? "[nota de voz que no se pudo transcribir]" : null].filter(Boolean).join(" ")
+    const voice = m.transcript ?? transcripts.find((t) => t.id === m.id)?.text
+    const body = [m.text, voice ? `[nota de voz] ${voice}` : m.audio ? "[nota de voz que no se pudo transcribir]" : null].filter(Boolean).join(" ") || "[mensaje sin texto]"
     return `${m.at ? `[${m.at}] ` : ""}${who}: ${body}`
   })
 
   // 2. Decidir los pasos con el contexto del proyecto.
-  const ctx = project ? contextBlock(await getProjectContext(project.id, { maxRecent: 8 })) : ""
+  const ctx = project
+    ? contextBlock(await getProjectContext(project.id, opts.review ? { recentDays: opts.review.days + 7, maxRecent: 30 } : { maxRecent: 8 }))
+    : ""
   let decided: Awaited<ReturnType<typeof decideSteps>>
   try {
     decided = await decideSteps({
-      chatName, meName: me.name, config, projectName: project?.name ?? null, projectContext: ctx,
+      chatName, isGroup: opts.isGroup, review: opts.review, meName: me.name, config, projectName: project?.name ?? null, projectContext: ctx,
       defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), transcriptLines: lines,
     })
   } catch (e) {
@@ -378,7 +451,7 @@ export async function processInbox(profileId: string, chatName: string, config: 
       logged.push({ tipo: item.tipo, error: msg })
     }
   }
-  await logRun(`WhatsApp «${chatName}»\n${lines.join("\n")}`, logged)
+  await logRun(`WhatsApp «${chatName}»${opts.review ? ` (revisión de ${opts.review.days} días)` : ""}\n${lines.join("\n")}`, logged)
 
   return { transcripts, resumen: decided.resumen, respuestaSugerida: decided.respuesta, created, pending, errors }
 }
