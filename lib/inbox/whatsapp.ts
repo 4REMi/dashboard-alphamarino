@@ -299,15 +299,39 @@ async function decideSteps(input: {
 
   const response = await client.messages.create({
     model: "claude-sonnet-4-6",
-    max_tokens: input.review ? 12_000 : 4096,
+    max_tokens: input.review ? 16_000 : 8192,
     tools: [STEPS_TOOL],
     tool_choice: { type: "tool", name: "decidir_pasos" },
     messages: [{ role: "user", content: prompt }],
   })
+  if (response.stop_reason === "max_tokens") {
+    throw new Error("La respuesta de la IA quedó cortada (demasiados mensajes de una vez). Procesa menos días o menos mensajes.")
+  }
   const toolUse = response.content.find((b) => b.type === "tool_use")
   if (!toolUse || toolUse.type !== "tool_use") throw new Error("No se pudieron interpretar los mensajes")
-  const out = toolUse.input as { resumen?: string; respuesta_sugerida?: string; pasos?: RawStep[] }
-  return { resumen: out.resumen ?? "", respuesta: out.respuesta_sugerida?.trim() || null, pasos: out.pasos ?? [] }
+  const out = toolUse.input as { resumen?: unknown; respuesta_sugerida?: unknown; pasos?: unknown }
+  return {
+    resumen: typeof out.resumen === "string" ? out.resumen : "",
+    respuesta: typeof out.respuesta_sugerida === "string" ? out.respuesta_sugerida.trim() || null : null,
+    pasos: coerceSteps(out.pasos),
+  }
+}
+
+// El modelo a veces manda la lista de pasos como texto JSON ("[{...}]") o un
+// solo paso como objeto, en vez de un arreglo. Se normaliza aquí.
+function coerceSteps(v: unknown): RawStep[] {
+  let x = v
+  if (typeof x === "string") {
+    try { x = JSON.parse(x) } catch { return [] }
+  }
+  if (x && typeof x === "object" && !Array.isArray(x)) {
+    const inner = (x as Record<string, unknown>).pasos
+    x = Array.isArray(inner) ? inner : [x]
+  }
+  if (!Array.isArray(x)) return []
+  return x
+    .map((p) => (typeof p === "string" ? (() => { try { return JSON.parse(p) } catch { return null } })() : p))
+    .filter((p): p is RawStep => !!p && typeof p === "object" && !Array.isArray(p))
 }
 
 // ── Ejecutar un paso con las actions reales del dashboard ─────────
