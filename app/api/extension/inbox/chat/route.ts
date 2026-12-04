@@ -4,8 +4,10 @@ import { getChatState, parseJid, upsertChat } from "@/lib/inbox/chats"
 
 // Piloto de WhatsApp: configuración y estado de un chat. Solo admin/subadmin.
 // GET ?jid= → { config, pending (pasos por aprobar), notices (tareas
-//   terminadas sin avisar al cliente) }
-// POST { jid, name, isGroup, projectId, mode, defaultAssigneeId, autoCreate, autoProcess } → guarda.
+//   terminadas sin avisar al cliente), used (mensajes ya procesados, con
+//   transcripción), runs (run_id → qué salió de ese procesamiento) }
+// POST { jid, name, isGroup, projectId, mode, defaultAssigneeId, autoCreate,
+//   clientContext } → guarda.
 export async function GET(req: Request) {
   try {
     const jid = parseJid(new URL(req.url).searchParams.get("jid"))

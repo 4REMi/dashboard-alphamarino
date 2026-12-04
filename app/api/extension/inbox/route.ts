@@ -7,7 +7,9 @@ import { parseJid } from "@/lib/inbox/chats"
 // GET → proyectos activos, equipo, quién eres y los chats configurados.
 // POST { jid, messages, isGroup?, review?: { days, output }, autoCreate? } →
 // transcribe, decide pasos con la configuración guardada del chat, ejecuta lo
-// seguro y deja lo dudoso en whatsapp_items. Con review, los audios llegan ya
+// seguro (solo con Autopiloto) y deja lo demás en whatsapp_items. Mensajes con
+// context: true son contexto ya usado (no se sacan pasos de ellos); los demás
+// quedan registrados en whatsapp_messages. Con review, los audios llegan ya
 // transcritos (ver inbox/transcribe). Ver docs/agent-guides/piloto-whatsapp.md.
 export const maxDuration = 300
 
