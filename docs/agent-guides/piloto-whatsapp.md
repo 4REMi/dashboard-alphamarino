@@ -11,14 +11,15 @@ el WhatsApp personal del dueño, lo que lo vuelve cuello de botella. El piloto,
 dentro de WhatsApp Web, **escucha las notas de voz y lee los mensajes** de un chat
 o grupo y cierra el ciclo completo:
 
-1. **Llega el mensaje** → se procesa con un clic, con el 🤖 de una nota de voz,
-   o solo al abrir el chat si así se configuró.
+1. **Llega el mensaje** → la barra del piloto (arriba de la caja de escribir)
+   dice «N nuevos» y se procesa con un clic, o se eligen a mano los mensajes.
 2. **Decide pasos** según la configuración del chat: tarea nueva, **agregar lo
    nuevo a una tarea que ya existe** (no duplica), **marcar una tarea como hecha**
-   o nota de bitácora. Lo seguro se hace solo; lo dudoso queda para aprobar.
+   o nota de bitácora. Todo queda **para aprobar o editar**; solo con
+   **Autopiloto** activo en el chat lo seguro se hace solo.
 3. **El equipo trabaja**: el responsable recibe el aviso de tarea asignada y la
    tarea trae el **texto literal** de lo que dijo el cliente.
-4. **Se termina la tarea** → al abrir ese chat, el panel propone **avisarle al
+4. **Se termina la tarea** → al abrir ese chat, la barra propone **avisarle al
    cliente** con un mensaje redactado (no se envía solo).
 5. **Red de seguridad**: resumen diario por Telegram de lo que hizo, lo que espera
    aprobación y lo terminado sin avisar.
@@ -47,8 +48,9 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
     se dice como tal («X reporta que…») y su texto literal queda en la cita.
     También ajusta la respuesta sugerida y el aviso al cliente. No es una regla
     fija (p. ej. de urgencia): sin contexto, el piloto se comporta como antes.
-  - **Crear lo seguro sin preguntar** (default sí) y **Procesar solo al abrir
-    este chat** (default no).
+  - **Autopiloto: crear lo seguro sin preguntar** (`auto_create`, default no;
+    la migración 137 lo apagó en todos los chats). «Procesar al abrir» se quitó
+    en v0.10 (la columna `auto_process` queda, siempre en falso).
   Se guarda en el dashboard: sirve en cualquier computadora y el proyecto muestra
   sus chats en la tarjeta «Chats de WhatsApp» (solo lectura). La configuración de
   v0.8 (guardada en el navegador por nombre) se sube sola la primera vez que se
@@ -68,12 +70,12 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   terminadas en los últimos 14 días) con referencias T1, T2…; si ya existe, debe
   actualizarla en vez de crear otra, y la respuesta sugerida usa el estado real.
 - **Seguro vs. dudoso**: se ejecuta solo si la IA lo marcó con confianza `alta`,
-  se resolvieron proyecto, persona y (si aplica) la tarea, y el chat tiene «crear
-  lo seguro» activo. Si no (ambigüedad, dinero/precios/alcance, tarea no
+  se resolvieron proyecto, persona y (si aplica) la tarea, y el chat tiene
+  Autopiloto activo (la revisión de historial nunca lo usa). Si no (ambigüedad, dinero/precios/alcance, tarea no
   encontrada, actualizar una tarea ya terminada…), queda pendiente con la duda.
 - **Aviso al cliente**: tareas creadas o actualizadas desde un chat quedan ligadas
-  (`client_notice = pending`). Cuando la tarea está `Done`, el panel de ese chat
-  muestra «📣 Terminadas — ¿avisar al cliente?»: **Redactar aviso** (Claude, sin
+  (`client_notice = pending`). Cuando la tarea está `Done`, la barra de ese chat
+  muestra el chip «📣 N por avisar»: **Redactar aviso** (Claude, sin
   inventar links ni fechas, sin dinero) → **Pegar en el chat** (lo marca avisado),
   **Ya avisé** o **No avisar**.
 - **Autor y grupos**: cada burbuja trae una etiqueta oculta con el autor
@@ -89,11 +91,22 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   hasta 60 notas de voz (las más recientes) con pausas variables, las transcribe por
   tandas (`/api/extension/inbox/transcribe`) y manda todo el texto (máx. 800
   mensajes). Bitácora consolidada (una nota por tema, con fecha), solo tareas aún
-  abiertas al final. Por default todo queda para aprobar (**Aprobar todo**). Al
-  terminar, todo lo cargado cuenta como visto.
-- **Mensajes vistos**: ids de mensaje procesados, solo en el navegador
-  (`chrome.storage.local → waDone[jid]`). Al configurar un chat, lo ya cargado
-  cuenta como visto salvo los últimos 5; máximo 15 por envío.
+  abiertas al final. Todo queda para aprobar (**Aprobar todo**). En v0.10 es
+  **Elegir mensajes → Últimos días…**: carga esos días y selecciona lo no usado.
+- **Mensajes usados** (`whatsapp_messages`, migración 137): cada mensaje que entró
+  a un procesamiento se guarda en el dashboard (id del mensaje, transcripción si
+  era nota de voz, `run_id`, cuándo y quién). Vale en cualquier computadora. En el
+  chat llevan un chip **🤖✓** (tooltip: cuándo y qué salió de ahí, con estado) y
+  las notas de voz usadas muestran su transcripción debajo (2 líneas, clic para
+  ver todo). `whatsapp_items.run_id` liga cada paso al procesamiento que lo
+  generó. Solo se marcan si el procesamiento salió bien.
+- **Mensajes ignorados**: «Ignorar» en la barra los quita de «nuevos» sin
+  procesarlos; vive solo en el navegador (`chrome.storage.local → waDone[jid]`).
+  Al configurar un chat, lo ya cargado se ignora salvo los últimos 5.
+- **Qué se manda al procesar**: los mensajes elegidos (o los últimos 15 nuevos)
+  son lo que se procesa. Los ya usados de alrededor (hasta 20 antes y los que
+  quedan en medio) van con `context: true` y su transcripción guardada, sin audio:
+  el prompt los pone como «CONVERSACIÓN PREVIA» y no saca pasos de ellos.
 - **Escuchar una nota de voz**: WhatsApp descifra el audio en el navegador y lo
   reproduce desde un `blob:`. `content/whatsapp-main.js` (mundo de la página)
   intercepta el siguiente `play()`, lo silencia, lee el blob y lo pausa. Se
@@ -111,16 +124,25 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
 conservar la conexión, descomprimir la versión nueva encima de la misma carpeta y
 dar ↻ en `chrome://extensions`; luego recargar WhatsApp Web.
 
-**Configurar un chat:** abrirlo → **🤖 Piloto** (abajo a la derecha) → proyecto,
-modo, responsable por default, crear lo seguro, procesar al abrir → Guardar.
+**La interfaz (v0.10):** una barra delgada arriba de la caja de escribir y una
+hoja que se abre encima de ella. Ya no hay botón flotante, panel lateral ni 🤖
+junto a cada nota de voz.
 
-**Procesar:** **Procesar N mensajes nuevos**, el **🤖** junto a una nota de voz,
-o solo al abrir (si se activó). **Marcar todo como visto** para ignorar lo viejo.
+**Configurar un chat:** abrirlo → **Configurar este chat** en la barra →
+proyecto, modo, responsable por default, contexto del cliente, Autopiloto →
+Guardar. Después, **⚙️** en la barra.
 
-**En el panel:** avisos al cliente (📣), resultado del último procesamiento
-(resumen, ✓ lo hecho, respuesta sugerida para Copiar / Pegar en el chat,
-transcripciones) y **⏳ Por aprobar** (editable: tipo, título, detalle, lo que se
-dijo, proyecto, responsable, fecha → Aprobar / Descartar / Aprobar todo).
+**Procesar:** **Procesar** (los nuevos; si son más de 15, los últimos 15).
+**Elegir mensajes** → casillas junto a los mensajes no usados (Shift+clic marca
+un rango) → **Procesar**; o **Últimos días…** para revisar historial.
+**Ignorar** quita los nuevos sin procesarlos.
+
+**Resultado:** resumen, una tarjeta por paso (Aprobar / Editar / Descartar;
+editar: tipo, título, detalle, lo que se dijo, proyecto, responsable, fecha),
+**Aprobar todo / Descartar todo** y la respuesta sugerida (Pegar en el chat /
+Copiar). Lo que queda pendiente sigue en el chip **⏳ N por aprobar**; los avisos
+al cliente en **📣 N por avisar**. Con Autopiloto la barra muestra el chip
+«Autopiloto».
 
 **En la lista de chats:** 🤖 = chat configurado; 🤖• = además tiene mensajes sin leer.
 
@@ -151,7 +173,7 @@ dijo, proyecto, responsable, fecha → Aprobar / Descartar / Aprobar todo).
   (`[data-testid="ptt_audio_body"]`, botón «Play voice message», nunca el de
   velocidad), lista de chats (`#pane-side [role=listitem|row]`, `span[title]`,
   `aria-label` con «no leído/unread»). Todo junto en `SEL`, `rows`, `isMine`,
-  `playBtn`, `chatJid`, `readRows` y `placeBadges` de
+  `playBtn`, `chatJid`, `readRows`, `placeMarks` y `placeBadges` de
   `extension/content/whatsapp.js`. Si deja de leer mensajes («Este chat todavía
   no tiene mensajes cargados» con mensajes a la vista), WhatsApp cambió el DOM:
   inspeccionar una fila y ajustar ahí. Las marcas de la lista comparan por nombre (la
@@ -171,11 +193,13 @@ políticas RLS de las tablas: solo admin/subadmin.
 
 ## Dónde vive esto en el código
 
-- `extension/content/whatsapp.js` — panel, configuración, lectura de mensajes,
-  botones 🤖, marcas en la lista, procesar al abrir, historial, aprobar, avisos.
+- `extension/content/whatsapp.js` — barra y hoja, configuración, lectura de
+  mensajes, selección, marcas 🤖✓ y transcripciones, marcas en la lista,
+  historial, aprobar, avisos. La barra se ancla a `#main footer`.
 - `extension/content/whatsapp-main.js` — captura del audio (mundo de la página).
 - `app/api/extension/inbox/route.ts` — GET opciones (proyectos, equipo, chats) / POST procesar.
-- `app/api/extension/inbox/chat/route.ts` — GET estado de un chat / POST guardar configuración.
+- `app/api/extension/inbox/chat/route.ts` — GET estado de un chat (config, pendientes,
+  avisos, mensajes usados y etiquetas por `run_id`) / POST guardar configuración.
 - `app/api/extension/inbox/commit/route.ts` — aprobar (editado) o descartar un paso.
 - `app/api/extension/inbox/notice/route.ts` — redactar / cerrar el aviso al cliente.
 - `app/api/extension/inbox/transcribe/route.ts` — transcribir una tanda (historial).
@@ -185,4 +209,5 @@ políticas RLS de las tablas: solo admin/subadmin.
 - `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
   — tarjeta del proyecto.
 - `supabase/migrations/134_*` (source del log), `135_whatsapp_pilot.sql` (tablas) y
-  `136_whatsapp_client_context.sql` (contexto del cliente).
+  `136_whatsapp_client_context.sql` (contexto del cliente) y
+  `137_whatsapp_messages.sql` (mensajes usados, `run_id`, autopiloto apagado).
