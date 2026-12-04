@@ -1,5 +1,6 @@
-// Piloto de WhatsApp: transcripción de notas de voz con Gemini (audio en
-// línea, no se guarda). SIN "use server": solo lo llaman las rutas
+// Piloto de WhatsApp: transcripción de notas de voz (no se guardan). Primero
+// Groq (Whisper large v3 turbo: muy rápido) si hay GROQ_API_KEY; si falta la
+// llave o Groq falla, Gemini (audio en línea) como respaldo. SIN "use server": solo lo llaman las rutas
 // app/api/extension/inbox/* después de withExtensionAuth.
 
 import { ExtensionError } from "@/lib/ad-lab/extension"
@@ -19,15 +20,60 @@ export function parseAudios(raw: unknown): { id: string; base64: string; mime: s
   return out
 }
 
-// ── Transcripción (Gemini, audio en línea) ────────────────────────
+// ── Groq (Whisper, API compatible con OpenAI) ─────────────────────
+
+const GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+const GROQ_MODEL = process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo"
+const EXT: Record<string, string> = { "audio/ogg": "ogg", "audio/opus": "opus", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "m4a", "audio/webm": "webm", "audio/wav": "wav", "audio/x-wav": "wav", "audio/flac": "flac" }
+
+async function transcribeGroq(audio: { base64: string; mime: string }, key: string): Promise<string> {
+  const form = new FormData()
+  const bytes = Buffer.from(audio.base64, "base64")
+  form.set("file", new Blob([bytes], { type: audio.mime }), `nota.${EXT[audio.mime] ?? "ogg"}`)
+  form.set("model", GROQ_MODEL)
+  form.set("response_format", "json")
+  form.set("temperature", "0")
+  let last = ""
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+      signal: AbortSignal.timeout(60_000),
+    })
+    const j = await res.json().catch(() => null)
+    if (res.ok) {
+      const text = String(j?.text ?? "").trim()
+      return text || "(inaudible)"
+    }
+    last = `Groq ${res.status}: ${j?.error?.message ?? "error"}`
+    if (![429, 500, 502, 503].includes(res.status)) break
+    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
+  }
+  throw new Error(last || "Groq sin respuesta")
+}
+
+export async function transcribe(audio: { base64: string; mime: string }): Promise<string> {
+  const groqKey = process.env.GROQ_API_KEY
+  if (groqKey) {
+    try {
+      return await transcribeGroq(audio, groqKey)
+    } catch (e) {
+      console.warn("[inbox] Groq falló, uso Gemini:", e instanceof Error ? e.message : e)
+    }
+  }
+  return transcribeGemini(audio)
+}
+
+// ── Respaldo: Gemini (audio en línea) ─────────────────────────────
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models"
 const GEMINI_MODELS = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview"]
   .filter((m, i, a): m is string => !!m && a.indexOf(m) === i)
 
-export async function transcribe(audio: { base64: string; mime: string }): Promise<string> {
+async function transcribeGemini(audio: { base64: string; mime: string }): Promise<string> {
   const key = process.env.GEMINI_API_KEY
-  if (!key) throw new Error("Falta GEMINI_API_KEY en el servidor")
+  if (!key) throw new Error("Falta GROQ_API_KEY o GEMINI_API_KEY en el servidor")
   let lastError = "sin respuesta"
   for (const model of GEMINI_MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {

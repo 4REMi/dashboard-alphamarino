@@ -89,7 +89,8 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
 - **Escuchar una nota de voz**: WhatsApp descifra el audio en el navegador y lo
   reproduce desde un `blob:`. `content/whatsapp-main.js` (mundo de la página)
   intercepta el siguiente `play()`, lo silencia, lee el blob y lo pausa. Se
-  transcribe con Gemini (`GEMINI_API_KEY`) y no se guarda.
+  transcribe con Groq (Whisper `whisper-large-v3-turbo`, `GROQ_API_KEY`; muy
+  rápido) y, si falta la llave o Groq falla, con Gemini (`GEMINI_API_KEY`). No se guarda.
 - **Fechas de WhatsApp**: «4/12/2026» es 4 de dic o 12 de abr según el idioma de
   WhatsApp (no el de Chrome). Se deduce de las fechas del chat: si algún día pasa
   de 12 queda claro; si no, la lectura que no cae en el futuro y está más cerca de
@@ -129,7 +130,7 @@ dijo, proyecto, responsable, fecha → Aprobar / Descartar / Aprobar todo).
   dispositivo; solo lee la página y da play a audios como lo haría una persona.
   Los términos de WhatsApp prohíben en general el acceso automatizado; lo más
   «robótico» es la revisión de historial, que va con pausas variables.
-- **Privacidad**: mensajes y audios pasan por el dashboard, Gemini (transcripción)
+- **Privacidad**: mensajes y audios pasan por el dashboard, Groq o Gemini (transcripción)
   y Claude (interpretación). Los audios no se guardan; lo generado sí (tareas,
   notas, citas en `whatsapp_items`).
 - Límites: 40 notas de voz sin transcribir / ~3 MB de audio y 800 mensajes /
@@ -172,7 +173,7 @@ políticas RLS de las tablas: solo admin/subadmin.
 - `app/api/extension/inbox/transcribe/route.ts` — transcribir una tanda (historial).
 - `lib/inbox/whatsapp.ts` — interpretación, tareas conocidas, seguro vs. dudoso,
   ejecución y `whatsapp_items`. `lib/inbox/chats.ts` — configuración, estado,
-  avisos y resumen diario. `lib/inbox/transcribe.ts` — Gemini. Sin `"use server"`.
+  avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq, con Gemini de respaldo. Sin `"use server"`.
 - `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
   — tarjeta del proyecto.
 - `supabase/migrations/134_*` (source del log) y `135_whatsapp_pilot.sql` (tablas).
