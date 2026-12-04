@@ -1551,7 +1551,7 @@ export const PHASE_STATUS_COLORS: Record<PhaseStatus, string> = {
 // AUTOMATIONS (Telegram bot + Vowen voice webhook review)
 // ============================================================
 
-export type AutomationSource = "telegram" | "vowen"
+export type AutomationSource = "telegram" | "vowen" | "whatsapp"
 export type AutomationStatus = "ok" | "partial" | "error"
 
 export interface AutomationLog {

@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 const SOURCE_LABELS: Record<AutomationLog["source"], string> = {
   telegram: "Telegram",
   vowen: "Vowen",
+  whatsapp: "WhatsApp (extensión)",
 }
 
 const STATUS_STYLES: Record<AutomationLog["status"], string> = {

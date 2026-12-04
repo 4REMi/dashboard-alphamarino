@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Alpha Marino — Guardar anuncios",
+  "name": "Alpha Marino — Anuncios y piloto de WhatsApp",
   "short_name": "AM Ads",
-  "version": "0.6.1",
-  "description": "Manda anuncios del Ads Manager y de la Biblioteca de anuncios de Meta a un board de Ad Lab.",
+  "version": "0.7.0",
+  "description": "Manda anuncios de Meta a Ad Lab y convierte los audios y mensajes de WhatsApp Web en tareas y notas de bitácora.",
   "action": {
     "default_popup": "popup/popup.html",
     "default_title": "Guardar anuncios en Ad Lab",
@@ -66,10 +66,31 @@
         "content/ad-library.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "content/whatsapp-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/whatsapp.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "host_permissions": [
     "https://graph.facebook.com/*",
-    "https://adsmanager-graph.facebook.com/*"
+    "https://adsmanager-graph.facebook.com/*",
+    "https://web.whatsapp.com/*"
   ]
 }

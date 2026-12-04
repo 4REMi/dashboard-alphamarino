@@ -2,7 +2,7 @@
 
 **Ruta:** extensión de navegador (`extension/` en la raíz del repo) → rutas `/api/extension/*` → boards de `/ad-lab/boards`
 **Para quién:** quien tenga el permiso `access_ad_lab` (admin y subadmin por defecto; empleados solo si se les activa)
-**Actualizado:** 2026-11-26
+**Actualizado:** 2026-12-04
 
 ## Qué es y para qué sirve
 
@@ -52,6 +52,10 @@ manda anuncios a un board de Ad Lab sin salir de Meta. Cubre dos lugares:
     Discovery/Apify), `source = "extension"`.
   - Si el anuncio ya estaba guardado, NO se duplica ni se sobreescribe: solo se
     agrega al board (y se copia la media si faltaba).
+
+**Piloto de WhatsApp (otra función de la misma extensión):** en
+`web.whatsapp.com` escucha notas de voz y lee chats y los convierte en tareas y
+notas de bitácora. Ver [piloto-whatsapp.md](./piloto-whatsapp.md).
 
 **Auditorías (otra función de la misma extensión):** con campañas marcadas en el
 Ads Manager aparece «Auditar N campañas», que las manda a Ad Lab → Auditorías.

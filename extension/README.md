@@ -1,4 +1,4 @@
-# Extensión de Chrome y Firefox — Guardar anuncios en Ad Lab
+# Extensión de Chrome y Firefox — Anuncios en Ad Lab y piloto de WhatsApp
 
 Manda anuncios del **Ads Manager** y de la **Biblioteca de anuncios** de Meta a
 un board de Ad Lab. Detalle de cómo funciona: `docs/agent-guides/extension-chrome.md`.
@@ -27,6 +27,12 @@ Deja `dist-extension/chrome` y `dist-extension/firefox`.
    Arriba debe aparecer tu nombre en verde.
 
 Necesitas el permiso de Ad Lab en el dashboard.
+
+## Piloto de WhatsApp Web
+
+Con la extensión instalada y conectada, abre `web.whatsapp.com` → botón
+**🤖 Piloto** abajo a la derecha → configura el chat (proyecto, modo y a quién van
+las tareas). Solo admin/subadmin. Detalle: `docs/agent-guides/piloto-whatsapp.md`.
 
 ## Instalar en Firefox (128 o más nuevo)
 

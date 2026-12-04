@@ -35,7 +35,17 @@ export class ExtensionError extends Error {
  * token ya fijado (así getMetaAdById, que exige sesión o contexto de
  * confianza, funciona) y solo si ese perfil tiene acceso a Ad Lab.
  */
-export async function withExtensionAuth<T>(req: Request, fn: (profileId: string) => Promise<T>): Promise<T> {
+// Quién puede usar cada parte de la extensión. Por default, Ad Lab (guardar
+// anuncios, auditorías). El piloto de WhatsApp crea tareas y notas de
+// cualquier proyecto activo, así que es solo para admin/subadmin.
+export type ExtensionAccess = "ad_lab" | "inbox"
+type AuthProfile = Pick<Profile, "role" | "permissions">
+const ACCESS: Record<ExtensionAccess, { allowed: (p: AuthProfile) => boolean; denied: string }> = {
+  ad_lab: { allowed: (p) => can(p, "access_ad_lab"), denied: "Tu usuario no tiene acceso a Ad Lab" },
+  inbox: { allowed: (p) => p.role === "admin" || p.role === "subadmin", denied: "El piloto de WhatsApp es solo para admin y subadmin" },
+}
+
+export async function withExtensionAuth<T>(req: Request, fn: (profileId: string) => Promise<T>, access: ExtensionAccess = "ad_lab"): Promise<T> {
   const header = req.headers.get("authorization") ?? ""
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
   if (!token) throw new ExtensionError("Falta la API key", 401)
@@ -51,9 +61,8 @@ export async function withExtensionAuth<T>(req: Request, fn: (profileId: string)
       .select("id, role, permissions")
       .eq("id", profileId)
       .maybeSingle()
-    if (!profile || !can(profile as Pick<Profile, "role" | "permissions">, "access_ad_lab")) {
-      throw new ExtensionError("Tu usuario no tiene acceso a Ad Lab", 403)
-    }
+    const rule = ACCESS[access]
+    if (!profile || !rule.allowed(profile as AuthProfile)) throw new ExtensionError(rule.denied, 403)
     return fn(profileId)
   })
 }
