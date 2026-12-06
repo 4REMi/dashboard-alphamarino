@@ -34,7 +34,7 @@ Con la extensión instalada y conectada, abre `web.whatsapp.com` → un chat →
 en la barra del piloto (arriba de la caja de escribir) → «¿Qué es este chat?»
 (cliente, prospecto, equipo, proveedor u otro) y su configuración; **📥 Bandeja**
 sobre la lista de chats. Solo
-admin/subadmin. Requiere las migraciones 134 a 138. Detalle:
+admin/subadmin. Requiere las migraciones 134 a 137 y 139. Detalle:
 `docs/agent-guides/piloto-whatsapp.md`.
 
 ## Instalar en Firefox (128 o más nuevo)

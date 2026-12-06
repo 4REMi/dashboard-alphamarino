@@ -47,8 +47,8 @@ const TASK_SELECT = `
   task_set_task:task_set_tasks(sop:sops(title, doc_url, video_url))
 `
 
-interface Caller { id: string; role: string | null; isManager: boolean; canManageTasks: boolean }
-async function getCaller(ctx: ToolCtx): Promise<Caller> {
+export interface Caller { id: string; role: string | null; isManager: boolean; canManageTasks: boolean }
+export async function getCaller(ctx: ToolCtx): Promise<Caller> {
   const id = ctx.http?.authInfo?.extra?.profileId
   if (typeof id !== "string") throw new Error("No se pudo identificar quién está llamando esta herramienta")
   const { data } = await db().from("profiles").select("role, permissions").eq("id", id).single()
@@ -92,14 +92,14 @@ const ambiguousList = (titulo: string, hits: TaskRow[]) =>
   (hits.length > 15 ? `\n… y ${hits.length - 15} más` : "")
 
 // Para escribir: una sola tarea, o error con la lista (nunca se edita "la primera").
-async function resolveOneTask(a: { titulo: string; proyecto?: string; tarea_id?: string }, caller: Caller): Promise<TaskRow> {
+export async function resolveOneTask(a: { titulo: string; proyecto?: string; tarea_id?: string }, caller: Caller): Promise<TaskRow> {
   const hits = await findVisibleTasks(a, caller)
   if (hits.length > 1) throw new Error(ambiguousList(a.titulo, hits))
   return hits[0]
 }
 
 // Persona por nombre (exacto antes que parcial); "yo" = quien llama.
-async function resolvePerson(name: string, callerId: string): Promise<{ id: string; full_name: string }> {
+export async function resolvePerson(name: string, callerId: string): Promise<{ id: string; full_name: string }> {
   const q = name.trim()
   if (/^(yo|m[ií]|a m[ií])$/i.test(q)) {
     const { data } = await db().from("profiles").select("id, full_name").eq("id", callerId).single()

@@ -186,6 +186,29 @@ export const NOTIFICATION_EVENTS = {
     label: "Resumen diario del piloto de WhatsApp",
     build: (data: { text: string }, _lang: NotificationLang) => { void _lang; return data.text },
   },
+  // WP Bridge (lib/bridge/core.ts): solo para role = 'admin'. Un plugin se
+  // registró, alguien fue rechazado o desactivaron el plugin en un sitio.
+  bridge_site_registered: {
+    label: "WP Bridge: sitio nuevo",
+    build: (data: { siteUrl: string; installedBy?: string; autoApproved: boolean }, lang: NotificationLang) =>
+      lang === "en"
+        ? `🔌 WP Bridge installed on ${data.siteUrl}${data.installedBy ? ` by ${data.installedBy}` : ""} — ${data.autoApproved ? "auto-approved for them" : "waiting for you in Dashboard → Bridge"}`
+        : `🔌 Instalaron el WP Bridge en ${data.siteUrl}${data.installedBy ? ` (${data.installedBy})` : ""} — ${data.autoApproved ? "se le autoaprobó" : "espera que abras la compuerta en Dashboard → Bridge"}`,
+  },
+  bridge_rejected: {
+    label: "WP Bridge: intentos rechazados",
+    build: (data: { siteUrl: string; count: number; who: string; pending: boolean }, lang: NotificationLang) =>
+      lang === "en"
+        ? `🚫 WP Bridge rejected ${data.count} call${data.count === 1 ? "" : "s"} on ${data.siteUrl} (${data.who})${data.pending ? " — the gate is still closed" : ""}`
+        : `🚫 El WP Bridge rechazó ${data.count} llamada${data.count === 1 ? "" : "s"} en ${data.siteUrl} (${data.who})${data.pending ? " — la compuerta sigue cerrada" : ""}`,
+  },
+  bridge_deactivated: {
+    label: "WP Bridge: plugin desactivado",
+    build: (data: { siteUrl: string; by?: string }, lang: NotificationLang) =>
+      lang === "en"
+        ? `⚠️ WP Bridge was deactivated on ${data.siteUrl}${data.by ? ` by ${data.by}` : ""}`
+        : `⚠️ Desactivaron el WP Bridge en ${data.siteUrl}${data.by ? ` (${data.by})` : ""}`,
+  },
 } as const
 
 export type NotificationEventKey = keyof typeof NOTIFICATION_EVENTS

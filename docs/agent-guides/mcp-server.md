@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-11-17
+**Actualizado:** 2026-12-04
 
 ## Qué es y para qué sirve
 
@@ -607,3 +607,56 @@ ser más específico.
 
 Regla para el modelo: las comparaciones válidas son dentro del mismo conjunto;
 las métricas en "muestra chica" no se usan para concluir.
+
+## Banco de SOPs — 2026-12-04
+
+`lib/mcp/sop-tools.ts`, registradas desde `registerMcpTools`. Antes el MCP solo
+podía ENLAZAR un SOP existente a una tarea plantilla (`ops_tarea_plantilla`,
+`ops_importar_plantilla`) y verlo en `ops_ver_plantillas`/`detalle_tarea`; crear,
+consultar y editar el banco solo se podía en `/sops`. Hoy un SOP sigue siendo una
+ficha (título, descripción, link a documento y/o video, categoría, tags,
+visibilidad); lo de pasos generados con IA es `docs/roadmap/sops.md`, sin construir.
+
+- `sops_listar(buscar?, categoria?)` — los SOPs que puedes ver, agrupados por
+  categoría; 🔒 = restringido.
+- `sop_detalle(sop)` — todo el SOP + dónde se usa (tareas plantilla por nombre y
+  cuántas tareas reales lo tienen asignado directo).
+- `sop_crear(titulo, url_documento?, url_video?, descripcion?, categoria?, tags?, visibilidad?)`
+  — exige al menos un link (el SOP gira alrededor de un procedimiento que ya
+  existe; no se redacta en el chat) y un título único (las plantillas lo enlazan
+  por título).
+- `sop_editar(sop, nuevo_titulo?, …)` — solo cambia lo que se manda; `""` o
+  `"ninguno"` quita un link/categoría; no deja el SOP sin ningún link.
+- `sop_borrar(sop, confirmar)` — sin `confirmar` dice qué tareas plantilla y
+  reales se quedarían sin SOP (la FK es `ON DELETE SET NULL`).
+- `sop_asignar(titulo, proyecto?, tarea_id?, sop)` — SOP propio de una tarea real
+  (gana sobre el heredado de la plantilla); `"ninguno"` lo quita. Para plantillas:
+  `ops_tarea_plantilla`.
+- `sop_solicitudes(accion: ver | pedir | atender | descartar, …)` — `ver` lista
+  (default pendientes) con número e id; `pedir` crea una solicitud para una tarea
+  real con nota y encargado; `atender` cierra con un SOP existente y se lo pone a
+  la tarea (plantilla o real) de la solicitud; `descartar` la cierra sin SOP.
+
+Quién puede qué (igual que el dashboard):
+- Ver: SOP público → todos; restringido → admin/subadmin o su autor (RLS `sops_select`).
+- Crear: admin/subadmin (el botón de `/sops` solo les sale a ellos).
+- Editar/borrar: admin/subadmin o el autor (`canEdit` de `sops-client` + RLS).
+- Asignar a tarea real: admin/subadmin (`assignSopToTask`). A tarea plantilla: admin.
+- Solicitudes: ver → admin/subadmin todas, los demás las que pidieron o les
+  asignaron; pedir → permiso `request_sops`; atender/descartar → admin/subadmin o
+  el encargado, y atender además pide el rol para poner el SOP en la tarea.
+
+Nota de implementación: las acciones de `lib/actions/sops.ts` usan el cliente con
+sesión y dependen de la RLS para los permisos, y el MCP no tiene sesión. Por eso
+estas tools usan el cliente admin y repiten en código las mismas reglas de arriba
+(en vez de llamar las acciones). Si cambian las reglas de `/sops` o la RLS de
+`sops`/`sop_requests`, cambia también `sop-tools.ts`. Reusan `getCaller`,
+`resolveOneTask` y `resolvePerson` de `task-tools.ts` (misma visibilidad de
+tareas que `detalle_tarea`).
+
+## WP Bridge (solo admin, solo lectura) — 2026-12-04
+`bridge_estado` (sitios, estado de la compuerta, quién tiene acceso) y
+`bridge_bitacora` (cambios, rechazos, activaciones; filtros sitio, persona,
+solo_rechazos, dias). Solo role = 'admin'. No hay herramienta para abrir o
+cerrar la compuerta: una IA no debe poder darse acceso a sí misma; eso se hace
+en /bridge. Detalle en [wp-bridge.md](./wp-bridge.md).

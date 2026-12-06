@@ -2,7 +2,7 @@
 // prospecto, equipo, proveedor u otro, y lo de cada tipo), su estado (pasos
 // por aprobar, tareas terminadas sin avisar al cliente, ficha de ventas) y
 // actividad en el dashboard, más el resumen diario por Telegram. Tablas
-// whatsapp_chats / whatsapp_items (migraciones 135-138). Ver
+// whatsapp_chats / whatsapp_items (migraciones 135-137 y 139). Ver
 // docs/agent-guides/piloto-whatsapp.md.
 //
 // SIN "use server": usa el cliente admin. Lo llaman las rutas

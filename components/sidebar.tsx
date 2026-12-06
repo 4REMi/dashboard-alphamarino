@@ -35,6 +35,7 @@ import {
   ScanSearch,
   ClipboardCheck,
   Bot,
+  Plug,
   FileSignature,
 } from "lucide-react"
 import { useState } from "react"
@@ -113,6 +114,7 @@ export function Sidebar({ profile, logoUrl, myPendingTaskCount = 0, mobileOpen =
     },
     { href: "/my-lab", icon: Lightbulb, label: "Ops. Canva" },
     { href: "/actividad-ia", icon: Bot, label: "Actividad de IA", adminOnly: true },
+    { href: "/bridge", icon: Plug, label: "WP Bridge", adminOnly: true },
     { href: "/settings", icon: Settings, label: t("settings"), adminOnly: true },
   ]
 

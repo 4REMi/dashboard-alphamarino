@@ -1,4 +1,4 @@
--- 138_whatsapp_chat_kinds.sql
+-- 139_whatsapp_chat_kinds.sql
 -- Piloto de WhatsApp v0.11: cada chat tiene un TIPO (qué es para el negocio) y
 -- el tipo decide qué hace el piloto:
 --   cliente   → proyecto: tareas, bitácora, avisos al cliente (lo de antes)

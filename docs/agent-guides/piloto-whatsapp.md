@@ -37,7 +37,7 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
 
 ## Conceptos y vocabulario clave
 
-- **Tipo de chat** (`whatsapp_chats.kind`, migración 138): qué es el chat para el
+- **Tipo de chat** (`whatsapp_chats.kind`, migración 139): qué es el chat para el
   negocio. Los chats configurados antes de v0.11 quedaron como cliente.
   - 🟢 **Cliente**: proyecto, tareas, bitácora, avisos al cliente (todo lo de abajo).
   - 🟡 **Prospecto**: ventas (ver «Ficha de ventas»). Sin proyecto ni bitácora.
@@ -51,7 +51,7 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   (`customers`; si está como Prospect → prospecto) y leads abiertos del hub de
   cotizaciones (entonces lo liga al lead); si no hay, la IA lee los últimos 15
   mensajes (Claude Haiku, `WA_CLASSIFY_MODEL` para cambiarlo). Es solo sugerencia.
-- **Ficha de ventas** (prospectos, migración 138): etapa (`nuevo`, `conversando`,
+- **Ficha de ventas** (prospectos, migración 139): etapa (`nuevo`, `conversando`,
   `propuesta`, `negociacion`, `ganado`, `perdido`), negocio, qué necesita,
   presupuesto, origen (campaña GHL, recomendación, orgánico…), siguiente paso y
   fecha de seguimiento (`follow_up_at`). Pasos de la IA solo para prospectos:
@@ -277,4 +277,4 @@ políticas RLS de las tablas: solo admin/subadmin.
 - `supabase/migrations/134_*` (source del log), `135_whatsapp_pilot.sql` (tablas) y
   `136_whatsapp_client_context.sql` (contexto del cliente) y
   `137_whatsapp_messages.sql` (mensajes usados, `run_id`, autopiloto apagado) y
-  `138_whatsapp_chat_kinds.sql` (tipo, ficha de ventas, actividad, pasos nuevos).
+  `139_whatsapp_chat_kinds.sql` (tipo, ficha de ventas, actividad, pasos nuevos).
