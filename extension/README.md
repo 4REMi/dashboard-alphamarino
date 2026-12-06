@@ -70,6 +70,10 @@ no cambiarlo, o Firefox la trata como otra extensión.
 
 ## Actualizar
 
+La extensión tiene un ID fijo (`key` en `manifest.json`), así que la conexión
+(URL, API key y permiso) se conserva entre versiones aunque cargues la nueva
+desde otra carpeta. No borres `key` del manifest.
+
 Después de un `git pull`: `pnpm ext:build`; en Chrome pulsa ↻ en la tarjeta de
 la extensión (`chrome://extensions`), en Firefox vuelve a cargarla; y recarga
 las pestañas de Facebook.

@@ -16,10 +16,18 @@ const GECKO_ID = "guardar-anuncios@alphamarino.dashboard"
 rmSync(OUT, { recursive: true, force: true })
 const manifest = JSON.parse(readFileSync(join(SRC, "manifest.json"), "utf8"))
 
+// "key" fija el ID de la extensión en Chrome cuando se instala descomprimida
+// (así la conexión con el dashboard sobrevive a cada versión nueva, se cargue
+// de la carpeta que sea). Firefox no lo usa y la Chrome Web Store lo rechaza:
+// se quita para Firefox y en el paquete de la tienda.
+const { key: _key, ...noKey } = manifest
+void _key
+
 const targets = {
   chrome: manifest,
+  "chrome-store": noKey,
   firefox: {
-    ...manifest,
+    ...noKey,
     background: { scripts: [manifest.background.service_worker] },
     browser_specific_settings: {
       gecko: {

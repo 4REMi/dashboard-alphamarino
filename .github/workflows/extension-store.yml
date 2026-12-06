@@ -49,7 +49,7 @@ jobs:
         if: steps.check.outputs.go == 'true'
         run: |
           node scripts/build-extension.mjs
-          cd dist-extension/chrome && zip -qr ../../extension-chrome.zip .
+          cd dist-extension/chrome-store && zip -qr ../../extension-chrome.zip .
       - name: Subir y publicar
         if: steps.check.outputs.go == 'true'
         run: npx --yes chrome-webstore-upload-cli@3 --source extension-chrome.zip

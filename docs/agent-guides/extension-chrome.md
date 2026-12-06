@@ -79,6 +79,17 @@ complemento temporal (se borra al cerrar el navegador).
 (perfil → tarjeta «API keys de IA (MCP)») → «Guardar y probar». Chrome pide
 permiso sobre el dominio del dashboard: hay que aceptarlo.
 
+**ID fijo (la conexión no se pierde al actualizar):** `manifest.json` trae `key`
+(llave pública), así que Chrome le da siempre el mismo ID
+(`jpipmbeeeoeggffmbbblhdpgkhlfohoe`) aunque se cargue de otra carpeta. La URL, la
+API key y el permiso del dominio viven en `chrome.storage` / permisos de ESE ID:
+con el ID fijo sobreviven a cada versión. Para actualizar: descomprimir la
+versión nueva (en cualquier carpeta) → en `chrome://extensions` quitar la vieja y
+«Cargar descomprimida» la nueva, o reemplazar la carpeta y dar ↻. No cambiar ni
+borrar `key`: cambiaría el ID y habría que conectar otra vez. `pnpm ext:build`
+la quita para Firefox y para el paquete de la Chrome Web Store
+(`dist-extension/chrome-store`), que la rechaza.
+
 **Actualizaciones automáticas (Chrome Web Store, no listada):** instalada como
 «descomprimida», cada versión nueva obliga a reemplazar la carpeta. Publicada en
 la Chrome Web Store como **no listada** (no aparece en búsquedas; solo con el
