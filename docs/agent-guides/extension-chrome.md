@@ -2,7 +2,7 @@
 
 **Ruta:** extensión de navegador (`extension/` en la raíz del repo) → rutas `/api/extension/*` → boards de `/ad-lab/boards`
 **Para quién:** quien tenga el permiso `access_ad_lab` (admin y subadmin por defecto; empleados solo si se les activa)
-**Actualizado:** 2026-12-04
+**Actualizado:** 2026-12-06
 
 ## Qué es y para qué sirve
 
@@ -79,6 +79,21 @@ complemento temporal (se borra al cerrar el navegador).
 (perfil → tarjeta «API keys de IA (MCP)») → «Guardar y probar». Chrome pide
 permiso sobre el dominio del dashboard: hay que aceptarlo.
 
+**Actualizaciones automáticas (Chrome Web Store, no listada):** instalada como
+«descomprimida», cada versión nueva obliga a reemplazar la carpeta. Publicada en
+la Chrome Web Store como **no listada** (no aparece en búsquedas; solo con el
+link), Chrome la actualiza sola. `.github/workflows/extension-store.yml` la sube
+cada vez que llega a `main` un cambio de `version` en `extension/manifest.json`
+(o a mano con «Run workflow»), usando `chrome-webstore-upload-cli`. Necesita los
+secretos de GitHub `CWS_EXTENSION_ID`, `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`,
+`CWS_REFRESH_TOKEN` (y `CWS_PUBLISHER_ID` si la API lo pide); sin ellos el job se
+salta. La primera subida y la ficha de la tienda (descripción, política de
+privacidad, justificación de permisos) se hacen a mano en el panel de
+desarrollador; cada versión pasa por la revisión de Google (horas o días).
+Mientras tanto, la barra del piloto de WhatsApp muestra «⬆ vX» cuando la versión
+del repo (`extVersion` en GET `/api/extension/inbox`) es más nueva que la
+instalada.
+
 **Desde Ads Manager:** con la cuenta abierta en esa pestaña, ir a «Anuncios» → marcar las casillas de los anuncios
 (o abrir uno para editarlo) → aparece abajo a la derecha «Enviar N anuncios a un
 board» → elegir o crear el board. También desde el popup («Enviar N al board»)
@@ -120,6 +135,7 @@ sea válida. Lo guardado queda con `created_by`/`added_by` de esa persona.
 ## Dónde vive esto en el código
 
 - `scripts/build-extension.mjs` — genera las versiones Chrome/Firefox.
+- `.github/workflows/extension-store.yml` — publica en la Chrome Web Store.
 - `extension/` — la extensión (manifest; `background.js` hace todas las
   llamadas al dashboard y a la Graph API con la sesión; `content/` scripts por
   sitio, `token-main.js` en el mundo de la página; `popup/`).

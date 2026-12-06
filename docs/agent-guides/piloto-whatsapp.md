@@ -1,15 +1,18 @@
 # Piloto de WhatsApp (extensión de Chrome) — Guía para agentes
 
-**Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora y tarjeta «Chats de WhatsApp» del proyecto
+**Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora, tarjeta «Chats de WhatsApp» del proyecto y hub de cotizaciones (`/cotizaciones`)
 **Para quién:** admin y subadmin
-**Actualizado:** 2026-12-04
+**Actualizado:** 2026-12-06
 
 ## Qué es y para qué sirve
 
 Gran parte del día se va en escuchar audios y leer chats de clientes, muchos en
 el WhatsApp personal del dueño, lo que lo vuelve cuello de botella. El piloto,
 dentro de WhatsApp Web, **escucha las notas de voz y lee los mensajes** de un chat
-o grupo y cierra el ciclo completo:
+o grupo y cierra el ciclo completo. El número de WhatsApp del negocio no solo
+atiende clientes: también prospectos, el equipo y proveedores. Por eso cada chat
+tiene un **tipo** (v0.11) y el tipo decide qué hace el piloto; la **📥 Bandeja**
+junta lo que te toca en todo el número. Ciclo de un cliente:
 
 1. **Llega el mensaje** → la barra del piloto (arriba de la caja de escribir)
    dice «N nuevos» y se procesa con un clic, o se eligen a mano los mensajes.
@@ -24,11 +27,54 @@ o grupo y cierra el ciclo completo:
 5. **Red de seguridad**: resumen diario por Telegram de lo que hizo, lo que espera
    aprobación y lo terminado sin avisar.
 
+Con un **prospecto** el ciclo es de ventas: el piloto mantiene su ficha (etapa,
+qué necesita, siguiente paso y fecha de seguimiento) y, cuando pide precio o
+propuesta, lo manda al **hub de cotizaciones** para que no se olvide (muchos
+prospectos no vienen de campañas y no están en el pipeline de GHL).
+
 También puede **revisar el historial** de una conversación ya empezada (últimos N
 días) y sacar bitácora y/o tareas de lo que ya pasó.
 
 ## Conceptos y vocabulario clave
 
+- **Tipo de chat** (`whatsapp_chats.kind`, migración 138): qué es el chat para el
+  negocio. Los chats configurados antes de v0.11 quedaron como cliente.
+  - 🟢 **Cliente**: proyecto, tareas, bitácora, avisos al cliente (todo lo de abajo).
+  - 🟡 **Prospecto**: ventas (ver «Ficha de ventas»). Sin proyecto ni bitácora.
+  - 🔵 **Equipo**: tareas internas; sin avisos al cliente.
+  - 🟣 **Proveedor**: encargos (tareas con fecha); sin avisos al cliente.
+  - ⚪ **Otro**: personal o nada del negocio; el piloto no lo procesa.
+  La IA recibe reglas distintas por tipo (`kindRules` en `lib/inbox/whatsapp.ts`).
+- **Sugerencia de tipo**: un chat sin configurar muestra «¿Qué es este chat?» con
+  los 5 tipos y uno resaltado. `suggestKind` (`lib/inbox/board.ts`) busca primero
+  coincidencias claras del nombre del chat con el equipo, proyectos, clientes
+  (`customers`; si está como Prospect → prospecto) y leads abiertos del hub de
+  cotizaciones (entonces lo liga al lead); si no hay, la IA lee los últimos 15
+  mensajes (Claude Haiku, `WA_CLASSIFY_MODEL` para cambiarlo). Es solo sugerencia.
+- **Ficha de ventas** (prospectos, migración 138): etapa (`nuevo`, `conversando`,
+  `propuesta`, `negociacion`, `ganado`, `perdido`), negocio, qué necesita,
+  presupuesto, origen (campaña GHL, recomendación, orgánico…), siguiente paso y
+  fecha de seguimiento (`follow_up_at`). Pasos de la IA solo para prospectos:
+  - `prospecto`: cambia la ficha; casi siempre propone siguiente paso + fecha.
+  - `propuesta`: crea un lead en `quote_leads` con `source = 'whatsapp'` y
+    estado `nuevo` (aparece en el hub de cotizaciones) y lo liga al chat
+    (`quote_lead_id`); si ya tenía uno abierto, agrega lo nuevo a sus notas.
+  - `tarea`: algo interno concreto (preparar demo); sin responsable → quien procesa.
+  Lo que pasa después con la propuesta (enviada, ganada, perdida) se lee del lead:
+  la barra muestra «📄 Propuesta por hacer / lista sin enviar / enviada». Lead
+  ganado o perdido cierra la ficha. «🎉 Ganado → convertir en cliente» cierra la
+  ficha como ganada y cambia el chat a cliente para elegirle proyecto.
+- **Actividad** (`last_in_at` / `last_out_at`): con un chat configurado abierto, la
+  extensión manda cada pocos segundos cuándo fue el último mensaje del contacto y
+  el último mío (solo si cambió). La bandeja la usa para «esperan tu respuesta» y
+  «se enfrían». Solo se sabe de chats que se abren en WhatsApp Web.
+- **Bandeja** (`getBoard`, botón 📥 abajo de la lista de chats): 📅 seguimientos
+  de hoy o vencidos, 💬 esperan tu respuesta (el contacto escribió después que tú,
+  más los chats configurados con mensajes sin leer), 📄 propuestas pendientes en
+  el hub, 🧊 prospectos sin movimiento en 5 días y sin seguimiento, ⏳ por aprobar
+  o avisar, 🆕 chats sin clasificar con mensajes sin leer. Clic = abre el chat
+  (por nombre en la lista; si no se ve, lo escribe en el buscador). El número del
+  botón suma hoy + esperan + propuestas + sin clasificar.
 - **Chat configurado** (`whatsapp_chats`, migración 135): se identifica por el
   **jid** de WhatsApp cuando la página lo expone (formato viejo: 2ª parte del
   `data-id`, `…@c.us` individual, `…@g.us` grupo). La versión de WhatsApp Web de
@@ -128,9 +174,18 @@ dar ↻ en `chrome://extensions`; luego recargar WhatsApp Web.
 hoja que se abre encima de ella. Ya no hay botón flotante, panel lateral ni 🤖
 junto a cada nota de voz.
 
-**Configurar un chat:** abrirlo → **Configurar este chat** en la barra →
-proyecto, modo, responsable por default, contexto del cliente, Autopiloto →
-Guardar. Después, **⚙️** en la barra.
+**Configurar un chat:** abrirlo → en la barra «¿Qué es este chat?» elegir el tipo
+(la sugerencia viene resaltada; **Otro** guarda directo) → completar: cliente =
+proyecto, modo, responsable, contexto, Autopiloto; prospecto = etapa, negocio,
+origen, qué necesita, presupuesto, siguiente paso, fecha (Mañana / En 3 días /
+En 1 semana), contexto; equipo / proveedor = proyecto opcional, modo,
+responsable, contexto → Guardar. Después: el chip del tipo o **⚙️** en la barra.
+
+**Barra de un prospecto:** «🟡 etapa», «📅 seguimiento» (amarillo si es hoy,
+vencido o no hay), «📄 estado de la propuesta» (abre el hub) y lo de siempre.
+
+**Bandeja:** **📥 Bandeja** abajo a la izquierda (sobre la lista de chats) → ↻
+para actualizar; se refresca sola cada 2 minutos.
 
 **Procesar:** **Procesar** (los nuevos; si son más de 15, los últimos 15).
 **Elegir mensajes** → casillas junto a los mensajes no usados (Shift+clic marca
@@ -144,7 +199,12 @@ Copiar). Lo que queda pendiente sigue en el chip **⏳ N por aprobar**; los avis
 al cliente en **📣 N por avisar**. Con Autopiloto la barra muestra el chip
 «Autopiloto».
 
-**En la lista de chats:** 🤖 = chat configurado; 🤖• = además tiene mensajes sin leer.
+**En la lista de chats:** el punto del tipo (🟢 🟡 🔵 🟣; los «otro» sin marca), con
+• si tiene mensajes sin leer; «?» = mensajes sin leer en un chat sin clasificar.
+
+**Versión nueva:** si la del repo es más nueva que la instalada, la barra y la
+bandeja muestran «⬆ vX». Con la extensión publicada en la Chrome Web Store se
+actualiza sola (ver [extension-chrome.md](./extension-chrome.md)).
 
 ## Reglas y restricciones
 
@@ -181,7 +241,10 @@ al cliente en **📣 N por avisar**. Con Autopiloto la barra muestra el chip
 - Registro: cada procesamiento en `automation_logs` con `source = 'whatsapp'`
   (migración 134). Resumen diario: dentro del cron de `/api/cron/check-cycles`
   (14:00 UTC = 8:00 CDMX), evento `whatsapp_digest`, a quien procesó cada paso;
-  no se manda si no hay nada.
+  también los seguimientos de prospectos de hoy y los prospectos que esperan
+  respuesta hace más de un día (a quien configuró el chat). No se manda si no hay nada.
+- Las propuestas que manda el piloto entran al hub como cualquier lead (estado
+  `nuevo`); generarlas y enviarlas sigue siendo en `/cotizaciones`.
 
 ## Quién puede ver/hacer qué
 
@@ -193,9 +256,9 @@ políticas RLS de las tablas: solo admin/subadmin.
 
 ## Dónde vive esto en el código
 
-- `extension/content/whatsapp.js` — barra y hoja, configuración, lectura de
-  mensajes, selección, marcas 🤖✓ y transcripciones, marcas en la lista,
-  historial, aprobar, avisos. La barra se ancla a `#main footer`.
+- `extension/content/whatsapp.js` — barra y hoja, «¿Qué es este chat?»,
+  configuración por tipo, lectura de mensajes, selección, marcas 🤖✓ y
+  transcripciones, marcas en la lista, actividad, bandeja, historial, aprobar, avisos. La barra se ancla a `#main footer`.
 - `extension/content/whatsapp-main.js` — captura del audio (mundo de la página).
 - `app/api/extension/inbox/route.ts` — GET opciones (proyectos, equipo, chats) / POST procesar.
 - `app/api/extension/inbox/chat/route.ts` — GET estado de un chat (config, pendientes,
@@ -203,11 +266,15 @@ políticas RLS de las tablas: solo admin/subadmin.
 - `app/api/extension/inbox/commit/route.ts` — aprobar (editado) o descartar un paso.
 - `app/api/extension/inbox/notice/route.ts` — redactar / cerrar el aviso al cliente.
 - `app/api/extension/inbox/transcribe/route.ts` — transcribir una tanda (historial).
+- `app/api/extension/inbox/suggest/route.ts` — sugerir el tipo de un chat nuevo.
+- `app/api/extension/inbox/board/route.ts` — la bandeja.
+- `lib/inbox/board.ts` — `suggestKind` y `getBoard`.
 - `lib/inbox/whatsapp.ts` — interpretación, tareas conocidas, seguro vs. dudoso,
-  ejecución y `whatsapp_items`. `lib/inbox/chats.ts` — configuración, estado,
-  avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq, con Gemini de respaldo. Sin `"use server"`.
+  ejecución y `whatsapp_items`. `lib/inbox/chats.ts` — configuración (tipo y ficha
+  de ventas), estado, `applySales`, `sendToQuotes`, actividad, avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq, con Gemini de respaldo. Sin `"use server"`.
 - `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
   — tarjeta del proyecto.
 - `supabase/migrations/134_*` (source del log), `135_whatsapp_pilot.sql` (tablas) y
   `136_whatsapp_client_context.sql` (contexto del cliente) y
-  `137_whatsapp_messages.sql` (mensajes usados, `run_id`, autopiloto apagado).
+  `137_whatsapp_messages.sql` (mensajes usados, `run_id`, autopiloto apagado) y
+  `138_whatsapp_chat_kinds.sql` (tipo, ficha de ventas, actividad, pasos nuevos).

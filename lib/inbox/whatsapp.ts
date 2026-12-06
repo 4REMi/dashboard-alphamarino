@@ -3,7 +3,9 @@
 // notas de voz), decide los siguientes pasos según la configuración del chat
 // (whatsapp_chats) y crea lo seguro; lo dudoso queda en whatsapp_items para
 // aprobarlo. Conoce las tareas del proyecto para no duplicarlas: puede
-// agregarles lo nuevo o marcarlas como hechas. Ver
+// agregarles lo nuevo o marcarlas como hechas. Lo que propone depende del
+// TIPO del chat: cliente (proyecto), prospecto (ficha de ventas y propuesta al
+// hub de cotizaciones), equipo, proveedor; los de tipo «otro» se ignoran. Ver
 // docs/agent-guides/piloto-whatsapp.md.
 //
 // SIN "use server" a propósito: usa el cliente admin y APIs de pago. Solo lo
@@ -18,12 +20,28 @@ import { getProjectContext, contextBlock } from "@/lib/project-context"
 import { findByName } from "@/lib/telegram-bot/match"
 import { ExtensionError } from "@/lib/ad-lab/extension"
 import { transcribe, MAX_AUDIO_B64 } from "@/lib/inbox/transcribe"
-import { requireChat, listChats, type ChatConfig, type InboxMode } from "@/lib/inbox/chats"
+import manifest from "@/extension/manifest.json"
+import { requireChat, listChats, applySales, sendToQuotes, STAGES, KIND_NAME, type ChatConfig, type InboxMode, type ChatKind } from "@/lib/inbox/chats"
 
 // ── Tipos que viajan entre la extensión y el servidor ─────────────
 
-export type StepKind = "tarea" | "nota_proyecto" | "actualizar_tarea" | "completar_tarea"
-const KINDS: StepKind[] = ["tarea", "nota_proyecto", "actualizar_tarea", "completar_tarea"]
+export type StepKind = "tarea" | "nota_proyecto" | "actualizar_tarea" | "completar_tarea" | "prospecto" | "propuesta"
+const KINDS: StepKind[] = ["tarea", "nota_proyecto", "actualizar_tarea", "completar_tarea", "prospecto", "propuesta"]
+
+// Ventas: 'prospecto' cambia la ficha (etapa, datos, siguiente paso y fecha);
+// 'propuesta' lo manda al hub de cotizaciones.
+export interface VentasData {
+  etapa: string | null
+  nombre: string | null
+  empresa: string | null
+  giro: string | null
+  negocio: string | null
+  necesidad: string | null
+  presupuesto: string | null
+  siguientePaso: string | null
+  fechaSeguimiento: string | null
+}
+const VENTAS_FIELDS = ["etapa", "nombre", "empresa", "giro", "negocio", "necesidad", "presupuesto", "siguientePaso", "fechaSeguimiento"] as const
 
 export interface InboxMessage {
   id: string
@@ -59,6 +77,7 @@ export interface InboxItem {
   fecha: string | null       // tarea: fecha límite · nota: cuándo pasó (event_date)
   taskId: string | null      // actualizar / completar: tarea existente
   taskTitle: string | null
+  ventas?: VentasData | null // solo prospecto / propuesta
   duda: string | null
 }
 
@@ -137,6 +156,7 @@ export function parseItem(raw: unknown): InboxItem {
     fecha: DATE_RE.test(str(it.fecha, 10)) ? str(it.fecha, 10) : null,
     taskId: uuidOrNull(it.taskId),
     taskTitle: str(it.taskTitle, 300) || null,
+    ventas: tipo === "prospecto" || tipo === "propuesta" ? parseVentas(it.ventas) : null,
     duda: null,
   }
   if (tipo === "tarea" && !item.titulo) throw new ExtensionError("Una tarea no tiene título")
@@ -144,6 +164,14 @@ export function parseItem(raw: unknown): InboxItem {
   if ((tipo === "actualizar_tarea" || tipo === "completar_tarea") && !item.taskId) throw new ExtensionError("Falta la tarea a actualizar")
   if (tipo === "actualizar_tarea" && !item.descripcion) throw new ExtensionError("Falta qué agregarle a la tarea")
   return item
+}
+
+function parseVentas(raw: unknown): VentasData {
+  const v = (raw ?? {}) as Record<string, unknown>
+  const out = Object.fromEntries(VENTAS_FIELDS.map((k) => [k, str(v[k], 500).trim() || null])) as unknown as VentasData
+  if (out.etapa && !STAGES.some((s) => s.key === out.etapa)) out.etapa = null
+  if (out.fechaSeguimiento && !DATE_RE.test(out.fechaSeguimiento)) out.fechaSeguimiento = null
+  return out
 }
 
 // ── Datos para los selectores de la extensión ─────────────────────
@@ -161,6 +189,9 @@ export async function getInboxOptions(profileId: string) {
     projects: (projects ?? []).map((p) => ({ id: p.id as string, name: p.name as string })),
     people: (people ?? []).filter((p) => p.full_name).map((p) => ({ id: p.id as string, name: p.full_name as string })),
     chats,
+    stages: STAGES,
+    // Versión publicada de la extensión (la del repo): la extensión avisa si la suya es más vieja.
+    extVersion: manifest.version,
   }
 }
 
@@ -197,6 +228,15 @@ interface RawStep {
   descripcion?: string
   cita?: string
   tarea_ref?: string
+  etapa?: string
+  nombre?: string
+  empresa?: string
+  giro?: string
+  negocio?: string
+  necesidad?: string
+  presupuesto?: string
+  siguiente_paso?: string
+  fecha_seguimiento?: string
   proyecto?: string
   asignado?: string
   fecha?: string
@@ -220,13 +260,22 @@ const STEPS_TOOL: Anthropic.Tool = {
           properties: {
             tipo: {
               type: "string",
-              enum: ["tarea", "actualizar_tarea", "completar_tarea", "nota_proyecto"],
-              description: "'tarea' = algo NUEVO que alguien del equipo tiene que hacer y que no está en la lista de tareas. 'actualizar_tarea' = el chat trae información nueva sobre una tarea que YA existe en la lista (cambios, detalles, el cliente insiste o pregunta): úsalo en vez de duplicarla. 'completar_tarea' = el chat dice claramente que una tarea abierta de la lista ya quedó. 'nota_proyecto' = información que el equipo debe conocer (decisión, acuerdo, cambio, dato del cliente), no un pendiente.",
+              enum: ["tarea", "actualizar_tarea", "completar_tarea", "nota_proyecto", "prospecto", "propuesta"],
+              description: "Solo los tipos que permiten las instrucciones de este chat. 'prospecto' / 'propuesta' = solo en chats de PROSPECTO (ver sus reglas). 'tarea' = algo NUEVO que alguien del equipo tiene que hacer y que no está en la lista de tareas. 'actualizar_tarea' = el chat trae información nueva sobre una tarea que YA existe en la lista (cambios, detalles, el cliente insiste o pregunta): úsalo en vez de duplicarla. 'completar_tarea' = el chat dice claramente que una tarea abierta de la lista ya quedó. 'nota_proyecto' = información que el equipo debe conocer (decisión, acuerdo, cambio, dato del cliente), no un pendiente.",
             },
             tarea_ref: { type: "string", description: "Solo actualizar_tarea / completar_tarea: la referencia de la lista (ej. 'T3')." },
             titulo: { type: "string", description: "Solo tarea: verbo + objeto, máx. ~70 caracteres." },
             descripcion: { type: "string", description: "Tarea: contexto para quien la haga (qué pidió, para qué, datos concretos: links, nombres, cantidades) y pasos numerados si tiene varias partes. actualizar_tarea: SOLO lo nuevo que hay que agregarle. Nota: el cuerpo de la nota. Solo hechos del chat; no inventes." },
             cita: { type: "string", description: "Tarea / actualizar_tarea: lo que dijo el contacto, TEXTUAL (copiado del mensaje o de la transcripción), con quién y cuándo, ej. 'Calixto (10:31): quiero que el banner diga…'. Varias citas en líneas separadas. Sirve para que quien haga la tarea no tenga que preguntar qué se dijo exactamente." },
+            etapa: { type: "string", enum: STAGES.map((x) => x.key), description: "Solo prospecto: la etapa del embudo si cambió con estos mensajes." },
+            negocio: { type: "string", description: "Prospecto: qué negocio tiene (giro, nombre de la marca) si lo dijo." },
+            necesidad: { type: "string", description: "Prospecto / propuesta: qué necesita o qué problema quiere resolver, en sus términos concretos." },
+            presupuesto: { type: "string", description: "Prospecto / propuesta: presupuesto o inversión que mencionó, tal cual. Vacío si no lo dijo." },
+            siguiente_paso: { type: "string", description: "Prospecto: la siguiente acción concreta para avanzar la venta (quién hace qué), ej. 'Mandarle 2 ejemplos de tiendas' o 'Esperar su respuesta a la propuesta'." },
+            fecha_seguimiento: { type: "string", description: "Prospecto: YYYY-MM-DD en que hay que volver a escribirle o revisar si contestó. Si la conversación sigue abierta, SIEMPRE pon una (lo que dijo, o 2-3 días hábiles)." },
+            nombre: { type: "string", description: "Propuesta: nombre de la persona." },
+            empresa: { type: "string", description: "Propuesta: nombre del negocio o empresa." },
+            giro: { type: "string", description: "Propuesta: industria o giro." },
             proyecto: { type: "string", description: "Solo si los mensajes hablan explícitamente de OTRO proyecto distinto al del chat: su nombre tal cual. Si no, vacío." },
             asignado: { type: "string", description: "Solo tarea: persona del equipo si se menciona explícitamente o si alguien del equipo se comprometió a hacerla en el chat. Vacío si no." },
             fecha: { type: "string", description: "Tarea: fecha límite YYYY-MM-DD si el chat la dice o se deduce sin dudas ('para el viernes'). Nota: el día en que pasó lo que registra (YYYY-MM-DD)." },
@@ -247,9 +296,30 @@ const MODE_RULES: Record<InboxMode, string> = {
   tareas: "Modo: TAREAS. Solo 'tarea', 'actualizar_tarea' o 'completar_tarea'; no propongas notas de bitácora.",
 }
 const ALLOWED: Record<InboxMode, StepKind[]> = {
-  auto: KINDS,
+  auto: ["tarea", "nota_proyecto", "actualizar_tarea", "completar_tarea"],
   bitacora: ["nota_proyecto"],
   tareas: ["tarea", "actualizar_tarea", "completar_tarea"],
+}
+const PROSPECT_KINDS: StepKind[] = ["prospecto", "propuesta", "tarea"]
+const allowedFor = (kind: ChatKind, mode: InboxMode) => (kind === "prospecto" ? PROSPECT_KINDS : ALLOWED[mode])
+
+// Reglas según el tipo de chat (qué es para el negocio).
+function kindRules(chat: ChatConfig, mode: InboxMode, leadLabel: string | null): string {
+  if (chat.kind === "equipo") return `Es un chat INTERNO del equipo (no es un cliente). ${MODE_RULES[mode]} No hay cliente al que avisar: la respuesta_sugerida es para el compañero.`
+  if (chat.kind === "proveedor") return `Es un PROVEEDOR o freelance externo, no un cliente. Lo que se le encarga o promete entregar son tareas con fecha (encargos) para quien de nuestro lado le da seguimiento. ${MODE_RULES[mode]} La respuesta_sugerida es para el proveedor.`
+  if (chat.kind !== "prospecto") return MODE_RULES[mode]
+  const p = chat.prospect
+  return [
+    "Es un PROSPECTO (cliente potencial), NO un cliente: todavía no hay proyecto. Tu trabajo es que la venta avance y que ningún seguimiento se olvide.",
+    "FICHA ACTUAL DEL PROSPECTO:",
+    `- Etapa: ${STAGES.find((x) => x.key === chat.stage)?.label ?? "Nuevo"}${leadLabel ? ` (en el hub de cotizaciones: ${leadLabel})` : ""}`,
+    `- Negocio: ${p.negocio || "(sin dato)"} · Necesidad: ${p.necesidad || "(sin dato)"} · Presupuesto: ${p.presupuesto || "(sin dato)"}${p.origen ? ` · Origen: ${p.origen}` : ""}`,
+    `- Siguiente paso: ${chat.nextStep || "(ninguno)"}${chat.followUpAt ? ` · seguimiento ${chat.followUpAt}` : ""}`,
+    `Etapas: ${STAGES.map((x) => x.key).join(", ")}.`,
+    "Pasos permitidos: 'prospecto' = lo que cambió de la ficha (etapa, negocio, necesidad, presupuesto) más siguiente_paso y fecha_seguimiento; propón uno casi siempre que la conversación siga viva, para que quede quién hace qué y cuándo. 'propuesta' = el prospecto pidió precio, cotización o propuesta, o ya se acordó mandarle una, y no está ya en el hub de cotizaciones (si ya está, usa 'prospecto' y pon el siguiente paso). 'tarea' = solo algo interno concreto que alguien del equipo tiene que preparar (revisar su sitio, preparar una demo). No propongas notas de bitácora.",
+    "Si el prospecto dice que ya no le interesa o se fue con otro, etapa 'perdido'; si confirma que contrata, etapa 'ganado' (y un siguiente paso para arrancar).",
+    "respuesta_sugerida: orientada a avanzar la venta con un siguiente paso claro (agendar llamada, pedir un dato, confirmar), cálida y breve. NUNCA inventes precios, descuentos ni plazos que no estén en la conversación.",
+  ].join("\n")
 }
 
 async function decideSteps(input: {
@@ -257,6 +327,7 @@ async function decideSteps(input: {
   isGroup: boolean
   review: InboxReview | null
   mode: InboxMode
+  rules: string
   meName: string
   projectName: string | null
   projectContext: string
@@ -278,13 +349,14 @@ async function decideSteps(input: {
     input.isGroup
       ? "Es un GRUPO de WhatsApp: escriben varias personas. Distingue quién es del equipo (ver Equipo) y quién es del cliente o de fuera. Lo que alguien del equipo ya respondió, aceptó o resolvió en el grupo no es un pendiente nuevo; si alguien del equipo se comprometió a algo, la tarea es para esa persona. Si alguien del equipo dice que algo de la lista ya quedó, eso es 'completar_tarea'."
       : "",
-    input.projectName ? `Proyecto de este chat: ${input.projectName}.` : "Este chat no tiene proyecto ligado: las tareas quedan sin proyecto y no propongas notas de bitácora.",
-    MODE_RULES[input.mode],
+    `Tipo de chat: ${KIND_NAME[input.chat.kind]}.`,
+    input.chat.kind === "prospecto" ? "" : input.projectName ? `Proyecto de este chat: ${input.projectName}.` : "Este chat no tiene proyecto ligado: las tareas quedan sin proyecto y no propongas notas de bitácora.",
+    input.rules,
     input.defaultAssigneeName ? `Las tareas sin responsable explícito se le asignan a ${input.defaultAssigneeName}.` : "",
     `Equipo: ${input.people.join(", ") || "(sin datos)"}.`,
     input.chat.clientContext
       ? [
-          `CONTEXTO DEL CLIENTE (lo escribió ${input.meName || "el dueño"}; pesa más que cómo el contacto describe las cosas):`,
+          `CONTEXTO DE ESTE CHAT (lo escribió ${input.meName || "el dueño"}; pesa más que cómo el contacto describe las cosas):`,
           input.chat.clientContext,
           "Úsalo para interpretar los mensajes. Lo que el contacto dice sobre temas técnicos o sobre cómo se opera algo es su lectura de la situación, no necesariamente lo que pasa: redacta tareas y notas según lo que de verdad hay que hacer o revisar a la luz de este contexto y del proyecto, en lenguaje neutral, sin adoptar su encuadre ni sus calificativos. Cuando algo sea su percepción y no un hecho, dilo así (p. ej. «Lessly reporta que…», y en la tarea qué hay que revisar para confirmarlo). Sus palabras exactas van en 'cita'. La respuesta_sugerida también se ajusta a cómo hay que hablarle a esta persona.",
         ].join("\n")
@@ -352,6 +424,14 @@ function coerceSteps(v: unknown): RawStep[] {
 
 async function executeItem(item: InboxItem, profileId: string, chat: ChatConfig): Promise<{ label: string; taskId: string | null }> {
   const admin = createAdminClient()
+  if (item.tipo === "prospecto") {
+    const v = item.ventas
+    return { label: await applySales(chat, { etapa: v?.etapa, negocio: v?.negocio ?? v?.empresa, necesidad: v?.necesidad, presupuesto: v?.presupuesto, siguientePaso: v?.siguientePaso, fechaSeguimiento: v?.fechaSeguimiento }), taskId: null }
+  }
+  if (item.tipo === "propuesta") {
+    const v = item.ventas
+    return { label: await sendToQuotes(chat, { nombre: v?.nombre, empresa: v?.empresa ?? v?.negocio, giro: v?.giro, necesidad: v?.necesidad, presupuesto: v?.presupuesto, notas: [item.descripcion, item.cita ? `Lo que se dijo:\n${item.cita}` : null].filter(Boolean).join("\n\n") }), taskId: null }
+  }
   if (item.tipo === "nota_proyecto") {
     if (!item.projectId || !item.descripcion) throw new Error("La nota necesita proyecto y texto")
     await addLogEntry(item.projectId, item.descripcion, profileId, undefined, { category: "Cliente", eventDate: item.fecha })
@@ -393,7 +473,7 @@ async function executeItem(item: InboxItem, profileId: string, chat: ChatConfig)
 async function saveItem(chat: ChatConfig, profileId: string, item: InboxItem, status: "pending" | "done" | "error", taskId: string | null, runId: string, error?: string) {
   const { id: _id, duda, ...payload } = item
   void _id
-  const notice = status === "done" && taskId && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
+  const notice = status === "done" && taskId && chat.kind === "cliente" && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
   const { data, error: err } = await createAdminClient().from("whatsapp_items").insert({
     chat_id: chat.id, kind: item.tipo, payload, status, duda: error ? `No se pudo crear: ${error}` : duda,
     task_id: taskId ?? item.taskId, client_notice: notice, created_by: profileId, run_id: runId,
@@ -435,6 +515,7 @@ async function logRun(rawText: string, movements: Array<{ tipo: string; error?: 
 
 export async function processInbox(profileId: string, jid: string, messages: InboxMessage[], opts: InboxRunOptions): Promise<InboxResult> {
   const chat = await requireChat(jid)
+  if (chat.kind === "otro") throw new ExtensionError("Este chat está marcado como «Otro»: el piloto no lo procesa. Cámbialo en ⚙️.")
   const errors: string[] = []
   const { me, projects, people } = await getInboxOptions(profileId)
   const project = projects.find((p) => p.id === chat.projectId) ?? null
@@ -443,6 +524,10 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   const mode: InboxMode = opts.review ? (opts.review.output === "bitacora" ? "bitacora" : opts.review.output === "tareas" ? "tareas" : "auto") : chat.mode
   const autoCreate = opts.autoCreate ?? chat.autoCreate // autopiloto del chat
   const runId = crypto.randomUUID()
+  const lead = chat.quoteLeadId
+    ? (await createAdminClient().from("quote_leads").select("status").eq("id", chat.quoteLeadId).maybeSingle()).data
+    : null
+  const leadLabel = lead ? ({ nuevo: "propuesta por hacer", lista: "propuesta por hacer", generada: "propuesta lista sin enviar", enviada: "propuesta enviada", ganada: "ganado", perdida: "perdido" } as Record<string, string>)[lead.status as string] ?? (lead.status as string) : null
 
   // 1. Transcribir las notas de voz (en paralelo; una que falle no tumba las demás).
   const transcripts: { id: string; text: string }[] = []
@@ -474,7 +559,7 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   let decided: Awaited<ReturnType<typeof decideSteps>>
   try {
     decided = await decideSteps({
-      chat, isGroup: opts.isGroup || chat.isGroup, review: opts.review, mode, meName: me.name,
+      chat, isGroup: opts.isGroup || chat.isGroup, review: opts.review, mode, rules: kindRules(chat, mode, leadLabel), meName: me.name,
       projectName: project?.name ?? null, projectContext: ctx, tasks,
       defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), contextLines, transcriptLines: lines,
     })
@@ -485,13 +570,19 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
 
   // 3. Resolver tarea/proyecto/persona y separar lo seguro de lo dudoso.
   const items = decided.pasos
-    .filter((p) => ALLOWED[mode].includes(p.tipo))
+    .filter((p) => allowedFor(chat.kind, mode).includes(p.tipo))
     .map((p) => {
       const ref = p.tarea_ref ? tasks.find((t) => t.ref.toLowerCase() === p.tarea_ref!.trim().toLowerCase()) : null
       const otherProject = p.proyecto ? findByName(projects, p.proyecto) : null
       const projectId = ref?.projectId ?? otherProject?.id ?? project?.id ?? null
       const explicit = p.tipo === "tarea" && p.asignado ? findByName(people, p.asignado) : null
-      const assigneeId = p.tipo === "tarea" ? explicit?.id ?? defaultAssignee?.id ?? null : null
+      // En un prospecto, lo interno sin responsable es de quien lleva la venta (quien procesa).
+      const assigneeId = p.tipo === "tarea" ? explicit?.id ?? defaultAssignee?.id ?? (chat.kind === "prospecto" ? profileId : null) : null
+      const sales = p.tipo === "prospecto" || p.tipo === "propuesta"
+      const ventas: VentasData | null = sales ? parseVentas({
+        etapa: p.etapa, nombre: p.nombre, empresa: p.empresa, giro: p.giro, negocio: p.negocio, necesidad: p.necesidad,
+        presupuesto: p.presupuesto, siguientePaso: p.siguiente_paso, fechaSeguimiento: p.fecha_seguimiento,
+      }) : null
       const onTask = p.tipo === "actualizar_tarea" || p.tipo === "completar_tarea"
       const dudas = [
         p.confianza !== "alta" ? p.duda?.trim() || "La IA no está segura de este paso." : null,
@@ -507,7 +598,8 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
         titulo: p.titulo?.trim() || null,
         descripcion: p.descripcion?.trim() || null,
         cita: p.cita?.trim() || null,
-        projectId,
+        ventas,
+        projectId: sales || chat.kind === "prospecto" ? null : projectId,
         assigneeId,
         fecha: p.fecha && DATE_RE.test(p.fecha) ? p.fecha : null,
         taskId: ref?.id ?? null,
@@ -562,7 +654,7 @@ export async function resolveItem(profileId: string, itemId: string, action: "ap
     const { label, taskId } = await executeItem(item, profileId, chat)
     const { id: _id, duda: _d, ...payload } = item
     void _id; void _d
-    const notice = taskId && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
+    const notice = taskId && chat.kind === "cliente" && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
     await admin.from("whatsapp_items").update({
       status: "done", kind: item.tipo, payload, duda: null, task_id: taskId, client_notice: notice, resolved_at: now,
     }).eq("id", itemId)

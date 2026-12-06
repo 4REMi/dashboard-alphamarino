@@ -1,9 +1,13 @@
 // Piloto de WhatsApp Web: escucha notas de voz y lee mensajes del chat
-// abierto y, según la configuración de ESE chat (guardada en el dashboard),
-// propone tareas / notas de bitácora, actualizar o completar tareas que ya
-// existen y una respuesta; todo se aprueba o edita (salvo con el autopiloto
-// encendido, que crea lo seguro solo). Avisa cuando una tarea del chat se
-// terminó para decírselo al cliente.
+// abierto y, según el TIPO de ese chat (cliente, prospecto, equipo,
+// proveedor u otro; guardado en el dashboard), propone pasos: tareas / notas
+// de bitácora / actualizar o completar tareas (clientes, equipo, proveedores)
+// o la ficha de ventas, el siguiente seguimiento y la propuesta al hub de
+// cotizaciones (prospectos), más una respuesta. Todo se aprueba o edita (salvo
+// con el autopiloto encendido, que crea lo seguro solo). Avisa cuando una
+// tarea del chat se terminó para decírselo al cliente. Un chat nuevo pregunta
+// «¿Qué es este chat?» con una sugerencia. La 📥 Bandeja (sobre la lista de
+// chats) junta lo que te toca en todo el número.
 // Backend: /api/extension/inbox* (lib/inbox/*). Guía: docs/agent-guides/piloto-whatsapp.md
 //
 // Interfaz: una barra sobre la caja de texto («N nuevos · Procesar · Elegir
@@ -281,7 +285,7 @@
       .chip.warn { border-color: #b45309; color: #fde68a; } .chip.ok { border-color: #166534; color: #bbf7d0; } .chip.ap { border-color: #4f46e5; color: #c7d2fe; cursor: default; }
       .sheet { position: fixed; display: none; overflow-y: auto; background: #0b0b0f; color: #f4f4f5; border: 1px solid #27272a; border-radius: 14px;
                box-shadow: 0 16px 40px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
-      .sheet .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+      .sheet .top, .board .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; } .top > div { white-space: nowrap; }
       .x { background: none; border: 0; color: #a1a1aa; font-size: 18px; cursor: pointer; line-height: 1; }
       h3 { margin: 0; font-size: 14px; } .muted { color: #a1a1aa; font-size: 12px; }
       label { display: block; margin: 8px 0 3px; color: #a1a1aa; font-size: 12px; }
@@ -302,14 +306,32 @@
       .pick { position: absolute; width: 22px; height: 22px; border-radius: 6px; border: 2px solid #a1a1aa; background: #0b0b0f; cursor: pointer; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; }
       .pick.on { background: #4f46e5; border-color: #4f46e5; }
       .hl { position: absolute; border: 2px solid #6366f1; border-radius: 10px; background: rgba(99,102,241,.12); pointer-events: none; }
+      .chip.sug { border-color: #6366f1; background: #312e81; color: #fff; } .chip.kind { cursor: pointer; }
+      .kinds { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 2px; }
+      .kbtn { border: 1px solid #3f3f46; background: #18181b; color: #e4e4e7; border-radius: 10px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+      .kbtn.on { border-color: #6366f1; background: #312e81; color: #fff; }
+      .inline { display: flex; gap: 6px; } .inline > * { flex: 1; }
+      .board { position: fixed; display: none; overflow-y: auto; background: #0b0b0f; color: #f4f4f5; border: 1px solid #27272a; border-radius: 14px;
+               box-shadow: 0 16px 40px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
+      .inboxbtn { position: fixed; display: none; border: 1px solid #4f46e5; background: #0b0b0f; color: #e0e7ff; border-radius: 999px; padding: 6px 12px;
+                  font-size: 13px; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+      .inboxbtn b { background: #4f46e5; color: #fff; border-radius: 999px; padding: 0 6px; margin-left: 4px; font-weight: 600; }
+      .sec { margin-top: 12px; } .sec h4 { margin: 0 0 4px; font-size: 12px; color: #a1a1aa; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+      .it { display: flex; justify-content: space-between; gap: 8px; padding: 7px 9px; border: 1px solid #27272a; border-radius: 9px; margin-top: 5px; cursor: pointer; }
+      .it:hover { border-color: #6366f1; } .it.hot { border-color: #b45309; } .it .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .it .ln { color: #a1a1aa; font-size: 12px; text-align: right; }
     </style>
     <div class="marks"></div>
     <div class="sheet"></div>
-    <div class="bar"></div>`
+    <div class="bar"></div>
+    <div class="board"></div>
+    <button class="inboxbtn" title="Lo que te toca en todo el número"></button>`
   document.documentElement.appendChild(host)
   const bar = root.querySelector(".bar")
   const sheet = root.querySelector(".sheet")
   const marks = root.querySelector(".marks")
+  const board = root.querySelector(".board")
+  const inboxBtn = root.querySelector(".inboxbtn")
 
   const h = (tag, props = {}, ...kids) => {
     const el = document.createElement(tag)
@@ -325,6 +347,8 @@
   const select = (list, value, empty) =>
     h("select", {}, empty ? h("option", { value: "" }, empty) : null, list.map((o) => h("option", { value: o.id, selected: o.id === value }, o.name)))
   const muted = (text) => h("div", { class: "muted" }, text)
+  // replaceChildren sin los null / false (que si no se pintan como texto).
+  const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false))
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
   const nameIn = (list, id) => list.find((x) => x.id === id)?.name
 
@@ -338,7 +362,64 @@
     { id: "bitacora", name: "Solo bitácora" },
     { id: "tareas", name: "Solo tareas" },
   ]
-  const KIND_LABEL = { tarea: "Tarea nueva", nota_proyecto: "Nota de bitácora", actualizar_tarea: "Actualizar tarea", completar_tarea: "Marcar tarea como hecha" }
+  const KIND_LABEL = { tarea: "Tarea nueva", nota_proyecto: "Nota de bitácora", actualizar_tarea: "Actualizar tarea", completar_tarea: "Marcar tarea como hecha", prospecto: "Ficha del prospecto", propuesta: "Mandar a cotizaciones" }
+
+  // Qué es el chat para el negocio (decide qué propone el piloto).
+  const KINDS = [
+    { id: "cliente", name: "Cliente", dot: "🟢", hint: "Proyecto: tareas, bitácora y avisos al cliente." },
+    { id: "prospecto", name: "Prospecto", dot: "🟡", hint: "Ventas: etapa, siguiente seguimiento y propuesta al hub de cotizaciones." },
+    { id: "equipo", name: "Equipo", dot: "🔵", hint: "Tareas internas, sin avisos al cliente." },
+    { id: "proveedor", name: "Proveedor", dot: "🟣", hint: "Encargos con fecha (freelance o proveedor externo)." },
+    { id: "otro", name: "Otro", dot: "⚪", hint: "Personal o nada del negocio: el piloto lo ignora." },
+  ]
+  const kindOf = (id) => KINDS.find((k) => k.id === id) || KINDS[0]
+  const ORIGINS = [
+    { id: "", name: "(sin dato)" },
+    { id: "Campaña (GHL)", name: "Campaña (GHL)" },
+    { id: "Recomendación", name: "Recomendación" },
+    { id: "Orgánico / redes", name: "Orgánico / redes" },
+    { id: "Otro", name: "Otro" },
+  ]
+  const CTX_HINT = {
+    cliente: "Ej.: Lessly es la dueña, no es técnica; suele describir como urgente o como falla cosas que son normales. Los pedidos se revisan en Shopify. Las decisiones de diseño las toma Fernando.",
+    prospecto: "Ej.: Llegó por recomendación de Calixto. Tiene 2 sucursales y decide con su socio. Le preocupa el precio; lo que más le interesa es vender en línea.",
+    equipo: "Ej.: Leandro ve diseño y la parte técnica de Shopify; lo urgente de clientes va primero.",
+    proveedor: "Ej.: Fotógrafo freelance; entrega en 5 días hábiles; los pagos los ve administración.",
+  }
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` }
+  const plusDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` }
+  const shortDate = (ymd) => { const [y, m, d] = ymd.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es-MX", { day: "numeric", month: "short" }) }
+  async function openDashboard(path) {
+    const { dashboardUrl } = await chrome.storage.local.get("dashboardUrl")
+    if (dashboardUrl) window.open(dashboardUrl.replace(/\/+$/, "") + path, "_blank")
+  }
+  // ¿Hay una versión más nueva de la extensión en el dashboard?
+  const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return false }
+  const updateAvailable = () => !!options?.extVersion && newer(options.extVersion, chrome.runtime.getManifest().version)
+  const updateChip = () => h("span", { class: "chip warn", title: `Tienes la v${chrome.runtime.getManifest().version}; ya existe la v${options.extVersion}. Descarga la nueva y reemplaza la carpeta (o instálala desde la Chrome Web Store para que se actualice sola).` }, `⬆ v${options.extVersion}`)
+
+  // Sugerencia de tipo para chats sin clasificar (una por chat).
+  const suggestions = new Map()
+  async function requestSuggestion(jid) {
+    suggestions.set(jid, "loading")
+    try {
+      const msgs = readRows(rows().slice(-15)).map((r) => ({ mine: r.mine, sender: r.sender, text: r.text || (r.voice ? "[nota de voz]" : "") }))
+      suggestions.set(jid, await send({ type: "api", path: "/api/extension/inbox/suggest", method: "POST", body: { name: chatName(), isGroup: isGroupChat(), messages: msgs } }))
+    } catch {
+      suggestions.set(jid, { kind: null, reason: "" })
+    }
+    barSig = ""
+    schedule()
+  }
+  async function quickSave(kind) {
+    try {
+      await saveChat({ jid: ui.jid, name: chatName(), isGroup: isGroupChat(), kind })
+      options = null
+      await refreshState(ui.jid)
+    } catch (e) {
+      toast(e.message, "err")
+    }
+  }
 
   // Estado de la interfaz para el chat abierto.
   const ui = {
@@ -376,10 +457,11 @@
   let barSig = ""
   function renderBar() {
     const cfg = ui.st?.config
-    const fresh = newRows()
+    const fresh = cfg && cfg.kind !== "otro" ? newRows() : []
     const audios = fresh.filter(isVoice).length
     const selAudios = ui.mode === "select" ? rows().filter((el) => ui.selected.has(el.dataset.id) && isVoice(el)).length : 0
-    const sig = JSON.stringify([ui.jid, ui.error, !!ui.st, !!cfg, cfg?.autoCreate, ui.mode, ui.status, fresh.length, audios, ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review])
+    const sg = suggestions.get(ui.jid)
+    const sig = JSON.stringify([ui.jid, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios, ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review, ui.st?.lead, ui.st?.stageLabel, sg, updateAvailable()])
     if (sig === barSig) return
     barSig = sig
     bar.replaceChildren()
@@ -387,8 +469,28 @@
 
     if (ui.error) return bar.append(h("span", { class: "lbl" }, "🤖 ", h("span", { class: "duda" }, ui.error)), btn("Reintentar", () => refreshState(), "btn ghost sm"))
     if (!ui.st) return bar.append(h("span", { class: "lbl" }, "🤖 …"))
-    if (!cfg) return bar.append(h("span", { class: "lbl" }, "🤖 Piloto"), btn("Configurar este chat", () => openSheet("config")))
+    if (!cfg) {
+      // Chat sin clasificar: ¿qué es? (con la sugerencia del piloto resaltada).
+      if (sg === undefined) requestSuggestion(ui.jid)
+      const s = sg && sg !== "loading" ? sg : null
+      bar.append(h("span", { class: "lbl" }, "🤖 ¿Qué es este chat?"))
+      for (const k of KINDS) {
+        bar.append(h("button", {
+          class: `chip${s?.kind === k.id ? " sug" : ""}`,
+          title: k.hint,
+          onclick: () => (k.id === "otro" ? quickSave("otro") : openSheet("config", { kind: k.id, ...(s?.kind === k.id ? s : {}) })),
+        }, `${k.dot} ${k.name}`))
+      }
+      bar.append(h("span", { class: "hint" }, sg === "loading" ? "Leyendo el chat…" : s?.kind ? `Parece ${kindOf(s.kind).name.toLowerCase()}${s.reason ? `: ${s.reason}` : ""}` : ""))
+      if (updateAvailable()) bar.append(updateChip())
+      return
+    }
     if (ui.mode === "busy") return bar.append(h("span", { class: "lbl" }, "🤖 ", ui.status))
+    const k = kindOf(cfg.kind)
+    if (cfg.kind === "otro") {
+      bar.append(h("span", { class: "lbl" }, `${k.dot} Otro · el piloto ignora este chat`), btn("Cambiar", () => openSheet("config"), "btn ghost sm"))
+      return
+    }
 
     if (ui.mode === "select") {
       bar.append(
@@ -401,7 +503,19 @@
       return
     }
 
-    bar.append(h("span", { class: "lbl" }, "🤖 ",
+    // Tipo del chat (y en prospectos, su etapa): clic = ficha / configuración.
+    bar.append(h("button", { class: "chip kind", title: `${k.hint} Clic para ver o cambiar.`, onclick: () => openSheet("config") },
+      `${k.dot} ${cfg.kind === "prospecto" ? ui.st.stageLabel || "Prospecto" : k.name}`))
+    if (cfg.kind === "prospecto" && !/^(Ganado|Perdido)$/.test(ui.st.stageLabel || "")) {
+      const fu = cfg.followUpAt
+      const late = fu && fu < today()
+      const label = !fu ? "📅 sin seguimiento" : fu === today() ? "📅 seguimiento hoy" : late ? `📅 vencido (${shortDate(fu)})` : `📅 ${shortDate(fu)}`
+      bar.append(h("button", { class: `chip${!fu || fu <= today() ? " warn" : ""}`, title: cfg.nextStep ? `Siguiente paso: ${cfg.nextStep}` : "Sin siguiente paso", onclick: () => openSheet("config") }, label))
+      if (ui.st.lead && !["ganada", "perdida"].includes(ui.st.lead.status)) {
+        bar.append(h("button", { class: `chip${ui.st.lead.status === "generada" ? " warn" : ""}`, title: "Abrir el hub de cotizaciones", onclick: () => openDashboard("/cotizaciones") }, `📄 ${ui.st.lead.label}`))
+      }
+    }
+    bar.append(h("span", { class: "lbl" },
       fresh.length ? h("b", {}, plural(fresh.length, "nuevo", "nuevos")) : "Sin mensajes nuevos",
       audios ? ` (${plural(audios, "audio", "audios")})` : ""))
     if (fresh.length) bar.append(btn(fresh.length > MAX_BATCH ? `Procesar últimos ${MAX_BATCH}` : "Procesar", () => processNew()))
@@ -410,6 +524,7 @@
     if (ui.st.pending.length) bar.append(h("button", { class: "chip warn", onclick: () => openSheet("pending") }, `⏳ ${ui.st.pending.length} por aprobar`))
     if (ui.st.notices.length) bar.append(h("button", { class: "chip ok", onclick: () => openSheet("notices") }, `📣 ${ui.st.notices.length} por avisar`))
     if (cfg.autoCreate) bar.append(h("span", { class: "chip ap", title: "Lo seguro se crea sin preguntar" }, "Autopiloto"))
+    if (updateAvailable()) bar.append(updateChip())
     bar.append(h("button", { class: "chip", title: "Configuración del chat", onclick: () => openSheet("config") }, "⚙️"))
   }
 
@@ -426,9 +541,9 @@
   function renderSheet() {
     if (!ui.sheet || !ui.st) return closeSheet()
     const { kind, data } = ui.sheet
-    const titles = { config: "Piloto · " + chatName(), result: "Resultado", pending: "Por aprobar", notices: "Terminadas: ¿avisar al cliente?", days: "Elegir los últimos días" }
+    const titles = { config: (ui.st.config?.kind === "prospecto" ? "Prospecto · " : "Piloto · ") + chatName(), result: "Resultado", pending: "Por aprobar", notices: "Terminadas: ¿avisar al cliente?", days: "Elegir los últimos días" }
     sheet.replaceChildren(h("div", { class: "top" }, h("h3", {}, titles[kind]), h("button", { class: "x", title: "Cerrar", onclick: closeSheet }, "×")))
-    if (kind === "config") sheet.append(configForm(ui.jid, chatName(), ui.st.config, options))
+    if (kind === "config") sheet.append(configForm(ui.jid, chatName(), ui.st.config, options, data || {}))
     if (kind === "result") sheet.append(resultView(data))
     if (kind === "pending") sheet.append(ui.st.pending.length ? itemsView(ui.st.pending) : muted("No hay nada por aprobar."))
     if (kind === "notices") sheet.append(ui.st.notices.length ? noticesView(ui.jid, ui.st.notices) : muted("No hay tareas terminadas por avisar."))
@@ -437,22 +552,78 @@
     positionUi()
   }
 
-  function configForm(jid, name, cfg, opts) {
-    const project = select(opts.projects, cfg?.projectId, "Sin proyecto")
+  // Configuración del chat según su tipo. `preset` = lo que sugirió el piloto
+  // para un chat nuevo (tipo, proyecto, lead del hub, datos del negocio).
+  function configForm(jid, name, cfg, opts, preset = {}) {
+    let kind = preset.kind || cfg?.kind || "cliente"
+    const project = select(opts.projects, cfg?.projectId ?? preset.projectId, "Sin proyecto")
     const mode = select(MODES, cfg?.mode || "auto")
     const who = select(opts.people, cfg?.defaultAssigneeId, "Nadie (preguntar)")
-    const ctx = h("textarea", {
-      value: cfg?.clientContext || "",
-      rows: 5,
-      placeholder: "Ej.: Lessly es la dueña, no es técnica; suele describir como urgente o como falla cosas que son normales. Los pedidos se revisan en Shopify. Las decisiones de diseño las toma Fernando.",
-    })
+    const ctx = h("textarea", { value: cfg?.clientContext || "", rows: 4 })
     const auto = h("input", { type: "checkbox", checked: !!cfg?.autoCreate })
+    // Ficha de ventas (prospectos).
+    const p = cfg?.prospect || {}
+    const stage = select((opts.stages || []).map((x) => ({ id: x.key, name: x.label })), cfg?.stage || "nuevo")
+    const negocio = h("input", { value: p.negocio || preset.negocio || "", placeholder: "Giro o marca" })
+    const necesidad = h("input", { value: p.necesidad || preset.necesidad || "", placeholder: "Qué busca o qué quiere resolver" })
+    const presupuesto = h("input", { value: p.presupuesto || "", placeholder: "Lo que mencionó, tal cual" })
+    const origen = select(ORIGINS, p.origen || "")
+    const nextStep = h("input", { value: cfg?.nextStep || "", placeholder: "Ej.: Mandarle 2 ejemplos de tiendas" })
+    const followUp = h("input", { type: "date", value: cfg?.followUpAt || "" })
+    const quick = (label, n) => h("button", { class: "btn ghost sm", onclick: () => { followUp.value = plusDays(n) } }, label)
+
+    const kinds = h("div", { class: "kinds" })
+    const body = h("div", {})
+    const draw = () => {
+      kinds.replaceChildren(...KINDS.map((k) => h("button", { class: `kbtn${k.id === kind ? " on" : ""}`, title: k.hint, onclick: () => { kind = k.id; draw() } }, `${k.dot} ${k.name}`)))
+      ctx.placeholder = CTX_HINT[kind] || ""
+      const common = [
+        h("label", {}, kind === "prospecto" ? "Contexto del prospecto" : "Contexto"), ctx,
+        muted(kind === "prospecto"
+          ? "Quién es, cómo llegó, quién decide, qué le preocupa. El piloto lo usa para entender y para las respuestas."
+          : "Quién es quién en este chat, qué tanto sabe de lo técnico, cómo se expresa y cómo funcionan de verdad las cosas. El piloto lo usa para matizar lo que dicen."),
+        h("label", { class: "check" }, auto, "Autopiloto: crear lo seguro sin preguntar"),
+        muted("Apagado, todo llega como propuesta para que lo apruebes o lo edites."),
+      ]
+      if (kind === "otro") return fill(body, muted(kindOf("otro").hint + " Puedes cambiarlo cuando quieras."))
+      if (kind === "prospecto") {
+        const lead = ui.st?.lead
+        return fill(body,
+          lead ? h("div", { class: "card" }, h("span", {}, `📄 En cotizaciones: ${lead.label} `), h("button", { class: "btn ghost sm", onclick: () => openDashboard("/cotizaciones") }, "Abrir hub"))
+            : preset.quoteLeadId ? muted("Se ligará a su lead del hub de cotizaciones.") : null,
+          h("label", {}, "Etapa"), stage,
+          h("div", { class: "inline" }, h("div", {}, h("label", {}, "Negocio"), negocio), h("div", {}, h("label", {}, "Origen"), origen)),
+          h("label", {}, "Qué necesita"), necesidad,
+          h("label", {}, "Presupuesto"), presupuesto,
+          h("label", {}, "Siguiente paso"), nextStep,
+          h("label", {}, "Volver a escribirle / revisar el"), followUp,
+          h("div", { class: "row" }, quick("Mañana", 1), quick("En 3 días", 3), quick("En 1 semana", 7), h("button", { class: "btn ghost sm", onclick: () => { followUp.value = "" } }, "Sin fecha")),
+          h("label", {}, "Tareas internas sin responsable van a"), who,
+          ...common,
+          cfg?.kind === "prospecto" ? h("div", { class: "row" }, h("button", { class: "btn ghost sm", title: "Ya contrató: pasa a cliente con su proyecto", onclick: () => { stage.value = "ganado"; kind = "cliente"; draw() } }, "🎉 Ganado → convertir en cliente")) : null,
+        )
+      }
+      fill(body,
+        h("label", {}, kind === "cliente" ? "Proyecto de este chat" : "Proyecto (opcional)"), project,
+        h("label", {}, "Qué sacar de los mensajes"), mode,
+        h("label", {}, "Tareas sin responsable van a"), who,
+        ...common,
+      )
+    }
+    draw()
+
     const save = h("button", {
       class: "btn",
       onclick: async () => {
         save.disabled = true
         try {
-          await saveChat({ jid, name, isGroup: isGroupChat(), projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: auto.checked, clientContext: ctx.value })
+          const base = { jid, name, isGroup: isGroupChat(), kind, projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: kind !== "otro" && auto.checked, clientContext: ctx.value }
+          const sales = kind === "prospecto"
+            ? { stage: stage.value, prospect: { negocio: negocio.value, necesidad: necesidad.value, presupuesto: presupuesto.value, origen: origen.value }, nextStep: nextStep.value, followUpAt: followUp.value || null, quoteLeadId: preset.quoteLeadId || undefined }
+            : {}
+          // Prospecto ganado convertido en cliente: la ficha queda cerrada como ganada.
+          if (cfg?.kind === "prospecto" && kind === "cliente" && stage.value === "ganado") await saveChat({ jid, name, isGroup: isGroupChat(), kind: "prospecto", stage: "ganado" })
+          await saveChat({ ...base, ...sales })
           // Chat nuevo: lo ya cargado se ignora salvo los últimos 5, para no contar todo el historial como "nuevo".
           if (!cfg) await ignored.add(jid, rows().slice(0, -5).map((r) => r.dataset.id))
           options = null
@@ -465,13 +636,8 @@
       },
     }, "Guardar")
     return h("div", {},
-      h("label", {}, "Proyecto de este chat"), project,
-      h("label", {}, "Qué sacar de los mensajes"), mode,
-      h("label", {}, "Tareas sin responsable van a"), who,
-      h("label", {}, "Contexto del cliente"), ctx,
-      muted("Quién es quién en este chat, qué tanto sabe de lo técnico, cómo se expresa y cómo funcionan de verdad las cosas. El piloto lo usa para matizar lo que dice el cliente."),
-      h("label", { class: "check" }, auto, "Autopiloto: crear lo seguro sin preguntar"),
-      muted("Apagado, todo llega como propuesta para que lo apruebes o lo edites."),
+      h("label", {}, "¿Qué es este chat?"), kinds,
+      body,
       h("div", { class: "row" }, save),
     )
   }
@@ -673,7 +839,7 @@
     if (r.resumen) box.append(h("div", {}, r.resumen))
     for (const err of r.errors || []) box.append(h("div", { class: "duda" }, err))
     for (const c of r.created) {
-      const what = c.tipo === "tarea" ? c.titulo : (c.descripcion || c.taskTitle || "").slice(0, 120)
+      const what = c.tipo === "tarea" ? c.titulo : c.tipo === "prospecto" || c.tipo === "propuesta" ? "" : (c.descripcion || c.taskTitle || "").slice(0, 120)
       box.append(h("div", { class: "card ok" },
         h("div", {}, `✓ ${c.label}${what ? `: ${what}` : ""}`),
         muted([nameIn(options.projects, c.projectId), c.tipo === "tarea" ? nameIn(options.people, c.assigneeId) : null, c.fecha].filter(Boolean).join(" · ")),
@@ -724,30 +890,56 @@
     if (keep?.kind === "pending") renderSheet()
   }
 
+  // Resumen de una propuesta de cambio a la ficha del prospecto.
+  function salesHead(item) {
+    const v = item.ventas || {}
+    if (item.tipo === "propuesta") return `${v.empresa || v.negocio || v.nombre || chatName()}${v.necesidad ? ` · ${v.necesidad}` : ""}`
+    const stage = (options.stages || []).find((x) => x.key === v.etapa)?.label
+    return [stage && `Etapa: ${stage}`, v.siguientePaso, v.fechaSeguimiento && `📅 ${shortDate(v.fechaSeguimiento)}`,
+      !stage && !v.siguientePaso ? [v.negocio, v.necesidad, v.presupuesto].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ") || "Datos del prospecto"
+  }
+
   function itemCard(item) {
     const onTask = item.tipo === "actualizar_tarea" || item.tipo === "completar_tarea"
-    const head = item.tipo === "tarea"
-      ? [item.titulo, nameIn(options.people, item.assigneeId) && `→ ${nameIn(options.people, item.assigneeId)}`, item.fecha].filter(Boolean).join(" · ")
-      : onTask ? item.taskTitle || "(tarea)" : (item.descripcion || "").slice(0, 160)
+    const sales = item.tipo === "prospecto" || item.tipo === "propuesta"
+    const head = sales ? salesHead(item)
+      : item.tipo === "tarea"
+        ? [item.titulo, nameIn(options.people, item.assigneeId) && `→ ${nameIn(options.people, item.assigneeId)}`, item.fecha].filter(Boolean).join(" · ")
+        : onTask ? item.taskTitle || "(tarea)" : (item.descripcion || "").slice(0, 160)
     const card = h("div", { class: "card warn" },
       h("div", {}, h("span", { class: "muted" }, KIND_LABEL[item.tipo] + " · "), h("span", { class: "what" }, head)),
       item.duda ? h("div", { class: "duda" }, `⚠ ${item.duda}`) : null,
     )
     // Campos de edición (ocultos hasta «Editar»).
-    const tipo = onTask ? null : select([{ id: "tarea", name: "Tarea nueva" }, { id: "nota_proyecto", name: "Nota de bitácora" }], item.tipo)
+    const tipo = onTask || sales ? null : select([{ id: "tarea", name: "Tarea nueva" }, { id: "nota_proyecto", name: "Nota de bitácora" }], item.tipo)
     const titulo = h("input", { value: item.titulo || "", placeholder: "Título de la tarea" })
     const desc = h("textarea", { value: item.descripcion || "" })
     const cita = h("textarea", { value: item.cita || "", placeholder: "Lo que dijo el contacto, textual" })
     const project = select(options.projects, item.projectId, "Sin proyecto")
     const who = select(options.people, item.assigneeId, "Sin responsable")
     const fecha = h("input", { type: "date", value: item.fecha || "" })
-    const form = onTask
-      ? h("div", { style: "display:none" }, item.tipo === "actualizar_tarea" ? [h("label", {}, "Qué agregarle"), desc, h("label", {}, "Lo que se dijo"), cita] : muted("Se marcará como hecha."))
-      : h("div", { style: "display:none" },
-          h("label", {}, "Tipo"), tipo, h("label", {}, "Título"), titulo, h("label", {}, "Detalle"), desc,
-          h("label", {}, "Lo que se dijo (va en la tarea)"), cita,
-          h("label", {}, "Proyecto"), project, h("label", {}, "Responsable"), who,
-          h("label", {}, "Fecha (tarea: límite · nota: cuándo pasó)"), fecha)
+    const v = item.ventas || {}
+    const vf = {}
+    const vin = (key, label, attrs = {}) => { vf[key] = h("input", { value: v[key] || "", ...attrs }); return [h("label", {}, label), vf[key]] }
+    let form
+    if (item.tipo === "prospecto") {
+      vf.etapa = select((options.stages || []).map((x) => ({ id: x.key, name: x.label })), v.etapa, "(sin cambio)")
+      form = h("div", { style: "display:none" },
+        h("label", {}, "Etapa"), vf.etapa, ...vin("negocio", "Negocio"), ...vin("necesidad", "Qué necesita"), ...vin("presupuesto", "Presupuesto"),
+        ...vin("siguientePaso", "Siguiente paso"), ...vin("fechaSeguimiento", "Seguimiento", { type: "date" }))
+    } else if (item.tipo === "propuesta") {
+      form = h("div", { style: "display:none" },
+        ...vin("nombre", "Nombre"), ...vin("empresa", "Negocio / empresa"), ...vin("giro", "Giro"), ...vin("necesidad", "Qué necesita"), ...vin("presupuesto", "Presupuesto"),
+        h("label", {}, "Notas para la propuesta"), desc, h("label", {}, "Lo que se dijo"), cita)
+    } else if (onTask) {
+      form = h("div", { style: "display:none" }, item.tipo === "actualizar_tarea" ? [h("label", {}, "Qué agregarle"), desc, h("label", {}, "Lo que se dijo"), cita] : muted("Se marcará como hecha."))
+    } else {
+      form = h("div", { style: "display:none" },
+        h("label", {}, "Tipo"), tipo, h("label", {}, "Título"), titulo, h("label", {}, "Detalle"), desc,
+        h("label", {}, "Lo que se dijo (va en la tarea)"), cita,
+        h("label", {}, "Proyecto"), project, h("label", {}, "Responsable"), who,
+        h("label", {}, "Fecha (tarea: límite · nota: cuándo pasó)"), fecha)
+    }
     card.append(form)
 
     const done = (text, ok) => {
@@ -755,6 +947,13 @@
       card.className = `card${ok ? " ok" : ""}`
       card.approve = card.discard = null
     }
+    const collect = () => sales
+      ? { tipo: item.tipo, descripcion: desc.value, cita: cita.value, ventas: { ...v, ...Object.fromEntries(Object.entries(vf).map(([k, el]) => [k, el.value || null])) } }
+      : {
+          tipo: tipo ? tipo.value : item.tipo, titulo: titulo.value, descripcion: desc.value, cita: cita.value,
+          projectId: onTask ? item.projectId : project.value || null, assigneeId: onTask ? null : who.value || null,
+          fecha: onTask ? null : fecha.value || null, taskId: item.taskId, taskTitle: item.taskTitle,
+        }
     const approve = h("button", { class: "btn sm", onclick: () => card.approve() }, "Aprobar")
     const edit = h("button", { class: "btn ghost sm", onclick: () => { form.style.display = form.style.display === "none" ? "block" : "none" } }, "Editar")
     const discard = h("button", { class: "btn ghost sm", onclick: () => card.discard() }, "Descartar")
@@ -762,14 +961,7 @@
       if (approve.disabled) return
       approve.disabled = true
       try {
-        const res = await commit(item.id, {
-          action: "approve",
-          item: {
-            tipo: tipo ? tipo.value : item.tipo, titulo: titulo.value, descripcion: desc.value, cita: cita.value,
-            projectId: onTask ? item.projectId : project.value || null, assigneeId: onTask ? null : who.value || null,
-            fecha: onTask ? null : fecha.value || null, taskId: item.taskId, taskTitle: item.taskTitle,
-          },
-        })
+        const res = await commit(item.id, { action: "approve", item: collect() })
         if (!res.ok) throw new Error(res.label || "No se pudo")
         done(`✓ ${res.label}`, true)
         if (!silent) await afterResolve()
@@ -933,6 +1125,7 @@
   }
 
   function positionUi() {
+    positionBoard()
     const footer = document.querySelector("#main footer")
     if (!footer || !chatName()) {
       bar.style.display = "none"
@@ -953,22 +1146,191 @@
     }
   }
 
-  // Lista de chats: 🤖 en los configurados; 🤖• si además tienen mensajes sin leer.
+  // Lista de chats: el tipo de cada chat configurado (🟢 cliente, 🟡 prospecto,
+  // 🔵 equipo, 🟣 proveedor; los «otro» sin marca) y • si tiene mensajes sin
+  // leer; «?» en los que tienen mensajes sin leer y nadie ha clasificado.
   // La lista no expone el jid, así que se compara por nombre.
+  const listTitle = (item) => item.querySelector("span[title]")?.getAttribute("title") || ""
+  const isUnread = (item) => [...item.querySelectorAll("[aria-label]")].some((e) => SEL.unread.test(e.getAttribute("aria-label") || ""))
+  const kindByName = () => new Map((options?.chats || []).map((c) => [c.name, c.kind || "cliente"]))
   function placeBadges() {
-    const names = new Set((options?.chats || []).map((c) => c.name))
-    if (!names.size) return
+    if (!options) return
+    const kinds = kindByName()
     for (const item of document.querySelectorAll(SEL.listItem)) {
-      const title = item.querySelector("span[title]")?.getAttribute("title")
-      if (!title || !names.has(title)) continue
+      const title = listTitle(item)
+      if (!title) continue
+      const kind = kinds.get(title)
+      const unread = isUnread(item)
+      if (kind === "otro" || (!kind && !unread)) continue
       const b = item.getBoundingClientRect()
       if (!b.height || b.bottom < 0 || b.top > window.innerHeight) continue
-      const unread = [...item.querySelectorAll("[aria-label]")].some((e) => SEL.unread.test(e.getAttribute("aria-label") || ""))
-      const tag = h("span", { class: `badge${unread ? " hot" : ""}`, title: unread ? "Piloto: tiene mensajes sin leer" : "Configurado en el piloto" }, unread ? "🤖•" : "🤖")
+      const k = kind ? kindOf(kind) : null
+      const tag = h("span", { class: `badge${unread ? " hot" : ""}`, title: k ? `${k.name}${unread ? " · mensajes sin leer" : ""}` : "Sin clasificar en el piloto" }, k ? `${k.dot}${unread ? "•" : ""}` : "?")
       tag.style.top = `${b.top + 4}px`
       tag.style.left = `${b.left + 4}px`
       marks.append(tag)
     }
+  }
+
+  // ── Actividad del chat (para la bandeja) ───────────────────────
+  // Al tener un chat abierto se manda cuándo fue el último mensaje del
+  // contacto y el último mío: así la bandeja sabe quién espera respuesta.
+  const activitySent = new Map()
+  function rowTime(r) {
+    if (!r?.date) return null
+    const m = (r.at || "").match(/(\d{1,2}):(\d{2})\s*([ap])?\.?\s*m?/i)
+    if (!m) return null
+    let hh = +m[1]
+    if (m[3]) hh = (hh % 12) + (/p/i.test(m[3]) ? 12 : 0)
+    const d = new Date(r.date)
+    d.setHours(hh, +m[2], 0, 0)
+    return d.toISOString()
+  }
+  async function reportActivity() {
+    const cfg = ui.st?.config
+    if (!cfg || cfg.kind === "otro" || ui.mode === "busy" || chatJid() !== ui.jid) return
+    const list = readRows(rows().slice(-40))
+    const lastIn = rowTime([...list].reverse().find((r) => !r.mine))
+    const lastOut = rowTime([...list].reverse().find((r) => r.mine))
+    const sig = `${lastIn}|${lastOut}`
+    if ((!lastIn && !lastOut) || activitySent.get(ui.jid) === sig) return
+    activitySent.set(ui.jid, sig)
+    send({ type: "api", path: "/api/extension/inbox/chat", method: "POST", body: { jid: ui.jid, activity: { lastIn, lastOut } } }).catch(() => activitySent.delete(ui.jid))
+  }
+
+  // ── Bandeja: lo que te toca en todo el número ──────────────────
+  const inbox = { open: false, data: null, loading: false, at: 0 }
+  async function loadBoard() {
+    if (inbox.loading) return
+    inbox.loading = true
+    try {
+      await loadOptions()
+      inbox.data = await send({ type: "api", path: "/api/extension/inbox/board" })
+      inbox.at = Date.now()
+      if (inbox.data.chats) options.chats = inbox.data.chats.map((c) => ({ ...c, jid: "" }))
+    } catch (e) {
+      inbox.data = { error: e.message, sections: [] }
+    } finally {
+      inbox.loading = false
+      if (inbox.open) renderBoard()
+      schedule()
+    }
+  }
+  // Chats de la lista con mensajes sin leer (se ven en vivo, sin esperar al servidor).
+  function unreadFromList() {
+    const kinds = kindByName()
+    const out = { configured: [], unclassified: [] }
+    for (const item of document.querySelectorAll(SEL.listItem)) {
+      const title = listTitle(item)
+      if (!title || !isUnread(item)) continue
+      const kind = kinds.get(title)
+      if (kind === "otro") continue
+      ;(kind ? out.configured : out.unclassified).push({ name: title, kind, line: "Mensajes sin leer" })
+    }
+    return out
+  }
+  function boardCount() {
+    const secs = inbox.data?.sections || []
+    const n = (key) => secs.find((x) => x.key === key)?.items.length || 0
+    const live = unreadFromList()
+    const waiting = new Set([...(secs.find((x) => x.key === "esperando")?.items || []).map((i) => i.name), ...live.configured.map((i) => i.name)])
+    return n("hoy") + waiting.size + n("propuestas") + live.unclassified.length
+  }
+  function renderBoard() {
+    const secs = inbox.data?.sections || []
+    const live = unreadFromList()
+    const merged = secs.map((sec) => {
+      if (sec.key !== "esperando") return sec
+      const have = new Set(sec.items.map((i) => i.name))
+      return { ...sec, items: [...sec.items, ...live.configured.filter((i) => !have.has(i.name))] }
+    })
+    const known = new Set(merged.flatMap((sec) => sec.items.map((i) => i.name)))
+    merged.push({ key: "nuevos", title: "🆕 Sin clasificar (mensajes sin leer)", items: live.unclassified.filter((i) => !known.has(i.name)) })
+    fill(board,
+      h("div", { class: "top" }, h("h3", {}, "📥 Bandeja del piloto"),
+        h("div", {}, h("button", { class: "x", title: "Actualizar", onclick: () => loadBoard() }, "↻"), " ", h("button", { class: "x", title: "Cerrar", onclick: () => toggleBoard(false) }, "×"))),
+      inbox.data?.error ? h("div", { class: "duda" }, inbox.data.error) : null,
+      !inbox.data && inbox.loading ? muted("Cargando…") : null,
+      updateAvailable() ? h("div", { class: "row" }, updateChip()) : null,
+    )
+    let any = false
+    for (const sec of merged) {
+      if (!sec.items.length) continue
+      any = true
+      board.append(h("div", { class: "sec" }, h("h4", {}, `${sec.title} · ${sec.items.length}`),
+        sec.items.map((it) => h("div", { class: `it${it.hot ? " hot" : ""}`, title: "Abrir el chat", onclick: () => openChat(it.name) },
+          h("span", { class: "nm" }, `${it.kind ? kindOf(it.kind).dot + " " : ""}${it.name}`), h("span", { class: "ln" }, it.line)))))
+    }
+    if (!any && inbox.data && !inbox.data.error) board.append(muted("Nada pendiente. 🎉"))
+    board.append(muted("«Esperan tu respuesta» y «se enfrían» se actualizan cada vez que abres un chat con el piloto."))
+    positionBoard()
+  }
+  function toggleBoard(open = !inbox.open) {
+    inbox.open = open
+    board.style.display = open ? "block" : "none"
+    if (open) {
+      renderBoard()
+      if (!inbox.data || Date.now() - inbox.at > 30_000) loadBoard()
+    }
+    schedule()
+  }
+  inboxBtn.addEventListener("click", () => toggleBoard())
+  let inboxSig = ""
+  function positionBoard() {
+    const pane = document.querySelector("#pane-side")
+    if (!pane || !options) {
+      inboxBtn.style.display = "none"
+      board.style.display = "none"
+      return
+    }
+    const p = pane.getBoundingClientRect()
+    const count = boardCount()
+    const sig = `${count}|${updateAvailable()}`
+    if (sig !== inboxSig) {
+      inboxSig = sig
+      inboxBtn.replaceChildren("📥 Bandeja", count ? h("b", {}, String(count)) : "", updateAvailable() ? " ⬆" : "")
+    }
+    inboxBtn.style.display = "block"
+    inboxBtn.style.left = `${p.left + 12}px`
+    inboxBtn.style.bottom = `${Math.max(12, window.innerHeight - p.bottom + 12)}px`
+    if (inbox.open) {
+      board.style.display = "block"
+      board.style.left = `${p.left + 8}px`
+      board.style.width = `${Math.min(440, Math.max(300, p.width - 16))}px`
+      board.style.bottom = `${Math.max(12, window.innerHeight - p.bottom + 12) + inboxBtn.offsetHeight + 8}px`
+      board.style.maxHeight = `${Math.max(240, p.height - 80)}px`
+    }
+  }
+
+  // Abre un chat de la lista por su nombre (si no está a la vista, lo busca).
+  async function openChat(name) {
+    const find = () => [...document.querySelectorAll(SEL.listItem)].find((it) => listTitle(it) === name)
+    let it = find()
+    if (!it) {
+      const search = document.querySelector('#side [contenteditable="true"], [data-testid="chat-list-search"] [contenteditable="true"], #side input[type="text"]')
+      if (search) {
+        search.focus()
+        if (search.isContentEditable) {
+          document.execCommand("selectAll")
+          document.execCommand("insertText", false, name)
+        } else {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, name)
+          search.dispatchEvent(new Event("input", { bubbles: true }))
+        }
+        for (let i = 0; i < 12 && !it; i++) {
+          await sleep(300)
+          it = find()
+        }
+      }
+    }
+    if (!it) {
+      navigator.clipboard.writeText(name).catch(() => {})
+      toast(`No encontré «${name}» en la lista; copié el nombre para que lo busques.`, "warn")
+      return
+    }
+    const target = it.querySelector('[role="gridcell"]') || it.querySelector("[tabindex]") || it
+    for (const type of ["mousedown", "mouseup", "click"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }))
+    toggleBoard(false)
   }
 
   let scheduled = false
@@ -976,7 +1338,9 @@
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true })
   document.addEventListener("scroll", schedule, true)
   window.addEventListener("resize", schedule)
-  loadOptions().then(schedule).catch(() => {}) // para las marcas de la lista (sin conexión configurada, no pasa nada)
+  loadOptions().then(() => loadBoard()).catch(() => {}) // marcas de la lista y bandeja (sin conexión configurada, no pasa nada)
+  setInterval(() => { if (options && !inbox.loading && Date.now() - inbox.at > 120_000) loadBoard() }, 30_000)
+  setInterval(reportActivity, 5000)
   schedule()
 
   // ── Cambio de chat: limpiar y cargar su estado ─────────────────

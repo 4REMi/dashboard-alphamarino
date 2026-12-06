@@ -1,0 +1,55 @@
+name: Publicar extensión en la Chrome Web Store
+
+# Cada vez que llega a main un cambio de versión en extension/manifest.json,
+# sube la extensión a la Chrome Web Store (publicación «no listada»). Chrome
+# actualiza solo a quien la instaló desde la tienda: ya no hay que descomprimir
+# zips. Sin los secretos configurados, el job se salta (no falla).
+# Secretos (Settings → Secrets and variables → Actions):
+#   CWS_EXTENSION_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN
+#   y, si la API los pide, CWS_PUBLISHER_ID.
+# Ver docs/agent-guides/extension-chrome.md.
+
+on:
+  push:
+    branches: [main]
+    paths: [extension/**]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+      CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+      CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+      REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+      PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ¿Hay que publicar?
+        id: check
+        run: |
+          if [ -z "$EXTENSION_ID" ] || [ -z "$REFRESH_TOKEN" ]; then
+            echo "Sin secretos de la Chrome Web Store: no se publica."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          now=$(node -p "require('./extension/manifest.json').version")
+          before=$(git show HEAD~1:extension/manifest.json 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version)}catch{console.log('')}})")
+          echo "Versión: $before → $now"
+          if [ "$now" = "$before" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "La versión no cambió: no se publica."; echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Empaquetar
+        if: steps.check.outputs.go == 'true'
+        run: |
+          node scripts/build-extension.mjs
+          cd dist-extension/chrome && zip -qr ../../extension-chrome.zip .
+      - name: Subir y publicar
+        if: steps.check.outputs.go == 'true'
+        run: npx --yes chrome-webstore-upload-cli@3 --source extension-chrome.zip

@@ -31,9 +31,10 @@ Necesitas el permiso de Ad Lab en el dashboard.
 ## Piloto de WhatsApp Web
 
 Con la extensión instalada y conectada, abre `web.whatsapp.com` → un chat →
-en la barra del piloto (arriba de la caja de escribir) → **Configurar este chat**
-(proyecto, modo, a quién van las tareas, contexto del cliente). Solo
-admin/subadmin. Requiere las migraciones 134 a 137. Detalle:
+en la barra del piloto (arriba de la caja de escribir) → «¿Qué es este chat?»
+(cliente, prospecto, equipo, proveedor u otro) y su configuración; **📥 Bandeja**
+sobre la lista de chats. Solo
+admin/subadmin. Requiere las migraciones 134 a 138. Detalle:
 `docs/agent-guides/piloto-whatsapp.md`.
 
 ## Instalar en Firefox (128 o más nuevo)

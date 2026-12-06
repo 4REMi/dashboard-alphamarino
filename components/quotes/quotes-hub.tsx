@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 // cambiar de etapa) o lista, y el detalle en un panel lateral para pasar de
 // un lead a otro sin cerrar nada.
 
-const SOURCE: Record<string, string> = { ghl: "GHL", manual: "Manual", atajo: "Atajo" }
+const SOURCE: Record<string, string> = { ghl: "GHL", manual: "Manual", atajo: "Atajo", whatsapp: "WhatsApp" }
 const money = (n: number | null | undefined) => (n == null ? "—" : `$${n.toLocaleString("es-MX", { maximumFractionDigits: 0 })}`)
 const short = (n: number) => (n >= 1000 ? `$${Math.round(n / 1000)}k` : money(n))
 const ago = (d: string | null) => { if (!d) return ""; const n = daysSince(d); return n <= 0 ? "hoy" : n === 1 ? "ayer" : `hace ${n} d` }

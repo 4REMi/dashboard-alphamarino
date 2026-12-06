@@ -1,7 +1,7 @@
 # Hub de Cotizaciones — Guía para agentes
 
 **Ruta:** `/cotizaciones` (solo rol admin; link "Cotizaciones" en el sidebar)
-**Actualizado:** 2026-10-28
+**Actualizado:** 2026-12-06
 
 ## Qué es
 Leads que requieren propuesta. Cada lead tiene contexto para cotizar, tipo de
@@ -18,6 +18,12 @@ propuesta, precio, estado y los links al PDF/Slides generados.
 - **Atajo del iPhone:** sigue llamando a Make directo; cuando Make termina y
   llama a `/api/quotes/make-callback` **sin** `lead_id`, se crea un lead
   "Atajo" con su PDF.
+- **WhatsApp:** el piloto de WhatsApp (extensión de Chrome), en un chat de tipo
+  prospecto, propone «Mandar a cotizaciones» cuando el prospecto pide precio o
+  propuesta; al aprobarlo crea el lead con `source = 'whatsapp'`, estado
+  `nuevo`, negocio, necesidad, presupuesto y notas con lo que se dijo, y lo liga
+  al chat. Cubre a los prospectos que no vienen de campañas (no están en GHL).
+  Ver [piloto-whatsapp.md](./piloto-whatsapp.md).
 
 ## Generar propuesta
 `generateQuoteProposal` hace POST al webhook de Make "Cotizador — Intake"
