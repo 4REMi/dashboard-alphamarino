@@ -26,10 +26,11 @@ export function registerBridgeTools(server: McpServer) {
   }, async ({ busqueda }, ctx: ToolCtx) => {
     await requireOwner(ctx)
     const now = new Date().toISOString()
-    const [{ data: sites }, { data: grants }] = await Promise.all([
+    const [{ data: sites }, { data: grants, error: grantsError }] = await Promise.all([
       db().from("bridge_sites").select("id, home_url, site_name, status, is_staging, allow_production, installed_by_name, installed_by_email, bridge_version, last_seen_at, deactivated_at").order("created_at", { ascending: false }),
-      db().from("bridge_grants").select("site_id, level, expires_at, auto, profile:profiles(full_name)").is("revoked_at", null).gt("expires_at", now),
+      db().from("bridge_grants").select("site_id, level, expires_at, auto, profile:profiles!bridge_grants_profile_id_fkey(full_name)").is("revoked_at", null).gt("expires_at", now),
     ])
+    if (grantsError) return text(`No pude leer los accesos: ${grantsError.message}`)
     const q = busqueda?.trim().toLowerCase()
     const list = (sites ?? []).filter((s) => !q || s.home_url.includes(q) || (s.site_name ?? "").toLowerCase().includes(q))
     if (!list.length) return text("No hay sitios con el Bridge que coincidan.")

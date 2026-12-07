@@ -142,9 +142,12 @@ export async function accessFor(site: BridgeSite, nonce: string, versions: { wp?
   // `log`: puede leer la bitácora LOCAL del sitio (incluye lecturas). Solo role = 'admin'.
   let users: { email: string; level: BridgeLevel; expires_at: string; log: boolean }[] = []
   if (site.status === "active") {
-    const { data } = await db().from("bridge_grants")
-      .select("level, expires_at, profile:profiles(email, role)")
+    // bridge_grants tiene dos FK a profiles (profile_id y created_by): hay que
+    // nombrar cuál, o PostgREST responde error y nadie tendría acceso.
+    const { data, error } = await db().from("bridge_grants")
+      .select("level, expires_at, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
       .eq("site_id", site.id).is("revoked_at", null).gt("expires_at", now.toISOString())
+    if (error) throw new Error(`bridge accessFor: ${error.message}`)
     users = (data ?? [])
       .map((g) => {
         const p = g.profile as unknown as { email?: string; role?: string } | null

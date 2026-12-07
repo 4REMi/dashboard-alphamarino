@@ -12,9 +12,16 @@ export async function POST(req: Request) {
   const body = parseJson(raw) ?? {}
   const nonce = typeof body.nonce === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(body.nonce) ? body.nonce : ""
   if (!nonce) return fail(400, "nonce inválido")
-  const signed = await accessFor(site, nonce, {
-    wp: typeof body.wp_version === "string" ? body.wp_version : null,
-    bridge: typeof body.bridge_version === "string" ? body.bridge_version : null,
-  })
+  let signed
+  try {
+    signed = await accessFor(site, nonce, {
+      wp: typeof body.wp_version === "string" ? body.wp_version : null,
+      bridge: typeof body.bridge_version === "string" ? body.bridge_version : null,
+    })
+  } catch (e) {
+    // Sin lista firmada el plugin se queda cerrado (hub_unreachable), nunca abierto.
+    console.error(e)
+    return fail(503, "no se pudo leer los accesos")
+  }
   return NextResponse.json({ ok: true, ...signed })
 }
