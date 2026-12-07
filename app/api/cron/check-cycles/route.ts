@@ -6,6 +6,7 @@ import { runTrusted } from "@/lib/trusted-context"
 import { refreshMxnFees } from "@/lib/finance/project-fee"
 import { runWhatsappDigest } from "@/lib/inbox/chats"
 import { runBridgeMaintenance } from "@/lib/bridge/core"
+import { purgeOldToolCalls } from "@/lib/mcp/call-log"
 
 // Triggered once a day by a scheduler (Vercel Cron via vercel.json, or any
 // external cron hitting this URL with the right header — the route itself
@@ -36,5 +37,7 @@ export async function GET(req: NextRequest) {
   const whatsappDigest = await runWhatsappDigest().catch((e) => ({ error: String(e) }))
   // WP Bridge: la bitácora de más de 12 meses se resume por día y se borra.
   const bridge = await runBridgeMaintenance().catch((e) => ({ error: String(e) }))
-  return NextResponse.json({ ok: true, ...result, bonusReminders: bonus, mxnFeesUpdated, whatsappDigest, bridge })
+  // Registro de llamadas al MCP: se guardan 180 días.
+  const mcpCallsPurged = await purgeOldToolCalls().catch((e) => ({ error: String(e) }))
+  return NextResponse.json({ ok: true, ...result, bonusReminders: bonus, mxnFeesUpdated, whatsappDigest, bridge, mcpCallsPurged })
 }

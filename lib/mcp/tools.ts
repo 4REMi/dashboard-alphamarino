@@ -1,6 +1,7 @@
 import { resolveProject } from "@/lib/mcp/resolve-project"
 import { registerOfferTools } from "@/lib/mcp/offer-tools"
 import { withToolDeadlines } from "@/lib/mcp/tool-deadline"
+import { withCallLog } from "@/lib/mcp/call-log"
 import { z } from "zod"
 import type { McpServer, AuthInfo } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
@@ -108,7 +109,10 @@ function todayIso(): string {
 // guía) reusando siempre acciones reales del dashboard, nunca lógica
 // duplicada ni un bypass de permisos como el que usa el bot.
 export function registerMcpTools(server: McpServer) {
-  // Antes que nada: todas las herramientas con límite de 270 s (lib/mcp/tool-deadline.ts).
+  // Antes que nada: registro de cada llamada (lib/mcp/call-log.ts) — va
+  // primero para quedar por fuera y ver también los tiempos agotados — y
+  // luego el límite de 270 s por herramienta (lib/mcp/tool-deadline.ts).
+  withCallLog(server)
   withToolDeadlines(server)
   // Plantillas de Operations (solo admin) — lib/mcp/operations-tools.ts
   registerOperationsTools(server)

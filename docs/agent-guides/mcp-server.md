@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-04
+**Actualizado:** 2026-12-07
 
 ## Qué es y para qué sirve
 
@@ -424,7 +424,7 @@ cualquiera no archivado. Un archivado solo se usa si es el único que coincide.
 Solo hay error si siguen empatados varios activos (lista nombres y estado).
 Las herramientas de Meta solo consideran proyectos activos.
 
-## Actividad de IA (provisional, solo admin) — 2026-10-14
+## Actividad de IA (solo admin) — 2026-10-14, registro de llamadas 2026-12-07
 
 Los cambios que hace Claude en Meta vía MCP ya **no** van a la bitácora del
 proyecto: se guardan en la tabla `ai_activity` (migración 116; `log()` en
@@ -433,6 +433,34 @@ proyecto: se guardan en la tabla `ai_activity` (migración 116; `log()` en
 `/actividad-ia` (solo rol admin; link en el sidebar), agrupado por sesión
 (mismo proyecto, IA y solicitante, sin pausas de >30 min) y filtrable por
 proyecto. La migración movió ahí las notas viejas "Meta (vía Claude)".
+
+**Registro de llamadas al MCP (2026-12-07).** Además de los cambios, ahora se
+registra CADA llamada a cualquier herramienta, de cualquier persona, en la tabla
+`mcp_tool_calls` (migración 140): quién, herramienta, argumentos (strings
+recortados a 300 caracteres, listas a 20 elementos, profundidad 4 y los campos
+cuyo nombre parece secreto —token, key, password…— tapados), si salió bien o el
+error, duración y por qué conexión (`via`: "API key: <nombre>" u "OAuth:
+<cliente>", más `api_key_id`/`oauth_grant_id`).
+- Dónde: `lib/mcp/call-log.ts` (`withCallLog`) parchea `server.registerTool`
+  igual que `withToolDeadlines`, así que **ninguna tool nueva necesita hacer
+  nada** para quedar registrada. Se llama ANTES que `withToolDeadlines` en
+  `registerMcpTools` para quedar por fuera y registrar también los tiempos
+  agotados. El insert va en `after()` de `next/server` (no suma latencia) y si
+  falla solo se loguea en consola: nunca rompe la herramienta.
+- `verifyMcpToken` (`lib/mcp/auth.ts`) pone `via`, `apiKeyId` u `oauthGrantId`
+  en `authInfo.extra` para esto.
+- UI: `/actividad-ia` → pestaña **Llamadas MCP** (`?tab=llamadas`; la pestaña
+  "Cambios" sigue siendo `ai_activity`, ahora paginada de 200 en 200). Tarjetas
+  de los últimos 7 días por persona (clic = filtrar), filtros por persona,
+  herramienta, estado y fechas (hora de CDMX), tabla paginada de 50 en 50 con
+  los argumentos desplegables, y **Exportar CSV** con los mismos filtros
+  (`app/api/admin/mcp-calls/route.ts`, solo admin, tope 10,000 filas). Todo el
+  estado vive en la URL. Consultas compartidas en `lib/ai-activity/mcp-calls.ts`.
+- Retención: 180 días; `purgeOldToolCalls()` corre en el cron diario
+  `/api/cron/check-cycles`.
+- Solo RLS de lectura para admin; se escribe con el cliente admin.
+- No guarda lo que la persona le escribe a su IA, solo las herramientas que la
+  IA ejecutó.
 
 ## crear_tarea completo — 2026-10-15
 

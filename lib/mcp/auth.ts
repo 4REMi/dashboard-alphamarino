@@ -10,7 +10,7 @@ async function verifyOAuthAccessToken(bearerToken: string): Promise<AuthInfo | u
   const admin = createAdminClient()
   const { data: grant } = await admin
     .from("mcp_oauth_grants")
-    .select("id, client_id, profile_id, scope, access_expires_at")
+    .select("id, client_id, profile_id, scope, access_expires_at, client:mcp_oauth_clients(client_name)")
     .eq("access_token_hash", sha256(bearerToken))
     .is("revoked_at", null)
     .maybeSingle()
@@ -29,7 +29,12 @@ async function verifyOAuthAccessToken(bearerToken: string): Promise<AuthInfo | u
     clientId: grant.client_id,
     scopes: grant.scope ? grant.scope.split(" ") : [],
     expiresAt,
-    extra: { profileId: grant.profile_id, oauthGrantId: grant.id },
+    // via/oauthGrantId: para el registro de llamadas (lib/mcp/call-log.ts).
+    extra: {
+      profileId: grant.profile_id,
+      oauthGrantId: grant.id,
+      via: `OAuth: ${(grant.client as unknown as { client_name: string } | null)?.client_name ?? grant.client_id}`,
+    },
   }
 }
 
@@ -52,7 +57,7 @@ export async function verifyMcpToken(_req: Request, bearerToken?: string): Promi
   const admin = createAdminClient()
   const { data: key } = await admin
     .from("mcp_api_keys")
-    .select("id, profile_id, revoked_at")
+    .select("id, name, profile_id, revoked_at")
     .eq("key_hash", sha256(bearerToken))
     .is("revoked_at", null)
     .maybeSingle()
@@ -70,6 +75,7 @@ export async function verifyMcpToken(_req: Request, bearerToken?: string): Promi
     token: bearerToken,
     clientId: key.profile_id,
     scopes: [],
-    extra: { profileId: key.profile_id },
+    // via/apiKeyId: para el registro de llamadas (lib/mcp/call-log.ts).
+    extra: { profileId: key.profile_id, apiKeyId: key.id, via: `API key: ${key.name}` },
   }
 }
