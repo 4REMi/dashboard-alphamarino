@@ -53,7 +53,7 @@ async function checkMetaPermissions() {
 
 async function loadBoards(selectId) {
   const settings = await send({ type: "settings" })
-  ;({ boards } = await send({ type: "api", path: "/api/extension/boards" }))
+  ;({ boards = [] } = (await send({ type: "api", path: "/api/extension/boards" })) || {})
   const sel = $("board")
   sel.replaceChildren()
   if (!boards.length) sel.append(new Option("— Crea un board abajo —", ""))
@@ -107,7 +107,7 @@ async function sendAds(adIds, button) {
     }
     const settings = await send({ type: "settings" })
     showMsg(lines.join("\n"), ok.length === results.length && !results.some((r) => r.warning) ? "ok" : ok.length ? "warn" : "err",
-      ok.length ? `${settings.dashboardUrl.replace(/\/+$/, "")}/ad-lab/boards/${boardId}` : undefined)
+      ok.length ? `${new URL(settings.dashboardUrl).origin}/ad-lab/boards/${boardId}` : undefined)
     loadBoards(boardId).catch(() => {})
   } catch (e) {
     showMsg(e.message, "err")
@@ -197,10 +197,11 @@ async function init() {
 }
 
 $("save-settings").addEventListener("click", async () => {
-  const url = $("url").value.trim().replace(/\/+$/, "")
   const key = $("key").value.trim()
-  const origin = originOf(url)
+  const origin = originOf($("url").value.trim())
   if (!origin) return showMsg("La URL debe empezar con https://", "err")
+  // Solo el dominio (p. ej. si se pegó la URL del MCP, …/api/mcp).
+  const url = new URL($("url").value.trim()).origin
   // permissions.request debe ir antes de cualquier await (gesto del usuario).
   const granted = await chrome.permissions.request({ origins: [origin, ...META_ORIGINS] })
   if (!granted) return showMsg("Sin permiso sobre ese dominio la extensión no puede hablar con el dashboard.", "err")
