@@ -43,4 +43,5 @@ next-env.d.ts
 
 # Builds de la extensión (scripts/build-extension.mjs)
 /dist-extension
+/alphamarino-extension-*.zip
 /entregables
