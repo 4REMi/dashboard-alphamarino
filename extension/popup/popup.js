@@ -150,10 +150,34 @@ async function describeTab() {
   }
 }
 
+// El popup se cierra en cuanto pierde el foco (p. ej. al ir a copiar la API key
+// al dashboard). Lo escrito en la conexión se guarda como borrador en
+// storage.session (memoria, se borra al cerrar el navegador) y se restaura.
+const DRAFT_KEY = "connectionDraft"
+const draftStore = chrome.storage.session || chrome.storage.local
+
+async function restoreDraft() {
+  const { [DRAFT_KEY]: draft } = await draftStore.get(DRAFT_KEY)
+  if (!draft) return false
+  if (draft.url) $("url").value = draft.url
+  if (draft.key) $("key").value = draft.key
+  return Boolean(draft.url || draft.key)
+}
+
+function saveDraft() {
+  draftStore.set({ [DRAFT_KEY]: { url: $("url").value, key: $("key").value } })
+}
+
+const clearDraft = () => draftStore.remove(DRAFT_KEY)
+
+$("url").addEventListener("input", saveDraft)
+$("key").addEventListener("input", saveDraft)
+
 async function init() {
   await checkMetaPermissions()
   const settings = await send({ type: "settings" })
   $("url").value = settings.dashboardUrl
+  if (await restoreDraft()) $("settings").open = true
   if (!settings.dashboardUrl || !settings.apiKey) {
     $("settings").open = true
     return
@@ -183,6 +207,7 @@ $("save-settings").addEventListener("click", async () => {
   const update = { dashboardUrl: url }
   if (key) update.apiKey = key
   await chrome.storage.local.set(update)
+  await clearDraft()
   $("key").value = ""
   showMsg("")
   await init()

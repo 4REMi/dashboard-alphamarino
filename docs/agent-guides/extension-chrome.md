@@ -77,7 +77,10 @@ complemento temporal (se borra al cerrar el navegador).
 `chrome://extensions` → Modo desarrollador → «Cargar descomprimida» → carpeta
 `extension/`. Luego, desde el ícono: URL del dashboard + API key personal
 (perfil → tarjeta «API keys de IA (MCP)») → «Guardar y probar». Chrome pide
-permiso sobre el dominio del dashboard: hay que aceptarlo.
+permiso sobre el dominio del dashboard: hay que aceptarlo. El popup se cierra al
+perder el foco (p. ej. al ir a copiar la key al dashboard); lo escrito en URL y
+API key queda como borrador en `chrome.storage.session` y se restaura al volver a
+abrirlo, hasta «Guardar y probar» o cerrar el navegador.
 
 **ID fijo (la conexión no se pierde al actualizar):** `manifest.json` trae `key`
 (llave pública), así que Chrome le da siempre el mismo ID
