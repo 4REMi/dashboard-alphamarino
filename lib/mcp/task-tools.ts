@@ -3,13 +3,15 @@ import type { McpServer, AuthInfo } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { resolveProject } from "@/lib/mcp/resolve-project"
 import { can } from "@/lib/permissions"
-import { updateTask, updateTaskAssignee, updateTaskStatus, deleteTask, createChecklistItem, updateChecklistItem, deleteChecklistItem, toggleChecklistItem } from "@/lib/actions/tasks"
+import { updateTask, updateTaskAssignee, updateTaskStatus, deleteTask, sendTaskReminder, createChecklistItem, updateChecklistItem, deleteChecklistItem, toggleChecklistItem } from "@/lib/actions/tasks"
 import { planChecklist, statusFromChecklist, type ChecklistItemRow, type ChecklistOp } from "@/lib/tasks/checklist-plan"
 
 // Tareas desde el MCP:
 // - detalle_tarea: una tarea con TODO su detalle (solo lectura).
 // - editar_tarea: cambia campos y checklist de una tarea ya creada.
 // - eliminar_tarea: borra una tarea (solo admin, como en el dashboard).
+// - recordar_tarea: el botón "Recordar" del modal (sendTaskReminder): avisa al
+//   responsable que la tarea sigue pendiente, con una nota opcional.
 // Visibilidad igual que el dashboard (RLS de tasks, 001_initial_schema.sql):
 // admin/subadmin ven todo; un empleado solo tareas de proyectos donde es
 // miembro o asignadas a él; las tareas personales solo las ve su dueño.
@@ -31,6 +33,7 @@ type TaskRow = {
   is_personal: boolean; is_pinged: boolean; ping_recipient_ids: string[] | null
   requires_deliverable: boolean; deliverable_instructions: string | null
   assignee_id: string | null; project_id: string | null; assignment_flag?: string | null
+  last_reminded_at?: string | null
   project: { name: string } | null; phase: { name: string } | null
   assignee: { full_name: string } | null; position: { name: string } | null
   sop: { title: string; doc_url: string | null; video_url: string | null } | null
@@ -40,7 +43,7 @@ type TaskRow = {
 const TASK_SELECT = `
   id, title, description, status, due_date, created_at, updated_at, completed_at,
   is_personal, is_pinged, ping_recipient_ids, requires_deliverable, deliverable_instructions,
-  assignee_id, project_id, assignment_flag,
+  assignee_id, project_id, assignment_flag, last_reminded_at,
   project:projects(name), phase:project_phases(name),
   assignee:profiles!tasks_assignee_id_fkey(full_name), position:positions(name),
   sop:sops(title, doc_url, video_url),
@@ -370,6 +373,57 @@ export function registerTaskTools(server: McpServer) {
       if (!a.confirmar) return text(`${desc}${NO_CHANGES}`)
       await deleteTask(t.id, t.project_id, caller.id)
       return text(`✅ Tarea eliminada.\n${desc}`)
+    },
+  )
+
+  server.registerTool(
+    "recordar_tarea",
+    {
+      title: "Recordar una tarea al responsable",
+      description:
+        "Lo mismo que el botón \"Recordar\" del modal de la tarea: le manda al responsable un aviso (Telegram + bandeja del inicio) de que la tarea sigue pendiente, con tu nombre, el proyecto y la fecha límite. Puedes agregar un `mensaje` corto que va en el aviso (p. ej. qué necesitas que haga o confirme). " +
+        "Mismas reglas que el dashboard: la tarea necesita responsable y no estar completada, no puedes recordártela a ti mismo y hay máximo un recordatorio por hora por tarea (si no, dice a qué hora se puede). No cambia la tarea (ni fecha ni descripción). Sin confirmar: true solo muestra a quién y qué se le mandaría.",
+      inputSchema: z.object({
+        ...Target,
+        mensaje: z.string().max(500).optional().describe("Nota opcional que va en el aviso, en una o dos frases"),
+        confirmar: z.boolean().default(false),
+      }),
+    },
+    async (a, ctx: ToolCtx) => {
+      const caller = await getCaller(ctx)
+      if (!caller.canManageTasks) throw new Error("No tienes permiso de tareas (manage_tasks), igual que en el dashboard.")
+      const t = await resolveOneTask(a, caller)
+      if (!t.assignee_id) throw new Error(`"${t.title}" no tiene responsable: no hay a quién recordarle. Asígnala con editar_tarea primero.`)
+      if (t.status === "Done") throw new Error(`"${t.title}" ya está completada: no hay nada que recordar.`)
+      if (t.assignee_id === caller.id) throw new Error(`"${t.title}" es tuya: no puedes recordártela a ti mismo.`)
+
+      const hm = (iso: string) => new Date(iso).toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit", timeZone: "America/Mexico_City" })
+      const nextOk = t.last_reminded_at ? Date.parse(t.last_reminded_at) + 60 * 60 * 1000 : 0
+      if (nextOk > Date.now()) throw new Error(`A "${t.title}" ya se le mandó un recordatorio a las ${hm(t.last_reminded_at!)} (máximo uno por hora). Se puede de nuevo a las ${hm(new Date(nextOk).toISOString())}.`)
+
+      const mensaje = a.mensaje?.trim()
+      const desc = [
+        `Recordar a ${t.assignee?.full_name ?? "el responsable"} la tarea "${t.title}"`,
+        `Proyecto: ${t.project?.name ?? "sin proyecto"} · ${STATUS[t.status] ?? t.status} · vence ${fmt(t.due_date)}${t.due_date && t.due_date.slice(0, 10) < todayMx() ? " (vencida)" : ""}`,
+        mensaje ? `Mensaje: ${mensaje}` : "Sin mensaje extra (solo el aviso de que sigue pendiente).",
+        t.last_reminded_at ? `Último recordatorio: ${fmt(t.last_reminded_at)} ${hm(t.last_reminded_at)}.` : "",
+        "Le llega por Telegram y en la bandeja del inicio.",
+      ].filter(Boolean).join("\n")
+      if (!a.confirmar) return text(`${desc}\n\nNo se envió nada. Si es correcto, vuelve a llamar con confirmar: true.`)
+
+      const res = await sendTaskReminder(t.id, t.project_id, caller.id, mensaje)
+      if (!res.ok) {
+        const when = res.retryAt ? hm(res.retryAt) : null
+        const why = {
+          cooldown: `Ya se le recordó esta tarea hace menos de una hora (máximo uno por hora).${when ? ` Se puede de nuevo a las ${when}.` : ""}`,
+          no_assignee: "La tarea no tiene responsable.",
+          done: "La tarea ya está completada.",
+          self: "No puedes recordarte una tarea a ti mismo.",
+          not_found: "No encontré la tarea (o no la puedes ver).",
+        }[res.reason]
+        throw new Error(`No se envió el recordatorio. ${why}`)
+      }
+      return text(`✅ Recordatorio enviado.\n${desc}`)
     },
   )
 }

@@ -277,3 +277,7 @@ hora por tarea** (si no, dice a qué hora se puede de nuevo). Lo puede usar
 cualquiera con permiso de tareas sobre ese proyecto. El modal muestra cuándo fue
 el último recordatorio (`tasks.last_reminded_at`, migración 129). Es manual:
 no hay recordatorios automáticos.
+
+**Desde Claude (MCP, 2026-12-09):** `recordar_tarea` hace lo mismo que el botón
+(misma action y reglas) y acepta un `mensaje` opcional que va en el aviso.
+Detalle en `mcp-server.md` ("recordar_tarea").

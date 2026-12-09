@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-07
+**Actualizado:** 2026-12-09
 
 ## Qué es y para qué sirve
 
@@ -604,6 +604,15 @@ Campos nuevos (migración 123, todos opcionales e informativos del catálogo): `
   - No se mueve de proyecto ni de fase (la UI tampoco lo permite). Orden de ejecución: campos → responsable → checklist (quitar, editar, agregar, palomear) → estado. No es atómica: si algo falla a la mitad, el error lo dice y hay que revisar con `detalle_tarea`.
 - `eliminar_tarea(titulo, proyecto?, tarea_id?, confirmar)` — **solo admin**. La vista previa dice cuántos ítems de checklist y entregables subidos se pierden con ella (se borran en cascada). Una por llamada. Para cerrarla sin borrar: `completar_tarea`.
 - **Seguridad (mismo patrón de siempre):** la UI solo muestra "Eliminar tarea" a admin, pero `deleteTask` solo pedía `manage_tasks` (que los empleados tienen por defecto), así que cualquiera podía borrar una tarea llamando la acción directo. Ahora `deleteTask` exige rol admin en el servidor (`requireTaskAdmin`). Las acciones de checklist, `updateTask`, `updateTaskAssignee` y `deleteTask` aceptan `actingProfileId` validado con `assertActingProfile`.
+
+## recordar_tarea — 2026-12-09
+
+`lib/mcp/task-tools.ts`. El botón "Recordar" del modal de la tarea, ahora desde el chat.
+
+- `recordar_tarea(titulo, proyecto?, tarea_id?, mensaje?, confirmar)` — llama a la MISMA `sendTaskReminder` (`lib/actions/tasks.ts`) con `actingProfileId`: evento `task_reminder` (Telegram + bandeja del inicio) al responsable, con quién lo manda, proyecto y fecha límite. Busca la tarea igual que `editar_tarea` (misma visibilidad; con varias coincidencias lista y no manda nada).
+- Mismas reglas que la UI, validadas por la action: permiso `manage_tasks`, con responsable, no Done, no a uno mismo, máximo uno por hora por tarea (`tasks.last_reminded_at`). La vista previa ya avisa si está en espera y a qué hora se puede.
+- `mensaje` (opcional, máx. 500): nota que va en el aviso en una línea "💬 …". Nuevo parámetro opcional `note` de `sendTaskReminder` (la UI no lo usa); al armar el texto se le quitan `* _ \` [ ]` porque Telegram (parse_mode Markdown) rechaza el mensaje entero si quedan sin cerrar.
+- No cambia la tarea (ni fecha ni descripción). Dos pasos (`confirmar`).
 
 ## Auditorías de cuentas (solo lectura) — 2026-11-26
 

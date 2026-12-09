@@ -33,12 +33,16 @@ export const NOTIFICATION_EVENTS = {
   // "Recordar" desde el modal de la tarea (sendTaskReminder en
   // lib/actions/tasks.ts): alguien del equipo le reenvía al responsable un
   // aviso de que la tarea sigue pendiente. Manual, máximo uno por hora.
+  // También desde el MCP (`recordar_tarea`), que puede agregar una nota.
   task_reminder: {
     label: "Recordatorio de tarea pendiente",
-    build: (data: { taskTitle: string; projectName?: string; senderName: string; dueDate?: string }, lang: NotificationLang) =>
-      lang === "en"
+    build: (data: { taskTitle: string; projectName?: string; senderName: string; dueDate?: string; note?: string }, lang: NotificationLang) =>
+      (lang === "en"
         ? `⏰ ${data.senderName} is reminding you of a pending task: *${data.taskTitle}*${data.projectName ? ` · ${data.projectName}` : ""}${data.dueDate ? ` (due ${data.dueDate})` : ""}`
-        : `⏰ ${data.senderName} te recuerda una tarea pendiente: *${data.taskTitle}*${data.projectName ? ` · ${data.projectName}` : ""}${data.dueDate ? ` (vence el ${data.dueDate})` : ""}`,
+        : `⏰ ${data.senderName} te recuerda una tarea pendiente: *${data.taskTitle}*${data.projectName ? ` · ${data.projectName}` : ""}${data.dueDate ? ` (vence el ${data.dueDate})` : ""}`) +
+      // Sin caracteres de Markdown en la nota: Telegram (parse_mode Markdown)
+      // rechaza el mensaje entero si quedan sin cerrar.
+      (data.note ? `\n💬 ${data.note.replace(/[*_`[\]]/g, "")}` : ""),
   },
   project_member_added: {
     label: "Agregado a proyecto",

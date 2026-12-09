@@ -226,13 +226,15 @@ export async function updateTaskPinged(id: string, isPinged: boolean, projectId:
 // aviso de que la tarea sigue pendiente (evento task_reminder). Devuelve un
 // resultado en vez de lanzar para que la UI muestre el motivo (en producción
 // Next oculta el mensaje de los errores). Límite: uno por hora por tarea.
+// `note` (opcional, desde el MCP `recordar_tarea`): mensaje corto que va en el
+// aviso debajo del recordatorio.
 const REMINDER_COOLDOWN_MS = 60 * 60 * 1000
 
 export type TaskReminderResult =
   | { ok: true; remindedAt: string }
   | { ok: false; reason: "no_assignee" | "done" | "self" | "cooldown" | "not_found"; retryAt?: string }
 
-export async function sendTaskReminder(id: string, projectId: string | null, actingProfileId?: string): Promise<TaskReminderResult> {
+export async function sendTaskReminder(id: string, projectId: string | null, actingProfileId?: string, note?: string): Promise<TaskReminderResult> {
   assertActingProfile(actingProfileId)
   const user = await requireTaskPermission(projectId, actingProfileId)
 
@@ -267,6 +269,7 @@ export async function sendTaskReminder(id: string, projectId: string | null, act
     projectName: project?.name,
     senderName: sender?.full_name ?? "Alguien del equipo",
     dueDate,
+    note: note?.trim().slice(0, 500) || undefined,
   })
 
   revalidateTaskPaths(projectId)
