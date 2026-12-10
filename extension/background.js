@@ -2,6 +2,16 @@
 // scripts y el popup le mandan { type: "api", path, method, body } y ella
 // agrega la URL del dashboard y la API key guardadas en chrome.storage.
 
+// Solo el dominio: si alguien pegó la URL del MCP (…/api/mcp) u otra página
+// del dashboard, las rutas de la extensión igual van a la raíz.
+function dashboardBase(url) {
+  try {
+    return new URL(url).origin
+  } catch {
+    return url.replace(/\/+$/, "")
+  }
+}
+
 const DEFAULTS = { dashboardUrl: "", apiKey: "", activeBoardId: "", activeBoardName: "" }
 
 async function getSettings() {
@@ -15,7 +25,7 @@ async function api(path, { method = "GET", body } = {}) {
   }
   let res
   try {
-    res = await fetch(s.dashboardUrl.replace(/\/+$/, "") + path, {
+    res = await fetch(dashboardBase(s.dashboardUrl) + path, {
       method,
       headers: {
         Authorization: `Bearer ${s.apiKey}`,

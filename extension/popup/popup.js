@@ -53,7 +53,7 @@ async function checkMetaPermissions() {
 
 async function loadBoards(selectId) {
   const settings = await send({ type: "settings" })
-  ;({ boards } = await send({ type: "api", path: "/api/extension/boards" }))
+  ;({ boards = [] } = (await send({ type: "api", path: "/api/extension/boards" })) || {})
   const sel = $("board")
   sel.replaceChildren()
   if (!boards.length) sel.append(new Option("— Crea un board abajo —", ""))
@@ -107,7 +107,7 @@ async function sendAds(adIds, button) {
     }
     const settings = await send({ type: "settings" })
     showMsg(lines.join("\n"), ok.length === results.length && !results.some((r) => r.warning) ? "ok" : ok.length ? "warn" : "err",
-      ok.length ? `${settings.dashboardUrl.replace(/\/+$/, "")}/ad-lab/boards/${boardId}` : undefined)
+      ok.length ? `${new URL(settings.dashboardUrl).origin}/ad-lab/boards/${boardId}` : undefined)
     loadBoards(boardId).catch(() => {})
   } catch (e) {
     showMsg(e.message, "err")
@@ -150,10 +150,34 @@ async function describeTab() {
   }
 }
 
+// El popup se cierra en cuanto pierde el foco (p. ej. al ir a copiar la API key
+// al dashboard). Lo escrito en la conexión se guarda como borrador en
+// storage.session (memoria, se borra al cerrar el navegador) y se restaura.
+const DRAFT_KEY = "connectionDraft"
+const draftStore = chrome.storage.session || chrome.storage.local
+
+async function restoreDraft() {
+  const { [DRAFT_KEY]: draft } = await draftStore.get(DRAFT_KEY)
+  if (!draft) return false
+  if (draft.url) $("url").value = draft.url
+  if (draft.key) $("key").value = draft.key
+  return Boolean(draft.url || draft.key)
+}
+
+function saveDraft() {
+  draftStore.set({ [DRAFT_KEY]: { url: $("url").value, key: $("key").value } })
+}
+
+const clearDraft = () => draftStore.remove(DRAFT_KEY)
+
+$("url").addEventListener("input", saveDraft)
+$("key").addEventListener("input", saveDraft)
+
 async function init() {
   await checkMetaPermissions()
   const settings = await send({ type: "settings" })
   $("url").value = settings.dashboardUrl
+  if (await restoreDraft()) $("settings").open = true
   if (!settings.dashboardUrl || !settings.apiKey) {
     $("settings").open = true
     return
@@ -173,16 +197,18 @@ async function init() {
 }
 
 $("save-settings").addEventListener("click", async () => {
-  const url = $("url").value.trim().replace(/\/+$/, "")
   const key = $("key").value.trim()
-  const origin = originOf(url)
+  const origin = originOf($("url").value.trim())
   if (!origin) return showMsg("La URL debe empezar con https://", "err")
+  // Solo el dominio (p. ej. si se pegó la URL del MCP, …/api/mcp).
+  const url = new URL($("url").value.trim()).origin
   // permissions.request debe ir antes de cualquier await (gesto del usuario).
   const granted = await chrome.permissions.request({ origins: [origin, ...META_ORIGINS] })
   if (!granted) return showMsg("Sin permiso sobre ese dominio la extensión no puede hablar con el dashboard.", "err")
   const update = { dashboardUrl: url }
   if (key) update.apiKey = key
   await chrome.storage.local.set(update)
+  await clearDraft()
   $("key").value = ""
   showMsg("")
   await init()
