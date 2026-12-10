@@ -86,21 +86,27 @@ export function driveFileUrl(id: string): string {
 interface ServiceAccount { client_email: string; private_key: string; token_uri?: string }
 
 let cachedSa: ServiceAccount | null | undefined
+let saProblem: string | null = null
 function serviceAccount(): ServiceAccount | null {
   if (cachedSa !== undefined) return cachedSa
-  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()
+  let raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()
   cachedSa = null
-  if (raw) {
-    try {
-      const text = raw.startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8")
-      const j = JSON.parse(text) as ServiceAccount
-      if (j.client_email && j.private_key) {
-        cachedSa = { ...j, private_key: j.private_key.replace(/\\n/g, "\n") }
-      }
-    } catch {
-      console.error("[drive] GOOGLE_SERVICE_ACCOUNT_JSON no es un JSON válido")
+  if (!raw) return cachedSa
+  // Tolerar el JSON pegado entre comillas.
+  if ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith('"') && raw.endsWith('"') && !raw.startsWith('"{'))) raw = raw.slice(1, -1).trim()
+  try {
+    let parsed: unknown = JSON.parse(raw.startsWith("{") || raw.startsWith('"') ? raw : Buffer.from(raw, "base64").toString("utf8"))
+    if (typeof parsed === "string") parsed = JSON.parse(parsed)   // JSON escapado como texto
+    const j = parsed as ServiceAccount
+    if (j.client_email && j.private_key) {
+      cachedSa = { ...j, private_key: j.private_key.replace(/\\n/g, "\n") }
+    } else {
+      saProblem = "GOOGLE_SERVICE_ACCOUNT_JSON existe pero no trae client_email y private_key: pega el contenido COMPLETO del archivo .json de la llave."
     }
+  } catch {
+    saProblem = "GOOGLE_SERVICE_ACCOUNT_JSON existe pero no es un JSON válido: pega el contenido completo del archivo .json de la llave, tal cual, sin cortar."
   }
+  if (saProblem) console.error("[drive]", saProblem)
   return cachedSa
 }
 
@@ -108,6 +114,12 @@ const apiKey = () => process.env.GOOGLE_DRIVE_API_KEY?.trim() || null
 
 export function driveConfigured(): boolean {
   return !!serviceAccount() || !!apiKey()
+}
+
+// Por qué no está configurado (para el mensaje de error), o null si sí.
+export function driveConfigProblem(): string | null {
+  if (driveConfigured()) return null
+  return saProblem ?? "La importación desde Google Drive no está configurada: falta la variable GOOGLE_SERVICE_ACCOUNT_JSON en el servidor (Vercel → Settings → Environment Variables, entorno Production) o falta volver a desplegar después de agregarla."
 }
 
 // Correo con el que hay que compartir carpetas privadas (o null).
@@ -159,7 +171,7 @@ async function authChain(): Promise<Auth[]> {
   if (sa) chain.push({ kind: "sa", token: await serviceAccountToken(sa) })
   const key = apiKey()
   if (key) chain.push({ kind: "key", key })
-  if (!chain.length) throw new DriveError("La importación desde Google Drive no está configurada todavía (falta GOOGLE_SERVICE_ACCOUNT_JSON en el servidor).")
+  if (!chain.length) throw new DriveError(driveConfigProblem() ?? "La importación desde Google Drive no está configurada.")
   return chain
 }
 

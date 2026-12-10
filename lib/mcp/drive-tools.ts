@@ -7,7 +7,7 @@ import { resolveProject } from "@/lib/mcp/resolve-project"
 import { importProgressLabel } from "@/lib/utils/import-progress"
 import { findBrief, findConcept } from "@/lib/mcp/script-tools"
 import {
-  driveConfigured, driveFileUrl, driveServiceAccountEmail, getDriveFile, importableProblem, listDriveFolder, parseDriveUrl,
+  driveConfigProblem, driveFileUrl, driveServiceAccountEmail, getDriveFile, importableProblem, listDriveFolder, parseDriveUrl,
   type DriveFile,
 } from "@/lib/drive/client"
 import {
@@ -36,7 +36,8 @@ function profileOf(ctx: ToolCtx): string {
 }
 
 function requireConfigured() {
-  if (!driveConfigured()) throw new Error("La importación desde Google Drive no está configurada en el servidor (falta GOOGLE_SERVICE_ACCOUNT_JSON). Pídele al admin que la configure.")
+  const problem = driveConfigProblem()
+  if (problem) throw new Error(problem)
 }
 
 function fmtFile(f: DriveFile, dup?: DriveDuplicate) {
