@@ -17,12 +17,17 @@
 import { headers } from "next/headers"
 import { createAdminClient } from "@/lib/supabase/admin"
 import {
-  DriveError, downloadDriveFile, downloadDriveThumbnail, extensionFor, getDriveFile, importableProblem,
+  DriveError, downloadDriveThumbnail, extensionFor, getDriveFile, importableProblem, openDriveStream,
   type DriveFile,
 } from "@/lib/drive/client"
+import { StorageUploadError, TUS_CHUNK, createResumableUpload, patchChunk, resumableOffset } from "@/lib/storage/resumable-upload"
 
 const BATCH = 2
-const STALE_MS = 6 * 60_000     // una importación no pasa de ~5 min (límite de Vercel)
+const STALE_MS = 6 * 60_000     // una vuelta no pasa de ~5 min (límite de Vercel)
+// Cada vuelta del trabajador copia hasta este tiempo; si el video no
+// terminó, guarda su avance y vuelve a la cola para la siguiente vuelta.
+const SLICE_MS = 230_000
+const PROGRESS_EVERY = 5 * TUS_CHUNK  // guardar avance cada ~30 MB
 const MAX_ATTEMPTS = 3
 const BUCKET = "creative-assets"
 
@@ -154,13 +159,15 @@ export interface DriveImportState {
   fileType: string | null
   filePath: string | null
   thumbnailPath: string | null
+  bytesDone: number | null
+  bytesTotal: number | null
 }
 
 export async function getDriveImportStatuses(projectId: string, assetIds: string[]): Promise<DriveImportState[]> {
   if (!assetIds.length) return []
   const { data } = await db()
     .from("creative_assets")
-    .select("id, import_status, import_error, drive_file_name, file_type, file_path, thumbnail_path")
+    .select("id, import_status, import_error, drive_file_name, file_type, file_path, thumbnail_path, import_bytes_done, import_bytes_total")
     .eq("project_id", projectId)
     .in("id", assetIds)
   return (data ?? []).map((r) => ({
@@ -171,6 +178,8 @@ export async function getDriveImportStatuses(projectId: string, assetIds: string
     fileType: (r.file_type as string | null) ?? null,
     filePath: (r.file_path as string | null) ?? null,
     thumbnailPath: (r.thumbnail_path as string | null) ?? null,
+    bytesDone: r.import_bytes_done != null ? Number(r.import_bytes_done) : null,
+    bytesTotal: r.import_bytes_total != null ? Number(r.import_bytes_total) : null,
   }))
 }
 
@@ -191,8 +200,10 @@ export async function driveQueueNeedsKick(): Promise<boolean> {
 
 export async function processDriveImportQueue(): Promise<{ processed: number; remaining: number }> {
   const admin = db()
+  const deadline = Date.now() + SLICE_MS
 
-  // Importaciones que se quedaron colgadas (la función murió) → a la cola otra vez.
+  // Vueltas que se quedaron colgadas (la función murió) → a la cola otra vez.
+  // Conservan su avance: la siguiente vuelta continúa desde ahí.
   const staleBefore = new Date(Date.now() - STALE_MS).toISOString()
   await admin.from("creative_assets")
     .update({ import_status: "pending" })
@@ -216,69 +227,172 @@ export async function processDriveImportQueue(): Promise<{ processed: number; re
     if (data?.length) claimed.push(c.id as string)
   }
 
-  await Promise.all(claimed.map((id) => runDriveImport(id)))
+  await Promise.all(claimed.map((id) => runDriveImport(id, deadline)))
 
   const { count } = await admin.from("creative_assets").select("id", { count: "exact", head: true }).eq("import_status", "pending")
   return { processed: claimed.length, remaining: count ?? 0 }
 }
 
-async function runDriveImport(assetId: string): Promise<void> {
+class OutOfSlice extends Error {}
+
+interface ImportRow {
+  id: string
+  project_id: string
+  drive_file_id: string | null
+  drive_resource_key: string | null
+  import_attempts: number | null
+  import_upload_url: string | null
+  import_target_path: string | null
+  import_bytes_done: number | null
+}
+
+async function runDriveImport(assetId: string, deadline: number): Promise<void> {
   const admin = db()
-  const { data: row } = await admin
+  const { data } = await admin
     .from("creative_assets")
-    .select("id, project_id, drive_file_id, drive_resource_key, import_attempts, file_type")
+    .select("id, project_id, drive_file_id, drive_resource_key, import_attempts, import_upload_url, import_target_path, import_bytes_done")
     .eq("id", assetId)
     .single()
+  const row = data as ImportRow | null
   if (!row?.drive_file_id) {
     await admin.from("creative_assets").update({ import_status: "error", import_error: "El asset no tiene archivo de Drive." }).eq("id", assetId)
     return
   }
+  const startedAt = Number(row.import_bytes_done ?? 0)
 
   try {
-    const file = await getDriveFile(row.drive_file_id as string, (row.drive_resource_key as string | null) ?? null)
+    const file = await getDriveFile(row.drive_file_id, row.drive_resource_key)
     const problem = importableProblem(file)
     if (problem) throw new DriveError(`${problem}.`)
-
-    const { data, contentType } = await downloadDriveFile(file)
+    if (file.size == null || file.size <= 0) throw new DriveError("Drive no informa el tamaño de este archivo, así que no se puede copiar.")
     const kind = file.kind === "video" ? "video" : "image"
-    const base = `${row.project_id}/${crypto.randomUUID()}`
-    const path = `${base}/${kind}.${extensionFor(file)}`
-    const { error: upErr } = await admin.storage.from(BUCKET).upload(path, data, { contentType, upsert: false })
-    if (upErr) throw new DriveError(`No se pudo guardar en Storage: ${upErr.message}`, 0, true)
+    const contentType = file.mimeType || (kind === "video" ? "video/mp4" : "image/jpeg")
 
+    // ¿Hay una copia a medias que se pueda continuar?
+    let uploadUrl = row.import_upload_url
+    let path = row.import_target_path
+    let offset = 0
+    if (uploadUrl && path) {
+      const o = await resumableOffset(uploadUrl).catch(() => null)
+      if (o == null) uploadUrl = null
+      else offset = o
+    }
+    if (!uploadUrl || !path) {
+      path = `${row.project_id}/${crypto.randomUUID()}/${kind}.${extensionFor(file)}`
+      uploadUrl = await createResumableUpload({ bucket: BUCKET, path, size: file.size, contentType })
+      offset = 0
+      await admin.from("creative_assets").update({
+        import_upload_url: uploadUrl, import_target_path: path, import_bytes_done: 0, import_bytes_total: file.size,
+      }).eq("id", assetId)
+    }
+
+    if (offset < file.size) offset = await copyFromDrive(assetId, file, uploadUrl, offset, deadline)
+
+    // Completo: miniatura y dejar el asset como uno subido a mano.
     let thumbPath: string | null = kind === "image" ? path : null
     if (kind === "video") {
       const thumb = await downloadDriveThumbnail(file)
       if (thumb) {
-        const tp = `${base}/thumbnail.jpg`
-        const { error: tErr } = await admin.storage.from(BUCKET).upload(tp, thumb, { contentType: "image/jpeg", upsert: false })
+        const tp = path.replace(/\/[^/]+$/, "/thumbnail.jpg")
+        const { error: tErr } = await admin.storage.from(BUCKET).upload(tp, thumb, { contentType: "image/jpeg", upsert: true })
         if (!tErr) thumbPath = tp
       }
     }
-
     const { data: { publicUrl } } = admin.storage.from(BUCKET).getPublicUrl(path)
     await admin.from("creative_assets").update({
-      file_path:         path,
-      thumbnail_path:    thumbPath,
-      asset_url:         publicUrl,
-      file_type:         kind,
-      drive_file_name:   file.name,
-      import_status:     null,
-      import_error:      null,
-      import_started_at: null,
+      file_path:          path,
+      thumbnail_path:     thumbPath,
+      asset_url:          publicUrl,
+      file_type:          kind,
+      drive_file_name:    file.name,
+      import_status:      null,
+      import_error:       null,
+      import_started_at:  null,
+      import_upload_url:  null,
+      import_bytes_done:  file.size,
+      import_bytes_total: file.size,
     }).eq("id", assetId)
   } catch (e) {
+    const { data: now } = await admin.from("creative_assets").select("import_bytes_done").eq("id", assetId).single()
+    const progressed = Number(now?.import_bytes_done ?? 0) > startedAt
+    if (e instanceof OutOfSlice) {
+      // Se acabó esta vuelta, no es un fallo: a la cola con su avance y sin
+      // gastar intento.
+      await admin.from("creative_assets").update({
+        import_status: "pending", import_started_at: null, import_attempts: Math.max(0, (row.import_attempts ?? 1) - 1),
+      }).eq("id", assetId)
+      return
+    }
     const message = e instanceof Error ? e.message : String(e)
-    const transient = e instanceof DriveError ? e.transient : true
-    const attempts = (row.import_attempts as number) ?? 1
+    const transient = e instanceof DriveError || e instanceof StorageUploadError ? e.transient : true
+    // Si avanzó algo antes de fallar, el intento no cuenta (videos largos
+    // con un corte de red a la mitad).
+    const attempts = progressed ? 0 : (row.import_attempts ?? 1)
     const retry = transient && attempts < MAX_ATTEMPTS
     console.error(`[drive-import] ${assetId} falló (intento ${attempts}${retry ? ", se reintenta" : ""}):`, message)
     await admin.from("creative_assets").update({
       import_status: retry ? "pending" : "error",
       import_error:  retry ? null : message.slice(0, 500),
       import_started_at: null,
+      ...(progressed ? { import_attempts: 0 } : {}),
     }).eq("id", assetId)
   }
+}
+
+// Copia Drive → Storage por trozos de 6 MB desde `offset`. Regresa el offset
+// final (= tamaño) o lanza OutOfSlice si se acabó el tiempo de esta vuelta
+// (el avance queda guardado).
+async function copyFromDrive(assetId: string, file: DriveFile, uploadUrl: string, offset: number, deadline: number): Promise<number> {
+  const admin = db()
+  const total = file.size!
+  const reader = (await openDriveStream(file, offset)).getReader()
+  const buf = new Uint8Array(TUS_CHUNK)
+  let filled = 0
+  let savedAt = offset
+
+  const save = async () => {
+    savedAt = offset
+    await admin.from("creative_assets").update({ import_bytes_done: offset }).eq("id", assetId)
+  }
+  const flush = async () => {
+    if (!filled) return
+    offset = await patchChunk(uploadUrl, offset, buf.subarray(0, filled))
+    filled = 0
+    if (offset - savedAt >= PROGRESS_EVERY) await save()
+  }
+
+  try {
+    while (true) {
+      if (Date.now() > deadline) {
+        await save()
+        throw new OutOfSlice()
+      }
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (e) {
+        await save()
+        throw new DriveError(`La descarga desde Drive se cortó (${e instanceof Error ? e.message : String(e)}).`, 0, true)
+      }
+      if (chunk.done) break
+      let data = chunk.value
+      while (data.byteLength) {
+        const n = Math.min(TUS_CHUNK - filled, data.byteLength)
+        buf.set(data.subarray(0, n), filled)
+        filled += n
+        data = data.subarray(n)
+        if (filled === TUS_CHUNK) {
+          try { await flush() } catch (e) { await save(); throw e }
+        }
+      }
+    }
+    try { await flush() } catch (e) { await save(); throw e }
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  await save()
+  if (offset !== total) throw new DriveError(`La copia quedó incompleta (${offset} de ${total} bytes).`, 0, true)
+  return offset
 }
 
 // Despierta al trabajador (responde al instante y procesa en su propia

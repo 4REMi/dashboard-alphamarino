@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache"
 import type { McpServer, AuthInfo } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { resolveProject } from "@/lib/mcp/resolve-project"
+import { importProgressLabel } from "@/lib/utils/import-progress"
 import { findBrief, findConcept } from "@/lib/mcp/script-tools"
 import {
   driveConfigured, driveFileUrl, driveServiceAccountEmail, getDriveFile, importableProblem, listDriveFolder, parseDriveUrl,
@@ -72,7 +73,7 @@ export function registerDriveTools(server: McpServer) {
     "drive_ver_link",
     {
       title: "Google Drive: ver link",
-      description: "Solo lectura. Lee un link de Google Drive (archivo o carpeta) sin importar nada: nombre, tipo, peso y duración de cada video/imagen, si se puede importar (máx. 150 MB por video, 20 MB por imagen) y si ya se importó antes a ese proyecto. Para carpetas lista sus videos e imágenes (no entra a subcarpetas). Úsala antes de importar_creativo_drive / importar_carpeta_drive.",
+      description: "Solo lectura. Lee un link de Google Drive (archivo o carpeta) sin importar nada: nombre, tipo, peso y duración de cada video/imagen, si se puede importar (máx. 2 GB por video —ajustable con DRIVE_MAX_VIDEO_MB—, 20 MB por imagen) y si ya se importó antes a ese proyecto. Para carpetas lista sus videos e imágenes (no entra a subcarpetas). Úsala antes de importar_creativo_drive / importar_carpeta_drive.",
       inputSchema: z.object({
         proyecto: z.string().describe("Proyecto al que se importaría (para avisar duplicados)"),
         link: z.string().min(5).describe("Link de Drive de un archivo o carpeta"),
@@ -164,7 +165,7 @@ export function registerDriveTools(server: McpServer) {
       })
       await scheduleWorker()
       revalidatePath(`/projects/${p.id}`)
-      return text(`⏳ Importando (asset_id ${assetId}).\n${desc}\n\nTarda de segundos a un par de minutos según el peso. Revisa con estado_importacion_drive (proyecto "${p.name}").`)
+      return text(`⏳ Importando (asset_id ${assetId}).\n${desc}\n\nTarda de segundos a varios minutos según el peso (un video de 1-2 GB puede tardar 5-10 min). Revisa con estado_importacion_drive (proyecto "${p.name}").`)
     },
   )
 
@@ -258,7 +259,7 @@ export function registerDriveTools(server: McpServer) {
       if (!ids.length) return text(`${p.name} no tiene importaciones desde Drive en curso ni recientes.`)
       const states = await getDriveImportStatuses(p.id, ids)
       const label = (s: (typeof states)[number]) =>
-        s.status === "pending" ? "⏳ en cola" : s.status === "importing" ? "⏳ importando" : s.status === "error" ? `❌ falló: ${s.error ?? "sin detalle"}` : "✅ listo"
+        s.status === "pending" ? `⏳ en cola${s.bytesDone ? ` (lleva ${importProgressLabel(s.bytesDone, s.bytesTotal)})` : ""}` : s.status === "importing" ? `⏳ importando${importProgressLabel(s.bytesDone, s.bytesTotal) ? ` ${importProgressLabel(s.bytesDone, s.bytesTotal)}` : ""}` : s.status === "error" ? `❌ falló: ${s.error ?? "sin detalle"}` : "✅ listo"
       const { data: concepts } = await db().from("creative_assets").select("id, drive_file_id, concept:creative_concepts!concept_id(name)").in("id", states.map((s) => s.id))
       const extra = new Map((concepts ?? []).map((r) => [r.id as string, { concept: (r.concept as unknown as { name: string } | null)?.name ?? null, fileId: r.drive_file_id as string | null }]))
       const lines = states.map((s) => {

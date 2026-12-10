@@ -23,6 +23,7 @@ import { PortalReferencesToggle } from "./portal-references-toggle"
 import { isNewInCycle } from "@/lib/utils/new-creatives"
 import { NewCreativesCounter } from "./new-creatives-counter"
 import { retryDriveImport } from "@/lib/actions/drive-import"
+import { importProgressLabel } from "@/lib/utils/import-progress"
 import { PlatformIcon } from "@/components/ui/platform-icon"
 import { ConceptAnalysisModal } from "@/components/ad-lab/concept-analysis-modal"
 import { toAnalysis } from "@/components/projects/hub/creatives/classify-uploader"
@@ -292,7 +293,7 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
   const importing = a.import_status === "pending" || a.import_status === "importing"
   const importFailed = a.import_status === "error"
   const status = importing
-    ? { label: "Importando de Drive…", detail: a.drive_file_name ?? "Copiando el archivo al Dashboard." }
+    ? { label: `Importando de Drive${importProgressLabel(a.import_bytes_done, a.import_bytes_total) ? ` · ${importProgressLabel(a.import_bytes_done, a.import_bytes_total)}` : "…"}`, detail: a.drive_file_name ?? "Copiando el archivo al Dashboard." }
     : importFailed
       ? { label: "Falló la importación", detail: a.drive_file_name ?? "Desde Google Drive" }
       : assetStatus(a)

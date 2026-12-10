@@ -666,7 +666,7 @@ function DriveSourcePanel({ url, onUrl, onCheck, loading, preview, selected, onS
           </Button>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          Link de un video/imagen o de una carpeta. El Dashboard copia el archivo a su almacenamiento en segundo plano (hasta 150 MB por video); puedes cerrar esta ventana.
+          Link de un video/imagen o de una carpeta. El Dashboard copia el archivo a su almacenamiento en segundo plano (videos de hasta 2 GB); puedes cerrar esta ventana.
         </p>
       </div>
 

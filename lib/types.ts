@@ -975,6 +975,8 @@ export interface CreativeAsset {
   drive_file_name?: string | null
   import_status?: "pending" | "importing" | "error" | null
   import_error?: string | null
+  import_bytes_done?: number | null
+  import_bytes_total?: number | null
   // admin/subadmin only
   ctr: number | null
   cpc: number | null

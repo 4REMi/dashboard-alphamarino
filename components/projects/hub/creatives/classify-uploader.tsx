@@ -5,6 +5,7 @@ import { Upload, Loader2, Check, Plus, Film, ImageIcon, AlertTriangle, Eye, Mic,
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { createClient } from "@/lib/supabase/client"
 import { captureVideoThumbnail } from "@/components/projects/hub/creatives/asset-modal"
+import { importProgressLabel } from "@/lib/utils/import-progress"
 import { previewDriveLink, importDriveFilesAsDrafts, getDriveImportStatus, type DrivePreview } from "@/lib/actions/drive-import"
 import { registerUploadedAsset, classifyAsset, assignAssetToConcept, createConceptFromAsset, type Classification, type ConceptDraft } from "@/lib/actions/creative-classify"
 import type { BrandLine } from "@/lib/types"
@@ -45,6 +46,7 @@ type Item = {
   // Subido desde la computadora (file) o importado desde Google Drive (drive).
   file?: File
   drive?: boolean
+  progress?: string | null
   previewUrl: string
   stage: "uploading" | "analyzing" | "ready" | "done" | "error"
   error?: string
@@ -136,7 +138,8 @@ export function ClassifyUploader({ projectId, cycleId, brandLines, lineId, open,
       try { states = await getDriveImportStatus(projectId, [...pending.keys()]) } catch { continue }
       for (const st of states) {
         const it = pending.get(st.id)
-        if (!it || st.status === "pending" || st.status === "importing") continue
+        if (!it) continue
+        if (st.status === "pending" || st.status === "importing") { patch(it.key, { progress: importProgressLabel(st.bytesDone, st.bytesTotal) }); continue }
         pending.delete(st.id)
         if (st.status === "error") { patch(it.key, { stage: "error", error: st.error ?? "No se pudo importar" }); continue }
         const ready = { ...it, stage: "analyzing" as const, previewUrl: st.filePath ? ASSET_BASE + st.filePath : "" }
@@ -257,7 +260,7 @@ function ItemCard({ it, brandLines, onDraft, onAssign, onCreate }: { it: Item; b
           <div className="flex items-center gap-2 text-xs text-muted-foreground">{it.isImage ? <ImageIcon className="w-3.5 h-3.5" /> : <Film className="w-3.5 h-3.5" />}{it.drive && <HardDrive className="w-3.5 h-3.5" />}<span className="truncate">{it.name}</span></div>
 
           {(it.stage === "uploading" || (it.stage === "analyzing" && !r)) && (
-            <p className="text-sm flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />{it.stage === "uploading" ? (it.drive ? "Importando desde Google Drive…" : "Subiendo…") : it.isImage ? "Analizando la imagen…" : "Transcribiendo y viendo el video…"}</p>
+            <p className="text-sm flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />{it.stage === "uploading" ? (it.drive ? `Importando desde Google Drive${it.progress ? ` · ${it.progress}` : "…"}` : "Subiendo…") : it.isImage ? "Analizando la imagen…" : "Transcribiendo y viendo el video…"}</p>
           )}
           {it.stage === "error" && <p className="text-sm text-red-600 flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />{it.error}</p>}
           {it.stage === "done" && <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5"><Check className="w-4 h-4" />{it.doneLabel}</p>}

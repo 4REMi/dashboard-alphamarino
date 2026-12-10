@@ -469,9 +469,27 @@ funcionan igual.
   temporales (red, límite de Google) se reintentan hasta 3 veces; si falla de
   plano, la tarjeta queda «No se pudo importar» con el motivo y **Reintentar**.
   Una importación colgada más de 6 min vuelve a la cola sola.
-- **Límites**: 150 MB por video, 20 MB por imagen (los mismos de la subida a
-  mano); carpetas: no se recorren subcarpetas (se avisan), máx. 50 archivos por
-  importación desde la UI y 30 por llamada del MCP.
+- **Límites**: **2 GB por video** (ajustable con `DRIVE_MAX_VIDEO_MB`; 2 GB es lo
+  que acepta la Files API de Gemini para el análisis), 20 MB por imagen. La subida
+  a mano desde la computadora sigue en 150 MB. Carpetas: no se recorren
+  subcarpetas (se avisan), máx. 50 archivos por importación desde la UI y 30 por
+  llamada del MCP.
+- **Videos grandes, por trozos**: la copia Drive → Storage va en trozos de 6 MB
+  con la subida reanudable (TUS) de Supabase (`lib/storage/resumable-upload.ts`),
+  nunca con el archivo entero en memoria. Cada vuelta del trabajador copia hasta
+  ~230 s; si no terminó, guarda el avance (`import_bytes_done`, la URL de subida
+  y la ruta) y vuelve a la cola; la siguiente vuelta pide a Drive desde ese byte
+  (`Range`). Un corte de red a la mitad tampoco empieza de cero, y si hubo avance
+  no gasta intento. La tarjeta muestra «Importando de Drive · 45% de 1.2 GB».
+  Un video de 1-2 GB puede tardar 5-10 min.
+- **Supabase debe aceptar el tamaño**: Supabase → Storage → Settings → «Upload
+  file size limit» (y el límite del bucket `creative-assets`, si tiene) debe ser
+  ≥ el límite de arriba. Si no, la importación falla con un mensaje que lo dice.
+- **Análisis con IA de videos grandes**: `describeVideo`
+  (`lib/ai/video-understanding.ts`) manda los videos de más de 100 MB a la Files
+  API de Gemini por trozos de 8 MB mientras los descarga (antes cargaba el video
+  entero en memoria). Si no alcanza el tiempo, el análisis sigue solo con la
+  transcripción, como siempre.
 - **Duplicados**: se guarda `drive_file_id`; al revisar un link se avisa «Ya se
   importó a este proyecto (concepto X)». Se puede importar otra vez a propósito.
 - **Miniatura**: la que genera Drive (`thumbnailLink`). Si Drive aún no la tiene
@@ -479,7 +497,9 @@ funcionan igual.
 - **Columnas** (migración 141): `source_kind` ('drive'), `drive_file_id`,
   `drive_resource_key`, `drive_file_name`, `import_status`
   (NULL = listo · pending · importing · error), `import_error`,
-  `import_attempts`, `import_started_at`.
+  `import_attempts`, `import_started_at`, y para continuar copias a medias
+  `import_upload_url`, `import_target_path`, `import_bytes_done`,
+  `import_bytes_total`.
 - **Permiso**: el mismo que subir un asset (admin/subadmin o miembro del proyecto).
 
 ### Configuración (una sola vez, admin)

@@ -83,6 +83,66 @@ async function uploadToGemini(key: string, buf: Buffer, mime: string, b: ReturnT
   throw new OutOfTime()
 }
 
+// Videos muy grandes (importados de Drive, hasta 2 GB): se pasan a la Files
+// API por trozos de 8 MB desde la descarga, sin cargarlos enteros en
+// memoria (con 1-2 GB la función se quedaba sin memoria).
+const STREAM_OVER = 100 * 1024 * 1024
+const GEMINI_CHUNK = 8 * 1024 * 1024   // múltiplo de 256 KB, como pide la Files API
+
+async function streamToGemini(key: string, body: ReadableStream<Uint8Array>, size: number, mime: string, b: ReturnType<typeof budget>): Promise<string> {
+  const start = await fetch(`${G}/upload/v1beta/files?key=${key}`, {
+    method: "POST",
+    signal: b.signal(30_000),
+    headers: { "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(size), "X-Goog-Upload-Header-Content-Type": mime, "Content-Type": "application/json" },
+    body: JSON.stringify({ file: { display_name: "creative" } }),
+  })
+  const uploadUrl = start.headers.get("x-goog-upload-url")
+  if (!uploadUrl) throw new Error(`Files API start ${start.status}`)
+  const reader = body.getReader()
+  const buf = new Uint8Array(GEMINI_CHUNK)
+  let filled = 0
+  let offset = 0
+  let final: { file?: { name?: string } } | null = null
+  const send = async (last: boolean) => {
+    const res = await fetch(uploadUrl, {
+      method: "POST",
+      signal: b.signal(60_000),
+      headers: { "X-Goog-Upload-Offset": String(offset), "X-Goog-Upload-Command": last ? "upload, finalize" : "upload", "Content-Length": String(filled) },
+      body: buf.subarray(0, filled),
+    })
+    if (!res.ok) throw new Error(`Files API upload ${res.status}`)
+    if (last) final = await res.json()
+    offset += filled
+    filled = 0
+  }
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      let data = value
+      while (data.byteLength) {
+        const n = Math.min(GEMINI_CHUNK - filled, data.byteLength)
+        buf.set(data.subarray(0, n), filled)
+        filled += n
+        data = data.subarray(n)
+        if (filled === GEMINI_CHUNK && offset + filled < size) await send(false)
+      }
+    }
+    await send(true)
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  const name = (final as { file?: { name?: string } } | null)?.file?.name
+  if (!name) throw new Error("Files API no regresó el archivo")
+  while (b.left() > 5_000) {
+    const f = await (await fetch(`${G}/v1beta/${name}?key=${key}`, { signal: b.signal(15_000) })).json()
+    if (f.state === "ACTIVE") return f.uri as string
+    if (f.state === "FAILED") throw new Error("Gemini no pudo procesar el video")
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+  throw new OutOfTime()
+}
+
 // Modelos en orden: GEMINI_MODEL (si se define en Vercel), el Flash actual
 // que recomienda Google, el alias del Flash vigente y un respaldo. (2.5 Flash
 // ya no está disponible para cuentas nuevas.)
@@ -93,14 +153,22 @@ async function viaGoogle(url: string, kind: "video" | "image", deadline: number)
   if (!key) return { d: null, error: "Falta GEMINI_API_KEY en el servidor (¿se hizo redeploy después de agregarla?)" }
   const b = budget(deadline)
   try {
-    const res0 = await fetch(url, { signal: b.signal(60_000) })
+    // Sin tope de 60 s para la descarga cuando es grande: se manda a Gemini
+    // mientras se descarga, dentro del presupuesto total.
+    const res0 = await fetch(url, { signal: b.signal() })
     if (!res0.ok) return { d: null, error: `No se pudo descargar el archivo (${res0.status})` }
     let mime = res0.headers.get("content-type")?.split(";")[0] || ""
     if (!/^(video|image)\//.test(mime)) mime = kind === "image" ? "image/jpeg" : "video/mp4"
-    const buf = Buffer.from(await res0.arrayBuffer())
-    const mediaPart = buf.length <= 18_000_000
-      ? { inline_data: { mime_type: mime, data: buf.toString("base64") } }
-      : { file_data: { mime_type: mime, file_uri: await uploadToGemini(key, buf, mime, b) } }
+    const size = Number(res0.headers.get("content-length") ?? 0)
+    let mediaPart
+    if (size > STREAM_OVER && res0.body) {
+      mediaPart = { file_data: { mime_type: mime, file_uri: await streamToGemini(key, res0.body, size, mime, b) } }
+    } else {
+      const buf = Buffer.from(await res0.arrayBuffer())
+      mediaPart = buf.length <= 18_000_000
+        ? { inline_data: { mime_type: mime, data: buf.toString("base64") } }
+        : { file_data: { mime_type: mime, file_uri: await uploadToGemini(key, buf, mime, b) } }
+    }
     let lastError = "sin respuesta"
     let saturated = false
     // Saturación (503/429/500) es temporal: se reintenta con espera y, si

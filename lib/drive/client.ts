@@ -21,8 +21,18 @@ const SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 const FOLDER_MIME = "application/vnd.google-apps.folder"
 const SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 
-export const DRIVE_MAX_VIDEO_BYTES = 150 * 1024 * 1024   // mismo límite que la subida a mano
+// Videos: 2 GB por defecto (lo que acepta la Files API de Gemini para el
+// análisis; Meta acepta más). Ajustable con DRIVE_MAX_VIDEO_MB. Se copian a
+// Storage por trozos (lib/storage/resumable-upload.ts), sin cargarlos
+// enteros en memoria. Supabase debe permitir ese tamaño (Storage → Settings).
+const envMb = Number(process.env.DRIVE_MAX_VIDEO_MB)
+export const DRIVE_MAX_VIDEO_BYTES = (Number.isFinite(envMb) && envMb > 0 ? envMb : 2048) * 1024 * 1024
 export const DRIVE_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+export const maxLabel = (kind: "video" | "image") => {
+  const mb = (kind === "video" ? DRIVE_MAX_VIDEO_BYTES : DRIVE_MAX_IMAGE_BYTES) / 1024 / 1024
+  return mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${Math.round(mb)} MB`
+}
+const fmtSize = (bytes: number) => bytes >= 1024 ** 3 ? `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB` : `${Math.round(bytes / 1024 / 1024)} MB`
 
 export class DriveError extends Error {
   constructor(message: string, readonly status = 0, readonly transient = false) {
@@ -160,6 +170,7 @@ async function driveGet(
   params: Record<string, string>,
   resourceKeys: { id: string; key: string | null }[],
   timeoutMs = 20_000,
+  extraHeaders: Record<string, string> = {},
 ): Promise<Response> {
   const chain = await authChain()
   const rk = resourceKeys.filter((r) => r.key).map((r) => `${r.id}/${r.key}`).join(",")
@@ -167,7 +178,7 @@ async function driveGet(
   for (const auth of chain) {
     const qs = new URLSearchParams({ supportsAllDrives: "true", ...params })
     if (auth.kind === "key") qs.set("key", auth.key)
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = { ...extraHeaders }
     if (auth.kind === "sa") headers.Authorization = `Bearer ${auth.token}`
     if (rk) headers["X-Goog-Drive-Resource-Keys"] = rk
     let res: Response
@@ -304,26 +315,40 @@ export function importableProblem(f: DriveFile): string | null {
   if (f.kind === "folder") return "Es una carpeta"
   if (f.kind !== "video" && f.kind !== "image") return "No es video ni imagen"
   const max = f.kind === "video" ? DRIVE_MAX_VIDEO_BYTES : DRIVE_MAX_IMAGE_BYTES
-  if (f.size != null && f.size > max) return `Pesa ${Math.round(f.size / 1024 / 1024)} MB (máximo ${f.kind === "video" ? 150 : 20} MB)`
+  if (f.size != null && f.size > max) return `Pesa ${fmtSize(f.size)} (máximo ${maxLabel(f.kind)})`
   return null
 }
 
 // ── Descargas ────────────────────────────────────────────────────────
 
+// Archivo completo en memoria: solo para imágenes y archivos chicos.
 export async function downloadDriveFile(f: DriveFile, timeoutMs = 240_000): Promise<{ data: ArrayBuffer; contentType: string }> {
   const res = await driveGet(`/files/${encodeURIComponent(f.id)}`, { alt: "media" }, [{ id: f.id, key: f.resourceKey }], timeoutMs)
   const max = f.kind === "video" ? DRIVE_MAX_VIDEO_BYTES : DRIVE_MAX_IMAGE_BYTES
   const len = Number(res.headers.get("content-length") ?? 0)
-  if (len > max) throw new DriveError(`El archivo pesa ${Math.round(len / 1024 / 1024)} MB (máximo ${f.kind === "video" ? 150 : 20} MB).`)
+  if (len > max) throw new DriveError(`El archivo pesa ${fmtSize(len)} (máximo ${maxLabel(f.kind === "video" ? "video" : "image")}).`)
   let data: ArrayBuffer
   try {
     data = await res.arrayBuffer()
   } catch (e) {
     throw new DriveError(`La descarga desde Drive se cortó (${e instanceof Error ? e.message : String(e)}).`, 0, true)
   }
-  if (data.byteLength > max) throw new DriveError(`El archivo pesa más de ${f.kind === "video" ? 150 : 20} MB.`)
+  if (data.byteLength > max) throw new DriveError(`El archivo pesa más de ${maxLabel(f.kind === "video" ? "video" : "image")}.`)
   if (data.byteLength === 0) throw new DriveError("Drive regresó un archivo vacío.", 0, true)
   return { data, contentType: f.mimeType || res.headers.get("content-type") || "application/octet-stream" }
+}
+
+// Descarga por streaming desde el byte `offset` (para continuar una copia
+// cortada). Quien la usa lee el cuerpo por partes; no hay límite de tiempo
+// total aquí: el que copia decide cuándo parar.
+export async function openDriveStream(f: DriveFile, offset = 0): Promise<ReadableStream<Uint8Array>> {
+  const res = await driveGet(
+    `/files/${encodeURIComponent(f.id)}`, { alt: "media" }, [{ id: f.id, key: f.resourceKey }],
+    60_000, offset > 0 ? { Range: `bytes=${offset}-` } : {},
+  )
+  if (offset > 0 && res.status !== 206) throw new DriveError("Drive no permitió continuar la descarga desde donde se quedó.", res.status, true)
+  if (!res.body) throw new DriveError("Drive no regresó el archivo.", res.status, true)
+  return res.body
 }
 
 // Miniatura que genera Drive (en videos recién subidos puede no existir

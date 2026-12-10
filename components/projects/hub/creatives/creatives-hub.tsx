@@ -123,6 +123,7 @@ export function CreativesHub({
         const states = await getDriveImportStatus(projectId, ids)
         if (stopped) return
         if (states.some((s) => s.status !== "pending" && s.status !== "importing")) reload()
+        else for (const s of states) updateAssetLocal(s.id, { import_status: s.status, import_bytes_done: s.bytesDone, import_bytes_total: s.bytesTotal })
       } catch { /* siguiente vuelta */ }
     }, 5000)
     return () => { stopped = true; clearInterval(timer) }
