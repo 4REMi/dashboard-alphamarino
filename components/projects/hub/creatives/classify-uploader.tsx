@@ -1,10 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Upload, Loader2, Check, Plus, Film, ImageIcon, AlertTriangle, Eye, Mic, ScanSearch } from "lucide-react"
+import { Upload, Loader2, Check, Plus, Film, ImageIcon, AlertTriangle, Eye, Mic, ScanSearch, HardDrive } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { createClient } from "@/lib/supabase/client"
 import { captureVideoThumbnail } from "@/components/projects/hub/creatives/asset-modal"
+import { previewDriveLink, importDriveFilesAsDrafts, getDriveImportStatus, type DrivePreview } from "@/lib/actions/drive-import"
 import { registerUploadedAsset, classifyAsset, assignAssetToConcept, createConceptFromAsset, type Classification, type ConceptDraft } from "@/lib/actions/creative-classify"
 import type { BrandLine } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -35,9 +36,15 @@ const MAX_VIDEO = 150 * 1024 * 1024
 const MAX_IMAGE = 20 * 1024 * 1024
 const isImg = (f: File) => f.type.startsWith("image/")
 
+const ASSET_BASE = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/creative-assets/`
+
 type Item = {
   key: string
-  file: File
+  name: string
+  isImage: boolean
+  // Subido desde la computadora (file) o importado desde Google Drive (drive).
+  file?: File
+  drive?: boolean
   previewUrl: string
   stage: "uploading" | "analyzing" | "ready" | "done" | "error"
   error?: string
@@ -63,12 +70,13 @@ export function ClassifyUploader({ projectId, cycleId, brandLines, lineId, open,
 
   const processOne = useCallback(async (it: Item) => {
     try {
+      const file = it.file!
       const supabase = createClient()
       const uuid = crypto.randomUUID()
-      const ext = (it.file.name.split(".").pop() ?? "mp4").slice(0, 4).toLowerCase()
-      const kind = isImg(it.file) ? "image" : "video"
+      const ext = (file.name.split(".").pop() ?? "mp4").slice(0, 4).toLowerCase()
+      const kind = isImg(file) ? "image" : "video"
       const path = `${projectId}/${uuid}/${kind}.${ext}`
-      const { error } = await supabase.storage.from("creative-assets").upload(path, it.file, { contentType: it.file.type, upsert: false })
+      const { error } = await supabase.storage.from("creative-assets").upload(path, file, { contentType: file.type, upsert: false })
       if (error) throw new Error(`Error al subir: ${error.message}`)
       let thumbPath: string | null = null
       const thumb = kind === "video" ? await captureVideoThumbnail(it.previewUrl) : null
@@ -90,13 +98,92 @@ export function ClassifyUploader({ projectId, cycleId, brandLines, lineId, open,
     const media = files.filter((f) => f.type.startsWith("video/") || isImg(f))
     const next: Item[] = media.map((f) => {
       const tooBig = f.size > (isImg(f) ? MAX_IMAGE : MAX_VIDEO)
-      return { key: crypto.randomUUID(), file: f, previewUrl: URL.createObjectURL(f), stage: tooBig ? "error" : "uploading", error: tooBig ? `Supera ${isImg(f) ? "20" : "150"} MB` : undefined }
+      return { key: crypto.randomUUID(), name: f.name, isImage: isImg(f), file: f, previewUrl: URL.createObjectURL(f), stage: tooBig ? "error" : "uploading", error: tooBig ? `Supera ${isImg(f) ? "20" : "150"} MB` : undefined }
     })
     setItems((xs) => [...next, ...xs])
     // De dos en dos para no saturar transcripción/IA.
     const queue = next.filter((x) => x.stage === "uploading")
     const worker = async () => { for (let it = queue.shift(); it; it = queue.shift()) await processOne(it) }
     void Promise.all([worker(), worker()])
+  }
+
+  // ── Desde Google Drive: link de carpeta (o archivo) → elegir → el servidor
+  // los copia a Storage en segundo plano; al terminar cada uno se clasifica
+  // igual que una subida (de dos en dos).
+  const [driveUrl, setDriveUrl] = useState("")
+  const [drivePreview, setDrivePreview] = useState<DrivePreview | null>(null)
+  const [driveBusy, setDriveBusy] = useState(false)
+  const [drivePicked, setDrivePicked] = useState<Set<string>>(new Set())
+  const classifySlots = useRef(0)
+  const classifyQueue = useRef<Item[]>([])
+
+  function classifyNext() {
+    while (classifySlots.current < 2 && classifyQueue.current.length) {
+      const it = classifyQueue.current.shift()!
+      classifySlots.current++
+      classifyAsset(projectId, it.assetId!, lineId)
+        .then((result) => patch(it.key, { stage: "ready", result, draft: result.new_concept }))
+        .catch((e) => patch(it.key, { stage: "error", error: e instanceof Error ? e.message : String(e) }))
+        .finally(() => { classifySlots.current--; classifyNext() })
+    }
+  }
+
+  async function waitForImports(started: Item[]) {
+    const pending = new Map(started.map((it) => [it.assetId!, it]))
+    while (pending.size) {
+      await new Promise((r) => setTimeout(r, 4000))
+      let states
+      try { states = await getDriveImportStatus(projectId, [...pending.keys()]) } catch { continue }
+      for (const st of states) {
+        const it = pending.get(st.id)
+        if (!it || st.status === "pending" || st.status === "importing") continue
+        pending.delete(st.id)
+        if (st.status === "error") { patch(it.key, { stage: "error", error: st.error ?? "No se pudo importar" }); continue }
+        const ready = { ...it, stage: "analyzing" as const, previewUrl: st.filePath ? ASSET_BASE + st.filePath : "" }
+        patch(it.key, { stage: "analyzing", previewUrl: ready.previewUrl })
+        classifyQueue.current.push(ready)
+        classifyNext()
+      }
+    }
+  }
+
+  async function checkDrive() {
+    if (!driveUrl.trim()) return
+    setDriveBusy(true)
+    setDrivePreview(null)
+    try {
+      const p = await previewDriveLink(projectId, driveUrl)
+      setDrivePreview(p)
+      const files = p.ok ? (p.kind === "file" ? [p.file] : p.files) : []
+      setDrivePicked(new Set(files.filter((f) => !f.problem && !f.duplicate).map((f) => f.id)))
+    } finally {
+      setDriveBusy(false)
+    }
+  }
+
+  async function importDrive() {
+    if (!drivePreview?.ok) return
+    const files = (drivePreview.kind === "file" ? [drivePreview.file] : drivePreview.files).filter((f) => drivePicked.has(f.id))
+    if (!files.length) return
+    setDriveBusy(true)
+    try {
+      const res = await importDriveFilesAsDrafts(projectId, cycleId, files.map((f) => ({ id: f.id, resourceKey: f.resourceKey })))
+      const started: Item[] = []
+      const next: Item[] = res.map((r) => {
+        const f = files.find((x) => x.id === r.fileId)!
+        const it: Item = { key: crypto.randomUUID(), name: f.name, isImage: f.kind === "image", drive: true, previewUrl: "", stage: r.assetId ? "uploading" : "error", assetId: r.assetId ?? undefined, error: r.error ?? undefined }
+        if (r.assetId) started.push(it)
+        return it
+      })
+      setItems((xs) => [...next, ...xs])
+      setDrivePreview(null)
+      setDriveUrl("")
+      if (started.length) void waitForImports(started)
+    } catch (e) {
+      setDrivePreview({ ok: false, error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setDriveBusy(false)
+    }
   }
 
   async function assign(it: Item, conceptId: string, name: string) {
@@ -132,6 +219,11 @@ export function ClassifyUploader({ projectId, cycleId, brandLines, lineId, open,
               <p className="text-xs text-muted-foreground">Hasta 150 MB cada uno · ~1 minuto de análisis por video</p>
               <input ref={inputRef} type="file" accept="video/*,image/*" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = "" }} />
             </div>
+            <DriveFolderPicker
+              url={driveUrl} onUrl={(v) => { setDriveUrl(v); setDrivePreview(null) }}
+              busy={driveBusy} preview={drivePreview} picked={drivePicked} onPicked={setDrivePicked}
+              onCheck={checkDrive} onImport={importDrive}
+            />
             {pending > 0 && <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />Procesando {pending} video{pending === 1 ? "" : "s"}… puedes seguir agregando.</p>}
 
             {items.map((it) => <ItemCard key={it.key} it={it} brandLines={brandLines} onDraft={(d) => patch(it.key, { draft: d })} onAssign={(id, name) => assign(it, id, name)} onCreate={() => createNew(it)} />)}
@@ -154,16 +246,18 @@ function ItemCard({ it, brandLines, onDraft, onAssign, onCreate }: { it: Item; b
     <article className={cn("rounded-xl border bg-card overflow-hidden", it.stage === "done" ? "border-emerald-300 dark:border-emerald-800" : it.stage === "error" ? "border-red-300 dark:border-red-900" : "border-border")}>
       <div className="grid md:grid-cols-[150px_1fr]">
         <div className="bg-black flex items-center justify-center">
-          {isImg(it.file)
-            // eslint-disable-next-line @next/next/no-img-element
-            ? <img src={it.previewUrl} alt="" className="w-full max-h-[260px] object-contain" />
-            : <video src={it.previewUrl} controls muted className="w-full max-h-[260px] object-contain" />}
+          {!it.previewUrl
+            ? <HardDrive className="w-8 h-8 text-white/40 my-10" />
+            : it.isImage
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src={it.previewUrl} alt="" className="w-full max-h-[260px] object-contain" />
+              : <video src={it.previewUrl} controls muted className="w-full max-h-[260px] object-contain" />}
         </div>
         <div className="p-4 space-y-3 min-w-0">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">{isImg(it.file) ? <ImageIcon className="w-3.5 h-3.5" /> : <Film className="w-3.5 h-3.5" />}<span className="truncate">{it.file.name}</span></div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">{it.isImage ? <ImageIcon className="w-3.5 h-3.5" /> : <Film className="w-3.5 h-3.5" />}{it.drive && <HardDrive className="w-3.5 h-3.5" />}<span className="truncate">{it.name}</span></div>
 
           {(it.stage === "uploading" || (it.stage === "analyzing" && !r)) && (
-            <p className="text-sm flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />{it.stage === "uploading" ? "Subiendo…" : isImg(it.file) ? "Analizando la imagen…" : "Transcribiendo y viendo el video…"}</p>
+            <p className="text-sm flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />{it.stage === "uploading" ? (it.drive ? "Importando desde Google Drive…" : "Subiendo…") : it.isImage ? "Analizando la imagen…" : "Transcribiendo y viendo el video…"}</p>
           )}
           {it.stage === "error" && <p className="text-sm text-red-600 flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />{it.error}</p>}
           {it.stage === "done" && <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5"><Check className="w-4 h-4" />{it.doneLabel}</p>}
@@ -173,8 +267,8 @@ function ItemCard({ it, brandLines, onDraft, onAssign, onCreate }: { it: Item; b
               <div>
                 <p className="text-sm font-medium">{r.summary}</p>
                 <div className="flex flex-wrap gap-1.5 mt-1.5 text-[11px]">
-                  {!isImg(it.file) && <span className={cn("px-1.5 py-0.5 rounded inline-flex items-center gap-1", r.transcript ? "bg-muted" : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300")}><Mic className="w-3 h-3" />{r.transcript ? "Transcrito" : "Sin voz"}</span>}
-                  <span className={cn("px-1.5 py-0.5 rounded inline-flex items-center gap-1", r.video ? "bg-muted" : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300")}><Eye className="w-3 h-3" />{r.video ? "Visto por Gemini" : (isImg(it.file) ? "No se pudo analizar la imagen" : "No se pudo ver: solo transcripción")}</span>
+                  {!it.isImage && <span className={cn("px-1.5 py-0.5 rounded inline-flex items-center gap-1", r.transcript ? "bg-muted" : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300")}><Mic className="w-3 h-3" />{r.transcript ? "Transcrito" : "Sin voz"}</span>}
+                  <span className={cn("px-1.5 py-0.5 rounded inline-flex items-center gap-1", r.video ? "bg-muted" : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300")}><Eye className="w-3 h-3" />{r.video ? "Visto por Gemini" : (it.isImage ? "No se pudo analizar la imagen" : "No se pudo ver: solo transcripción")}</span>
                   {!r.video && r.visionError && <span className="basis-full text-[11px] text-amber-700 dark:text-amber-300">Motivo: {r.visionError}</span>}
                   {r.video && <span className="px-1.5 py-0.5 rounded bg-muted">{r.video.formato}</span>}
                 </div>
@@ -185,8 +279,8 @@ function ItemCard({ it, brandLines, onDraft, onAssign, onCreate }: { it: Item; b
                 )}
                 {showDetail && (
                   <ConceptAnalysisModal open mode="asset" onClose={() => setShowDetail(false)}
-                    ad={{ adArchiveId: it.assetId ?? it.key, pageId: null, pageName: it.file.name, body: null, title: null, caption: null, cta: null, linkUrl: null,
-                      videoUrl: isImg(it.file) ? null : it.previewUrl, imageUrl: isImg(it.file) ? it.previewUrl : null, isActive: false, startDate: null }}
+                    ad={{ adArchiveId: it.assetId ?? it.key, pageId: null, pageName: it.name, body: null, title: null, caption: null, cta: null, linkUrl: null,
+                      videoUrl: it.isImage ? null : it.previewUrl, imageUrl: it.isImage ? it.previewUrl : null, isActive: false, startDate: null }}
                     initial={toAnalysis(r)} />
                 )}
               </div>
@@ -233,5 +327,53 @@ function ItemCard({ it, brandLines, onDraft, onAssign, onCreate }: { it: Item; b
         </div>
       </div>
     </article>
+  )
+}
+
+// Pegar el link de una carpeta (o archivo) de Google Drive y elegir qué
+// importar. Lo ya importado a este proyecto sale marcado y sin palomita.
+function DriveFolderPicker({ url, onUrl, busy, preview, picked, onPicked, onCheck, onImport }: {
+  url: string; onUrl: (v: string) => void; busy: boolean; preview: DrivePreview | null
+  picked: Set<string>; onPicked: (s: Set<string>) => void; onCheck: () => void; onImport: () => void
+}) {
+  const files = preview?.ok ? (preview.kind === "file" ? [preview.file] : preview.files) : []
+  const toggle = (id: string) => { const n = new Set(picked); if (n.has(id)) n.delete(id); else n.add(id); onPicked(n) }
+  return (
+    <div className="rounded-xl border border-border p-4 space-y-3">
+      <div className="flex items-center gap-2 text-sm font-medium"><HardDrive className="w-4 h-4" />O desde Google Drive</div>
+      <div className="flex gap-2">
+        <input value={url} onChange={(e) => onUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onCheck() } }}
+          placeholder="Link de una carpeta o de un video de Drive"
+          className="flex-1 min-w-0 h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+        <button type="button" onClick={onCheck} disabled={busy || !url.trim()} className="h-9 px-3 rounded-lg border border-border text-sm font-medium hover:bg-muted disabled:opacity-50 inline-flex items-center gap-1.5">
+          {busy && !files.length ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}Ver archivos
+        </button>
+      </div>
+      {preview && !preview.ok && <p className="text-xs text-red-600 flex gap-1.5"><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{preview.error}</p>}
+      {preview?.ok && (
+        <>
+          {preview.kind === "folder" && <p className="text-xs text-muted-foreground">Carpeta <b className="text-foreground">{preview.name}</b> · {files.length} video{files.length === 1 ? "" : "s"}/imágenes{preview.skipped ? ` · ${preview.skipped} archivo${preview.skipped === 1 ? "" : "s"} de otro tipo` : ""}{preview.truncated ? " · se muestran los primeros 500" : ""}</p>}
+          {files.length === 0 ? <p className="text-xs text-muted-foreground">No hay videos ni imágenes.</p> : (
+            <div className="max-h-64 overflow-y-auto rounded-lg border divide-y">
+              {files.map((f) => (
+                <label key={f.id} className={cn("flex items-start gap-2.5 px-3 py-2 text-sm", f.problem ? "opacity-50" : "cursor-pointer hover:bg-muted/40")}>
+                  <input type="checkbox" className="mt-1" disabled={!!f.problem} checked={picked.has(f.id)} onChange={() => toggle(f.id)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">{f.kind === "image" ? <ImageIcon className="w-3.5 h-3.5 shrink-0" /> : <Film className="w-3.5 h-3.5 shrink-0" />}<span className="truncate">{f.name}</span></span>
+                    <span className="block text-[11px] text-muted-foreground">{[f.sizeMb != null ? `${f.sizeMb} MB` : null, f.durationSec != null ? `${Math.floor(f.durationSec / 60)}:${String(f.durationSec % 60).padStart(2, "0")}` : null].filter(Boolean).join(" · ")}</span>
+                    {f.problem && <span className="block text-[11px] text-red-600">{f.problem}</span>}
+                    {f.duplicate && <span className="block text-[11px] text-amber-700 dark:text-amber-400">Ya importado{f.duplicate.conceptName ? ` (concepto "${f.duplicate.conceptName}")` : " (sin concepto)"}</span>}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+          {preview.kind === "folder" && preview.subfolders.length > 0 && <p className="text-[11px] text-muted-foreground">Subcarpetas (pega su link para verlas): {preview.subfolders.join(", ")}</p>}
+          <button type="button" onClick={onImport} disabled={busy || picked.size === 0} className="h-9 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50 inline-flex items-center gap-1.5">
+            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}Importar {picked.size} y clasificar
+          </button>
+        </>
+      )}
+    </div>
   )
 }

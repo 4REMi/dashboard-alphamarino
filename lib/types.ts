@@ -968,6 +968,13 @@ export interface CreativeAsset {
   // versión anterior en vez de ser un asset nuevo sin relación) — ver
   // createAsset en lib/actions/creatives.ts.
   revises_asset_id: string | null
+  // Importado desde Google Drive (migración 141, lib/drive/import-jobs.ts).
+  // import_status: null = listo · pending/importing = descargando · error.
+  source_kind?: string | null
+  drive_file_id?: string | null
+  drive_file_name?: string | null
+  import_status?: "pending" | "importing" | "error" | null
+  import_error?: string | null
   // admin/subadmin only
   ctr: number | null
   cpc: number | null

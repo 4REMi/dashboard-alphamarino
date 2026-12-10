@@ -85,8 +85,8 @@ grep-ear todo el repo desde cero.
 | [cotizaciones.md](./cotizaciones.md) | Cotizaciones (hub de leads que requieren propuesta; entran de GHL, a mano, atajo y WhatsApp) | 2026-12-06 |
 | [ad-lab-crear-desde-cero.md](./ad-lab-crear-desde-cero.md) | Ad Lab — Crear desde cero (`/ad-lab/scratch`) | 2026-09-15 |
 | [ad-lab-ad-nodes.md](./ad-lab-ad-nodes.md) | Ad Lab — Ad Nodes (`/ad-lab/nodes`) | 2026-09-15 |
-| [mcp-server.md](./mcp-server.md) | Servidor MCP (`/api/mcp`) — acciones de IA con permisos reales | 2026-12-07 |
-| [creative-tracker.md](./creative-tracker.md) | Creative Tracker — producción, revisión de cliente, pipeline | 2026-09-23 |
+| [mcp-server.md](./mcp-server.md) | Servidor MCP (`/api/mcp`) — acciones de IA con permisos reales | 2026-12-10 |
+| [creative-tracker.md](./creative-tracker.md) | Creative Tracker — producción, revisión de cliente, pipeline, importar desde Drive | 2026-12-10 |
 | [nomina.md](./nomina.md) | Equipo — Nómina y compensación (solo admin) | 2026-10-01 |
 | [ad-lab-analisis.md](./ad-lab-analisis.md) | Ad Lab — Análisis de concepto (`/ad-lab/analisis` + "Analizar concepto") | 2026-10-12 |
 | [extension-chrome.md](./extension-chrome.md) | Extensión de Chrome/Firefox — guardar anuncios de Ads Manager / Ad Library en boards; actualización por Chrome Web Store | 2026-12-06 |

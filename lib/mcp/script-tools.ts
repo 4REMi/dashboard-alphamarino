@@ -39,7 +39,7 @@ type Concept = {
 }
 type Brief = BriefScriptsRow & { id: string; title: string | null; share_token: string; brand_brain_id: string | null; brand_line_id: string | null; concept_id: string }
 
-async function findConcept(projectId: string, projectName: string, q: string): Promise<Concept> {
+export async function findConcept(projectId: string, projectName: string, q: string): Promise<Concept> {
   const { data } = await db().from("creative_concepts").select("id, name, brand_line_id, angle_type, target_persona, pain_point, why_it_works, objection, transformation, funnel_stage").eq("project_id", projectId)
   const rows = (data ?? []) as Concept[]
   const s = q.trim().toLowerCase()
@@ -53,7 +53,7 @@ async function findConcept(projectId: string, projectName: string, q: string): P
 const briefLabel = (b: Brief) => `${b.title || "Brief sin título"} (brief_id ${b.id})`
 
 // brief: id exacto o título (o parte). Sin brief: el único del concepto.
-async function findBrief(concept: Concept, q?: string): Promise<Brief | null> {
+export async function findBrief(concept: Concept, q?: string): Promise<Brief | null> {
   const { data } = await db().from("creative_briefs").select("*").eq("concept_id", concept.id).order("created_at")
   const rows = (data ?? []) as Brief[]
   if (q?.trim()) {

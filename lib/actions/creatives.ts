@@ -459,6 +459,13 @@ export async function toggleClientVisible(
   const { role } = await getRole()
   if (!isAdminOrSubadmin(role)) throw new Error("Permission denied")
 
+  // Un asset que se sigue importando desde Google Drive no tiene archivo
+  // todavía: no se le puede enseñar al cliente.
+  if (visible) {
+    const { data: cur } = await supabase.from("creative_assets").select("import_status").eq("id", assetId).maybeSingle()
+    if ((cur as { import_status?: string | null } | null)?.import_status) throw new Error("Este asset todavía se está importando desde Google Drive.")
+  }
+
   const { data: updated, error } = await supabase.from("creative_assets").update({
     client_visible: visible,
     client_status:  visible ? "pending_review" : null,
