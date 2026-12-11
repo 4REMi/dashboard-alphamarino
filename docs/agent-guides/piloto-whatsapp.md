@@ -14,7 +14,7 @@ atiende clientes: también prospectos, el equipo y proveedores. Por eso cada cha
 tiene un **tipo** (v0.11) y el tipo decide qué hace el piloto; la **📥 Bandeja**
 junta lo que te toca en todo el número. Ciclo de un cliente:
 
-1. **Llega el mensaje** → la barra del piloto (arriba de la caja de escribir)
+1. **Llega el mensaje** → el panel del piloto (a la derecha de WhatsApp)
    dice «N nuevos» y se procesa con un clic, o se eligen a mano los mensajes.
 2. **Decide pasos** según la configuración del chat: tarea nueva, **agregar lo
    nuevo a una tarea que ya existe** (no duplica), **marcar una tarea como hecha**
@@ -22,7 +22,7 @@ junta lo que te toca en todo el número. Ciclo de un cliente:
    **Autopiloto** activo en el chat lo seguro se hace solo.
 3. **El equipo trabaja**: el responsable recibe el aviso de tarea asignada y la
    tarea trae el **texto literal** de lo que dijo el cliente.
-4. **Se termina la tarea** → al abrir ese chat, la barra propone **avisarle al
+4. **Se termina la tarea** → al abrir ese chat, el panel propone **avisarle al
    cliente** con un mensaje redactado (no se envía solo).
 5. **Red de seguridad**: resumen diario por Telegram de lo que hizo, lo que espera
    aprobación y lo terminado sin avisar.
@@ -61,14 +61,14 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
     (`quote_lead_id`); si ya tenía uno abierto, agrega lo nuevo a sus notas.
   - `tarea`: algo interno concreto (preparar demo); sin responsable → quien procesa.
   Lo que pasa después con la propuesta (enviada, ganada, perdida) se lee del lead:
-  la barra muestra «📄 Propuesta por hacer / lista sin enviar / enviada». Lead
+  el panel muestra «📄 Propuesta por hacer / lista sin enviar / enviada». Lead
   ganado o perdido cierra la ficha. «🎉 Ganado → convertir en cliente» cierra la
   ficha como ganada y cambia el chat a cliente para elegirle proyecto.
 - **Actividad** (`last_in_at` / `last_out_at`): con un chat configurado abierto, la
   extensión manda cada pocos segundos cuándo fue el último mensaje del contacto y
   el último mío (solo si cambió). La bandeja la usa para «esperan tu respuesta» y
   «se enfrían». Solo se sabe de chats que se abren en WhatsApp Web.
-- **Bandeja** (`getBoard`, botón 📥 abajo de la lista de chats): 📅 seguimientos
+- **Bandeja** (`getBoard`; portada del panel sin chat abierto y botón 📥 abajo del panel): 📅 seguimientos
   de hoy o vencidos, 💬 esperan tu respuesta (el contacto escribió después que tú,
   más los chats configurados con mensajes sin leer), 📄 propuestas pendientes en
   el hub, 🧊 prospectos sin movimiento en 5 días y sin seguimiento, ⏳ por aprobar
@@ -120,7 +120,7 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   Autopiloto activo (la revisión de historial nunca lo usa). Si no (ambigüedad, dinero/precios/alcance, tarea no
   encontrada, actualizar una tarea ya terminada…), queda pendiente con la duda.
 - **Aviso al cliente**: tareas creadas o actualizadas desde un chat quedan ligadas
-  (`client_notice = pending`). Cuando la tarea está `Done`, la barra de ese chat
+  (`client_notice = pending`). Cuando la tarea está `Done`, el panel de ese chat
   muestra el chip «📣 N por avisar»: **Redactar aviso** (Claude, sin
   inventar links ni fechas, sin dinero) → **Pegar en el chat** (lo marca avisado),
   **Ya avisé** o **No avisar**.
@@ -146,7 +146,7 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
   las notas de voz usadas muestran su transcripción debajo (2 líneas, clic para
   ver todo). `whatsapp_items.run_id` liga cada paso al procesamiento que lo
   generó. Solo se marcan si el procesamiento salió bien.
-- **Mensajes ignorados**: «Ignorar» en la barra los quita de «nuevos» sin
+- **Mensajes ignorados**: «Ignorar estos mensajes» en el panel los quita de «nuevos» sin
   procesarlos; vive solo en el navegador (`chrome.storage.local → waDone[jid]`).
   Al configurar un chat, lo ya cargado se ignora salvo los últimos 5.
 - **Qué se manda al procesar**: los mensajes elegidos (o los últimos 15 nuevos)
@@ -170,41 +170,59 @@ días) y sacar bitácora y/o tareas de lo que ya pasó.
 conservar la conexión, descomprimir la versión nueva encima de la misma carpeta y
 dar ↻ en `chrome://extensions`; luego recargar WhatsApp Web.
 
-**La interfaz (v0.10):** una barra delgada arriba de la caja de escribir y una
-hoja que se abre encima de ella. Ya no hay botón flotante, panel lateral ni 🤖
-junto a cada nota de voz.
+**La interfaz (v0.12, 2026-12-11):** un **panel acoplado a la derecha**.
+WhatsApp se encoge para dejarle lugar (CSS en la página: `#app` con
+`width: calc(100% - 360px)`), así que no tapa ni la lista de chats ni la
+conversación ni la caja de escribir. Toma los colores del tema de WhatsApp
+(oscuro o claro). **⟩** lo pliega a un **riel** de 56 px con contadores
+(💬 nuevos, ⏳ por aprobar, 📣 por avisar, 📥 bandeja); **aM** o **⟨** lo abre.
+Plegado o abierto se recuerda en el navegador (`waPanelCollapsed`). Todo pasa
+dentro del panel: configuración, resultado, por aprobar, avisos, «últimos días»
+y la bandeja se abren ahí con **←** para regresar. Ya no hay barra sobre la caja
+de escribir ni botón flotante de bandeja.
 
-**Configurar un chat:** abrirlo → en la barra «¿Qué es este chat?» elegir el tipo
-(la sugerencia viene resaltada; **Otro** guarda directo) → completar: cliente =
+**Qué muestra el panel según el momento:**
+- **Sin chat abierto:** la bandeja («Lo que te toca hoy»).
+- **Chat sin clasificar:** «¿Qué es este chat?» con los 5 tipos como opciones
+  grandes (con su explicación) y la sugerencia marcada «Sugerido» y su razón.
+- **Chat configurado:** encabezado con tipo, nombre, 📁 proyecto y 👤 responsable
+  (⚙️ = configurar). Debajo, en orden: mensajes nuevos (**Procesar**, Elegir
+  mensajes, Últimos días…, Ignorar estos mensajes) o «✓ Al día»; **⏳ pasos por
+  aprobar** → Revisar y aprobar; **📣 tareas terminadas sin avisar** → Avisar al
+  cliente; **Último resultado** (para volver a verlo); en prospectos, **Ventas**
+  (etapa, seguimiento, siguiente paso, propuesta); y **Lo que sabe el piloto** (el
+  contexto del chat, con «Agregar contexto» si está vacío) y el chip Autopiloto.
+- **Procesando:** el progreso (escuchando notas, transcribiendo, decidiendo).
+- **Sin conexión con el dashboard:** qué configurar y «Reintentar».
+
+**Configurar un chat:** abrirlo → «¿Qué es este chat?» en el panel → elegir el tipo
+(la sugerencia viene marcada; **Otro** guarda directo) → completar: cliente =
 proyecto, modo, responsable, contexto, Autopiloto; prospecto = etapa, negocio,
 origen, qué necesita, presupuesto, siguiente paso, fecha (Mañana / En 3 días /
 En 1 semana), contexto; equipo / proveedor = proyecto opcional, modo,
-responsable, contexto → Guardar. Después: el chip del tipo o **⚙️** en la barra.
+responsable, contexto → Guardar. Después: **⚙️** en el encabezado del panel.
 
-**Barra de un prospecto:** «🟡 etapa», «📅 seguimiento» (amarillo si es hoy,
-vencido o no hay), «📄 estado de la propuesta» (abre el hub) y lo de siempre.
-
-**Bandeja:** **📥 Bandeja** abajo a la izquierda (sobre la lista de chats) → ↻
-para actualizar; se refresca sola cada 2 minutos.
+**Bandeja:** portada del panel cuando no hay chat abierto, o **📥 Bandeja** abajo
+del panel → ↻ para actualizar; se refresca sola cada 2 minutos. Clic en un chat
+lo abre.
 
 **Procesar:** **Procesar** (los nuevos; si son más de 15, los últimos 15).
 **Elegir mensajes** → casillas junto a los mensajes no usados (Shift+clic marca
-un rango) → **Procesar**; o **Últimos días…** para revisar historial.
-**Ignorar** quita los nuevos sin procesarlos.
+un rango) → **Procesar lo elegido**; o **Últimos días…** para revisar historial.
+**Ignorar estos mensajes** quita los nuevos sin procesarlos.
 
 **Resultado:** resumen, una tarjeta por paso (Aprobar / Editar / Descartar;
 editar: tipo, título, detalle, lo que se dijo, proyecto, responsable, fecha),
 **Aprobar todo / Descartar todo** y la respuesta sugerida (Pegar en el chat /
-Copiar). Lo que queda pendiente sigue en el chip **⏳ N por aprobar**; los avisos
-al cliente en **📣 N por avisar**. Con Autopiloto la barra muestra el chip
-«Autopiloto».
+Copiar). Lo pendiente sigue en «⏳ pasos esperan tu visto bueno»; los avisos al
+cliente en «📣 tareas terminadas sin avisar».
 
 **En la lista de chats:** el punto del tipo (🟢 🟡 🔵 🟣; los «otro» sin marca), con
 • si tiene mensajes sin leer; «?» = mensajes sin leer en un chat sin clasificar.
 
-**Versión nueva:** si la del repo es más nueva que la instalada, la barra y la
-bandeja muestran «⬆ vX». Con la extensión publicada en la Chrome Web Store se
-actualiza sola (ver [extension-chrome.md](./extension-chrome.md)).
+**Versión nueva:** si la del repo es más nueva que la instalada, el pie del panel
+muestra «⬆ vX» (si no, la versión instalada). Con la extensión publicada en la
+Chrome Web Store se actualiza sola (ver [extension-chrome.md](./extension-chrome.md)).
 
 ## Reglas y restricciones
 
@@ -270,9 +288,12 @@ políticas RLS de las tablas: solo admin/subadmin.
 
 ## Dónde vive esto en el código
 
-- `extension/content/whatsapp.js` — barra y hoja, «¿Qué es este chat?»,
-  configuración por tipo, lectura de mensajes, selección, marcas 🤖✓ y
-  transcripciones, marcas en la lista, actividad, bandeja, historial, aprobar, avisos. La barra se ancla a `#main footer`.
+- `extension/content/whatsapp.js` — panel acoplado (`renderPanel` / `renderMain`
+  / `renderSheet` / riel), «¿Qué es este chat?», configuración por tipo, lectura
+  de mensajes, selección, marcas 🤖✓ y transcripciones, marcas en la lista,
+  actividad, bandeja, historial, aprobar, avisos. El acomodo junto a WhatsApp
+  está en `applyLayout` (si WhatsApp cambia su contenedor raíz `#app`, se ajusta
+  ahí).
 - `extension/content/whatsapp-main.js` — captura del audio (mundo de la página).
 - `app/api/extension/inbox/route.ts` — GET opciones (proyectos, equipo, chats) / POST procesar.
 - `app/api/extension/inbox/chat/route.ts` — GET estado de un chat (config, pendientes,

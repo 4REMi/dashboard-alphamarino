@@ -31,9 +31,10 @@ Necesitas el permiso de Ad Lab en el dashboard.
 ## Piloto de WhatsApp Web
 
 Con la extensión instalada y conectada, abre `web.whatsapp.com` → un chat →
-en la barra del piloto (arriba de la caja de escribir) → «¿Qué es este chat?»
-(cliente, prospecto, equipo, proveedor u otro) y su configuración; **📥 Bandeja**
-sobre la lista de chats. Solo
+en el panel del piloto (a la derecha; WhatsApp se encoge para dejarle lugar y
+se pliega con ⟩) → «¿Qué es este chat?» (cliente, prospecto, equipo, proveedor
+u otro) y su configuración. Sin chat abierto, el panel muestra la **📥 Bandeja**.
+Solo
 admin/subadmin. Requiere las migraciones 134 a 137 y 139. Detalle:
 `docs/agent-guides/piloto-whatsapp.md`.
 

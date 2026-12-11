@@ -106,7 +106,7 @@ secretos de GitHub `CWS_EXTENSION_ID`, `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`,
 salta. La primera subida y la ficha de la tienda (descripción, política de
 privacidad, justificación de permisos) se hacen a mano en el panel de
 desarrollador; cada versión pasa por la revisión de Google (horas o días).
-Mientras tanto, la barra del piloto de WhatsApp muestra «⬆ vX» cuando la versión
+Mientras tanto, el panel del piloto de WhatsApp muestra «⬆ vX» cuando la versión
 del repo (`extVersion` en GET `/api/extension/inbox`) es más nueva que la
 instalada.
 

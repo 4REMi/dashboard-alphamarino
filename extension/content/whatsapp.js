@@ -10,12 +10,15 @@
 // chats) junta lo que te toca en todo el número.
 // Backend: /api/extension/inbox* (lib/inbox/*). Guía: docs/agent-guides/piloto-whatsapp.md
 //
-// Interfaz: una barra sobre la caja de texto («N nuevos · Procesar · Elegir
-// mensajes», el progreso, lo pendiente), una tarjeta encima (configuración,
-// resultado, por aprobar, avisos) y marcas en las burbujas: 🤖✓ en lo ya usado
-// (al pasar el mouse: qué generó) y la transcripción bajo las notas de voz
-// usadas. «Elegir mensajes» pone casillas (Shift+clic = rango); lo elegido se
-// procesa y lo ya usado alrededor va como contexto. Lo usado vive en el
+// Interfaz (v0.12): un panel acoplado a la derecha (WhatsApp se encoge para
+// dejarle lugar; no tapa chats ni mensajes) que se pliega a un riel con
+// contadores. Sin chat abierto muestra la 📥 Bandeja; con un chat, lo que toca
+// ahora (mensajes nuevos → Procesar, por aprobar, avisos al cliente, ficha de
+// ventas, lo que sabe el piloto). Configuración, resultado, aprobar, avisos y
+// «últimos días» se abren dentro del panel con «←». En las burbujas: 🤖✓ en lo
+// ya usado (al pasar el mouse: qué generó) y la transcripción bajo las notas de
+// voz usadas. «Elegir mensajes» pone casillas (Shift+clic = rango); lo elegido
+// se procesa y lo ya usado alrededor va como contexto. Lo usado vive en el
 // dashboard (whatsapp_messages), no en el navegador.
 //
 // WhatsApp no tiene API para esto: se lee el DOM. Lo que depende de su
@@ -268,70 +271,139 @@
   }
 
   // ── UI (Shadow DOM propio) ─────────────────────────────────────
-  // Una barra sobre la caja de texto (cambia según el momento), una tarjeta
-  // encima para configurar / ver el resultado / aprobar, y una capa con las
-  // marcas de cada burbuja (🤖✓ usado, casillas al elegir mensajes).
+  // Un panel acoplado a la derecha: WhatsApp se encoge para dejarle lugar,
+  // así no tapa la lista de chats ni la conversación. Se pliega a un riel
+  // delgado con los contadores. Todo pasa dentro del panel (bandeja, chat,
+  // configuración, por aprobar, resultado…), con «←» para regresar. Aparte,
+  // una capa con las marcas de cada burbuja (🤖✓ usado, casillas al elegir
+  // mensajes) y de la lista de chats. Toma los colores del tema de WhatsApp.
+  const PANEL_W = 360
+  const RAIL_W = 56
   const host = document.createElement("div")
   host.style.cssText = "all: initial; position: fixed; z-index: 2147483646; inset: 0 auto auto 0;"
   const root = host.attachShadow({ mode: "open" })
   root.innerHTML = `
     <style>
-      * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-      .bar { position: fixed; display: none; align-items: center; gap: 6px; flex-wrap: wrap; background: #0b0b0f; color: #f4f4f5;
-             border: 1px solid #27272a; border-radius: 12px; padding: 6px 8px 6px 12px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
-      .bar .lbl { margin-right: 4px; } .bar .lbl b { color: #a5b4fc; font-weight: 600; }
-      .bar .hint { color: #71717a; font-size: 11px; }
-      .chip { border: 1px solid #3f3f46; background: #18181b; color: #e4e4e7; border-radius: 999px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
-      .chip.warn { border-color: #b45309; color: #fde68a; } .chip.ok { border-color: #166534; color: #bbf7d0; } .chip.ap { border-color: #4f46e5; color: #c7d2fe; cursor: default; }
-      .sheet { position: fixed; display: none; overflow-y: auto; background: #0b0b0f; color: #f4f4f5; border: 1px solid #27272a; border-radius: 14px;
-               box-shadow: 0 16px 40px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
-      .sheet .top, .board .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; } .top > div { white-space: nowrap; }
-      .x { background: none; border: 0; color: #a1a1aa; font-size: 18px; cursor: pointer; line-height: 1; }
-      h3 { margin: 0; font-size: 14px; } .muted { color: #a1a1aa; font-size: 12px; }
-      label { display: block; margin: 8px 0 3px; color: #a1a1aa; font-size: 12px; }
-      select, input, textarea { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid #27272a; background: #18181b; color: #f4f4f5; font-size: 13px; outline: none; }
-      textarea { min-height: 64px; resize: vertical; }
-      .check { display: flex; gap: 8px; align-items: center; color: #e4e4e7; margin-top: 10px; } .check input { width: auto; }
-      .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
-      button.btn { border: 0; border-radius: 8px; padding: 6px 11px; font-size: 13px; cursor: pointer; background: #4f46e5; color: white; }
-      button.btn.ghost { background: #27272a; color: #e4e4e7; } button.btn:disabled { opacity: .5; cursor: default; }
-      button.btn.sm { padding: 4px 9px; font-size: 12px; }
-      .card { border: 1px solid #27272a; border-radius: 10px; padding: 10px; margin-top: 8px; }
-      .card.ok { border-color: #166534; } .card.warn { border-color: #b45309; }
-      .what { font-weight: 600; } .duda { color: #fbbf24; font-size: 12px; margin-top: 4px; }
-      .sep { border-top: 1px solid #27272a; margin: 12px 0; }
-      .badge { position: absolute; font-size: 11px; background: #0b0b0f; color: #a5b4fc; border: 1px solid #27272a; border-radius: 999px; padding: 1px 5px; pointer-events: none; }
-      .badge.hot { border-color: #6366f1; color: #fff; background: #4f46e5; }
-      .used { position: absolute; font-size: 11px; background: #0b0b0f; color: #86efac; border: 1px solid #166534; border-radius: 999px; padding: 1px 6px; cursor: help; }
-      .pick { position: absolute; width: 22px; height: 22px; border-radius: 6px; border: 2px solid #a1a1aa; background: #0b0b0f; cursor: pointer; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; }
-      .pick.on { background: #4f46e5; border-color: #4f46e5; }
-      .hl { position: absolute; border: 2px solid #6366f1; border-radius: 10px; background: rgba(99,102,241,.12); pointer-events: none; }
-      .chip.sug { border-color: #6366f1; background: #312e81; color: #fff; } .chip.kind { cursor: pointer; }
+      * { box-sizing: border-box; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; }
+      .ui { --bg: #111b21; --bg2: #202c33; --bg3: #2a3942; --line: #2a3942; --text: #e9edef; --muted: #8696a0;
+            --accent: #6366f1; --accent2: #4f46e5; --accentbg: rgba(99,102,241,.16); --accenttx: #c7d2fe;
+            --ok: #22c55e; --okbg: rgba(34,197,94,.12); --warn: #f59e0b; --warnbg: rgba(245,158,11,.12); --err: #f87171;
+            --shadow: 0 12px 32px rgba(0,0,0,.45); color: var(--text); font-size: 14px; }
+      .ui.light { --bg: #ffffff; --bg2: #f0f2f5; --bg3: #e9edef; --line: #e2e6ea; --text: #111b21; --muted: #667781;
+            --accentbg: rgba(99,102,241,.10); --accenttx: #3730a3; --okbg: rgba(34,197,94,.10); --warnbg: rgba(245,158,11,.12); --err: #dc2626;
+            --shadow: 0 12px 32px rgba(0,0,0,.18); }
+
+      /* Panel acoplado */
+      .panel { position: fixed; top: 0; right: 0; bottom: 0; width: ${PANEL_W}px; display: none; flex-direction: column;
+               background: var(--bg); border-left: 1px solid var(--line); }
+      .phead { padding: 14px 14px 12px 16px; border-bottom: 1px solid var(--line); background: var(--bg2); display: flex; gap: 10px; align-items: flex-start; }
+      .phead .tt { flex: 1; min-width: 0; }
+      .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+      .eyebrow .brand { color: var(--accent); text-transform: none; letter-spacing: 0; font-weight: 800; }
+      .phead h2 { margin: 3px 0 0; font-size: 17px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .phead .sub { margin-top: 3px; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ibtn { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 17px;
+              cursor: pointer; display: flex; align-items: center; justify-content: center; }
+      .ibtn:hover { background: var(--bg3); color: var(--text); }
+      .pbody { flex: 1; overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+      .pfoot { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; align-items: center; background: var(--bg2); }
+      .pfoot:empty { display: none; }
+
+      /* Riel (panel plegado) */
+      .rail { position: fixed; top: 0; right: 0; bottom: 0; width: ${RAIL_W}px; display: none; flex-direction: column; align-items: center; gap: 8px;
+              padding: 12px 0; background: var(--bg2); border-left: 1px solid var(--line); }
+      .rail .logo { width: 38px; height: 38px; border-radius: 12px; border: 0; background: var(--accent2); color: #fff; font-weight: 800; font-size: 14px; cursor: pointer; }
+      .rail .rb { position: relative; width: 40px; height: 40px; border-radius: 12px; border: 0; background: transparent; color: var(--text); font-size: 18px; cursor: pointer; }
+      .rail .rb:hover { background: var(--bg3); }
+      .rail .rb b { position: absolute; top: 1px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; line-height: 18px;
+                    background: var(--accent2); color: #fff; }
+      .rail .rb.warn b { background: var(--warn); color: #111; } .rail .rb.ok b { background: var(--ok); color: #052e16; }
+      .rail .grow { flex: 1; }
+
+      /* Bloques */
+      .card { border: 1px solid var(--line); background: var(--bg); border-radius: 14px; padding: 14px; }
+      .card.soft { background: var(--bg2); border-color: transparent; }
+      .card.warn { border-color: rgba(245,158,11,.55); background: var(--warnbg); }
+      .card.ok { border-color: rgba(34,197,94,.5); background: var(--okbg); }
+      .card.hero { border-color: rgba(99,102,241,.55); background: var(--accentbg); }
+      .card.err { border-color: rgba(248,113,113,.6); }
+      .ctitle { font-weight: 600; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+      .ctitle .n { font-size: 26px; font-weight: 700; color: var(--accent); line-height: 1; }
+      .ui.light .ctitle .n { color: var(--accent2); }
+      .ctext { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+      .ctext.body { color: var(--text); white-space: pre-wrap; }
+      .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+      .sectitle { font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 4px 0 -4px; }
+      h3 { margin: 0; font-size: 15px; } .muted { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+      label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+      select, input, textarea { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); font-size: 13.5px; outline: none; }
+      select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+      textarea { min-height: 70px; resize: vertical; line-height: 1.4; }
+      .check { display: flex; gap: 8px; align-items: center; color: var(--text); margin-top: 12px; font-weight: 400; } .check input { width: auto; }
+      .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+      .row.tight { margin-top: 8px; flex-wrap: nowrap; } .row.tight > button { flex: 1; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      button.btn { border: 0; border-radius: 10px; padding: 8px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; background: var(--accent2); color: #fff; }
+      button.btn:hover { background: var(--accent); }
+      button.btn.ghost { background: var(--bg3); color: var(--text); font-weight: 500; } button.btn.ghost:hover { filter: brightness(1.12); }
+      .ui.light button.btn.ghost:hover { filter: brightness(.96); }
+      button.btn.block { width: 100%; } button.btn.lg { padding: 11px 16px; font-size: 14.5px; }
+      button.btn.sm { padding: 6px 10px; font-size: 12.5px; }
+      button.btn:disabled { opacity: .5; cursor: default; }
+      button.link { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; font-size: 13px; font-weight: 600; }
+      .ui.light button.link { color: var(--accent2); }
+      .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+      .chip.warn { border-color: rgba(245,158,11,.6); color: var(--warn); } .chip.ok { border-color: rgba(34,197,94,.6); color: var(--ok); }
+      .chip.ap { border-color: var(--accent); color: var(--accenttx); cursor: default; }
+      .what { font-weight: 600; } .duda { color: var(--warn); font-size: 12.5px; margin-top: 6px; }
+      .err { color: var(--err); }
+      .inline { display: flex; gap: 8px; } .inline > * { flex: 1; min-width: 0; }
+      .pbody div .card + .card, .pbody div .row + .card { margin-top: 10px; }
+      .row.tight > button.link { flex: none; }
+      .sep { border-top: 1px solid var(--line); margin: 4px 0; }
+      .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accentbg); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+      @keyframes spin { to { transform: rotate(360deg) } }
       .kinds { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 2px; }
-      .kbtn { border: 1px solid #3f3f46; background: #18181b; color: #e4e4e7; border-radius: 10px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
-      .kbtn.on { border-color: #6366f1; background: #312e81; color: #fff; }
-      .inline { display: flex; gap: 6px; } .inline > * { flex: 1; }
-      .board { position: fixed; display: none; overflow-y: auto; background: #0b0b0f; color: #f4f4f5; border: 1px solid #27272a; border-radius: 14px;
-               box-shadow: 0 16px 40px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
-      .inboxbtn { position: fixed; display: none; border: 1px solid #4f46e5; background: #0b0b0f; color: #e0e7ff; border-radius: 999px; padding: 6px 12px;
-                  font-size: 13px; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
-      .inboxbtn b { background: #4f46e5; color: #fff; border-radius: 999px; padding: 0 6px; margin-left: 4px; font-weight: 600; }
-      .sec { margin-top: 12px; } .sec h4 { margin: 0 0 4px; font-size: 12px; color: #a1a1aa; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
-      .it { display: flex; justify-content: space-between; gap: 8px; padding: 7px 9px; border: 1px solid #27272a; border-radius: 9px; margin-top: 5px; cursor: pointer; }
-      .it:hover { border-color: #6366f1; } .it.hot { border-color: #b45309; } .it .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .it .ln { color: #a1a1aa; font-size: 12px; text-align: right; }
+      .kbtn { border: 1px solid var(--line); background: var(--bg2); color: var(--text); border-radius: 10px; padding: 7px 10px; font-size: 13px; cursor: pointer; }
+      .kbtn.on { border-color: var(--accent); background: var(--accentbg); }
+      /* Opciones grandes («¿Qué es este chat?») */
+      .opt { width: 100%; display: flex; gap: 12px; align-items: center; text-align: left; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+             border-radius: 14px; padding: 11px 12px; cursor: pointer; }
+      .opt:hover { border-color: var(--accent); }
+      .opt.sug { border-color: var(--accent); background: var(--accentbg); }
+      .opt .dot { font-size: 20px; } .opt .tx { flex: 1; min-width: 0; } .opt b { display: block; font-size: 14px; } .opt small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+      .tag { font-size: 11px; font-weight: 700; color: #fff; background: var(--accent2); border-radius: 999px; padding: 2px 8px; }
+      /* Bandeja */
+      .sec h4 { margin: 0 0 6px; font-size: 11.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+      .it { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; margin-top: 6px; cursor: pointer; background: var(--bg); }
+      .it:hover { border-color: var(--accent); } .it.hot { border-color: rgba(245,158,11,.6); }
+      .it .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .it .ln { color: var(--muted); font-size: 12px; text-align: right; flex: none; max-width: 48%; }
+      .navbtn { flex: 1; display: flex; justify-content: space-between; align-items: center; border: 0; border-radius: 10px; background: var(--bg3); color: var(--text);
+                padding: 9px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+      .navbtn b { background: var(--accent2); color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+      .ver { color: var(--muted); font-size: 11px; }
+
+      /* Marcas sobre WhatsApp */
+      .badge { position: absolute; font-size: 11px; background: var(--bg); color: var(--accenttx); border: 1px solid var(--line); border-radius: 999px; padding: 1px 5px; pointer-events: none; }
+      .badge.hot { border-color: var(--accent); color: #fff; background: var(--accent2); }
+      .used { position: absolute; font-size: 11px; background: var(--bg); color: var(--ok); border: 1px solid rgba(34,197,94,.55); border-radius: 999px; padding: 1px 6px; cursor: help; }
+      .pick { position: absolute; width: 22px; height: 22px; border-radius: 6px; border: 2px solid var(--muted); background: var(--bg); cursor: pointer; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; }
+      .pick.on { background: var(--accent2); border-color: var(--accent2); }
+      .hl { position: absolute; border: 2px solid var(--accent); border-radius: 10px; background: rgba(99,102,241,.12); pointer-events: none; }
     </style>
-    <div class="marks"></div>
-    <div class="sheet"></div>
-    <div class="bar"></div>
-    <div class="board"></div>
-    <button class="inboxbtn" title="Lo que te toca en todo el número"></button>`
+    <div class="ui">
+      <div class="marks"></div>
+      <aside class="panel"><header class="phead"></header><div class="pbody"></div><footer class="pfoot"></footer></aside>
+      <aside class="rail"></aside>
+    </div>`
   document.documentElement.appendChild(host)
-  const bar = root.querySelector(".bar")
-  const sheet = root.querySelector(".sheet")
+  const uiRoot = root.querySelector(".ui")
   const marks = root.querySelector(".marks")
-  const board = root.querySelector(".board")
-  const inboxBtn = root.querySelector(".inboxbtn")
+  const panel = root.querySelector(".panel")
+  const phead = root.querySelector(".phead")
+  const pbody = root.querySelector(".pbody")
+  const pfoot = root.querySelector(".pfoot")
+  const rail = root.querySelector(".rail")
 
   const h = (tag, props = {}, ...kids) => {
     const el = document.createElement(tag)
@@ -391,7 +463,7 @@
   const shortDate = (ymd) => { const [y, m, d] = ymd.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es-MX", { day: "numeric", month: "short" }) }
   async function openDashboard(path) {
     const { dashboardUrl } = await chrome.storage.local.get("dashboardUrl")
-    if (dashboardUrl) window.open(dashboardUrl.replace(/\/+$/, "") + path, "_blank")
+    if (dashboardUrl) window.open(new URL(dashboardUrl).origin + path, "_blank")
   }
   // ¿Hay una versión más nueva de la extensión en el dashboard?
   const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return false }
@@ -408,7 +480,7 @@
     } catch {
       suggestions.set(jid, { kind: null, reason: "" })
     }
-    barSig = ""
+    panelSig = ""
     schedule()
   }
   async function quickSave(kind) {
@@ -432,7 +504,8 @@
     selected: new Set(),
     lastPick: null,    // índice del último clic (para Shift+clic)
     review: null,      // { days, output } si la selección vino de «Últimos días»
-    sheet: null,       // { kind, data }
+    sheet: null,       // subvista abierta en el panel: { kind, data }
+    last: null,        // último resultado procesado: { jid, result }
   }
 
   const newRows = () => (ui.st ? rows().filter((el) => !ui.st.usedMap.has(el.dataset.id) && !ui.ign.has(el.dataset.id)) : [])
@@ -449,7 +522,7 @@
     } catch (e) {
       if (jid === ui.jid) ui.error = e.message
     }
-    barSig = ""
+    panelSig = ""
     schedule()
   }
 
@@ -477,113 +550,324 @@
       .catch(() => toast("No pude copiarlo al portapapeles.", "err"))
   }
 
-  // ── Barra ──────────────────────────────────────────────────────
-  let barSig = ""
-  function renderBar() {
+  // ── Panel: acomodo junto a WhatsApp ────────────────────────────
+  const layout = { collapsed: false, theme: "" }
+  chrome.storage.local.get("waPanelCollapsed").then((v) => { layout.collapsed = !!v.waPanelCollapsed; panelSig = ""; schedule() })
+  function setCollapsed(v) {
+    layout.collapsed = v
+    chrome.storage.local.set({ waPanelCollapsed: v })
+    panelSig = ""
+    if (!v && ui.sheet) renderSheet()
+    schedule()
+  }
+
+  // WhatsApp se encoge (CSS en la página) para que el panel quede al lado y
+  // no encima. Si WhatsApp cambia su contenedor raíz, se ajusta aquí.
+  const layoutStyle = document.createElement("style")
+  layoutStyle.id = "amx-wa-layout"
+  let appliedW = -1
+  function applyLayout(w) {
+    if (w === appliedW) return
+    appliedW = w
+    layoutStyle.textContent = w ? `#app { width: calc(100% - ${w}px) !important; min-width: 0 !important; }` : ""
+    if (!layoutStyle.isConnected) (document.head || document.documentElement).appendChild(layoutStyle)
+    const toasts = document.getElementById("amx-root")?.shadowRoot?.querySelector(".toasts")
+    if (toasts) toasts.style.right = `${w + 16}px`
+    window.dispatchEvent(new Event("resize")) // WhatsApp recalcula sus medidas
+  }
+
+  // Tema de WhatsApp (claro u oscuro) según el fondo de la lista de chats.
+  let themeAt = 0
+  function syncTheme() {
+    if (Date.now() - themeAt < 2000) return
+    themeAt = Date.now()
+    let el = document.querySelector("#pane-side")
+    let rgb = null
+    while (el && el !== document.documentElement) {
+      const m = getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g)
+      if (m && (m.length < 4 || +m[3] > 0.5)) { rgb = m.slice(0, 3).map(Number); break }
+      el = el.parentElement
+    }
+    const light = rgb ? (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.6 : false
+    const theme = light ? "light" : "dark"
+    if (theme !== layout.theme) {
+      layout.theme = theme
+      uiRoot.classList.toggle("light", light)
+      panelSig = ""
+    }
+  }
+
+  // Se llama en cada cambio de la página (placeMarks): solo repinta si algo cambió.
+  function renderPanel() {
+    const ready = !!document.querySelector("#pane-side") // sesión iniciada (no en el QR)
+    if (!ready) {
+      applyLayout(0)
+      panel.style.display = rail.style.display = "none"
+      return
+    }
+    syncTheme()
+    applyLayout(layout.collapsed ? RAIL_W : PANEL_W)
+    if (layout.collapsed) {
+      panel.style.display = "none"
+      rail.style.display = "flex"
+      return renderRail()
+    }
+    rail.style.display = "none"
+    panel.style.display = "flex"
+    if (!ui.sheet) renderMain()
+  }
+
+  const btn = (text, onclick, cls = "btn") => h("button", { class: cls, onclick }, text)
+  const card = (cls, ...kids) => h("div", { class: `card${cls ? ` ${cls}` : ""}` }, ...kids)
+  const ctitle = (...kids) => h("div", { class: "ctitle" }, ...kids)
+  const ctext = (t, cls = "") => h("div", { class: `ctext${cls ? ` ${cls}` : ""}` }, t)
+  const collapseBtn = () => h("button", { class: "ibtn", title: "Plegar el panel (deja WhatsApp a lo ancho)", onclick: () => setCollapsed(true) }, "⟩")
+  function setHead({ eyebrow, title, sub, back, actions = [] }) {
+    fill(phead,
+      back ? h("button", { class: "ibtn", title: "Regresar", onclick: back }, "←") : null,
+      h("div", { class: "tt" },
+        h("div", { class: "eyebrow" }, h("span", { class: "brand" }, "aM"), eyebrow || "Piloto de WhatsApp"),
+        h("h2", { title }, title),
+        sub ? h("div", { class: "sub", title: sub }, sub) : null),
+      ...actions,
+      collapseBtn())
+  }
+  function inboxButton(count) {
+    return h("button", { class: "navbtn", title: "Lo que te toca en todo el número", onclick: () => openSheet("inbox") },
+      h("span", {}, "📥 Bandeja"), count ? h("b", {}, String(count)) : h("span", { class: "ver" }, "al día"))
+  }
+  const versionTag = () => updateAvailable()
+    ? updateChip()
+    : h("span", { class: "ver", title: "Versión de la extensión" }, `v${chrome.runtime.getManifest().version}`)
+
+  // ── Vista principal (según el momento) ─────────────────────────
+  let panelSig = ""
+  let optError = ""
+  function renderMain() {
+    const name = chatName()
     const cfg = ui.st?.config
-    const fresh = cfg && cfg.kind !== "otro" ? newRows() : []
+    const fresh = cfg && cfg.kind !== "otro" && ui.mode !== "busy" ? newRows() : []
     const audios = fresh.filter(isVoice).length
     const selAudios = ui.mode === "select" ? rows().filter((el) => ui.selected.has(el.dataset.id) && isVoice(el)).length : 0
     const sg = suggestions.get(ui.jid)
     const blind = !ui.jid && blindSince && Date.now() - blindSince > 5000
-    const sig = JSON.stringify([ui.jid, blind, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios, ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review, ui.st?.lead, ui.st?.stageLabel, sg, updateAvailable()])
-    if (sig === barSig) return
-    barSig = sig
-    bar.replaceChildren()
-    const btn = (text, onclick, cls = "btn sm") => h("button", { class: cls, onclick }, text)
+    const count = options ? boardCount() : 0
+    const home = !name
+    const sig = JSON.stringify([name, optError, !!options, ui.jid, blind, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios,
+      ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review, ui.st?.lead, ui.st?.stageLabel, sg,
+      updateAvailable(), count, ui.last?.jid === ui.jid ? ui.last.result.runId : null, layout.theme,
+      home ? [inbox.at, inbox.loading, unreadSig()] : null])
+    if (sig === panelSig) return
+    panelSig = sig
 
-    if (ui.error) return bar.append(h("span", { class: "lbl" }, "🤖 ", h("span", { class: "duda" }, ui.error)), btn("Reintentar", () => refreshState(), "btn ghost sm"))
-    // Hay chat abierto pero no se reconoce ningún mensaje: tras unos segundos
-    // se dice en vez de quedarse en «…» (WhatsApp cambió su página o la
-    // pestaña sigue con una versión vieja de la extensión).
-    if (!ui.jid && blindSince && Date.now() - blindSince > 5000) {
-      return bar.append(
-        h("span", { class: "lbl" }, "🤖 ", h("span", { class: "duda" }, "No reconozco los mensajes de este chat. Recarga la pestaña; si sigue, WhatsApp cambió su página.")),
-        btn("Copiar diagnóstico", copyDiagnostic, "btn ghost sm"),
-      )
+    // Sin conexión con el dashboard.
+    if (!options) {
+      setHead({ title: "Piloto de WhatsApp", sub: optError ? "Sin conexión con el dashboard" : "Conectando…" })
+      fill(pbody, optError
+        ? card("warn", ctitle("No está conectado"), ctext(optError),
+            ctext("Abre el ícono de la extensión → «Conexión con el dashboard»: URL del dashboard (solo el dominio) y tu API key."),
+            h("div", { class: "row" }, btn("Reintentar", () => { optError = ""; panelSig = ""; loadOptions(true).then(() => loadBoard()).catch((e) => { optError = e.message; panelSig = ""; schedule() }) })))
+        : card("soft", h("div", { class: "ctitle" }, h("span", { class: "spin" }), "Conectando con el dashboard…")))
+      return fill(pfoot, versionTag())
     }
-    if (!ui.st) return bar.append(h("span", { class: "lbl" }, ui.jid ? "🤖 Cargando…" : "🤖 …"))
+
+    // Ningún chat abierto: la bandeja es la portada.
+    if (home) {
+      setHead({ eyebrow: "Bandeja", title: "Lo que te toca hoy", sub: count ? plural(count, "chat necesita atención", "chats necesitan atención") : "Todo al día",
+        actions: [h("button", { class: "ibtn", title: "Actualizar", onclick: () => loadBoard() }, "↻")] })
+      fill(pbody, boardContent())
+      return fill(pfoot, h("span", { class: "muted", style: "flex:1" }, "Abre un chat para procesar sus mensajes."), versionTag())
+    }
+
+    const k = cfg ? kindOf(cfg.kind) : null
+    const projectName = cfg?.projectId ? nameIn(options.projects, cfg.projectId) : null
+    const assignee = cfg?.defaultAssigneeId ? nameIn(options.people, cfg.defaultAssigneeId) : null
+    const sub = !cfg ? "Sin clasificar"
+      : cfg.kind === "prospecto" ? [ui.st.stageLabel || "Prospecto", cfg.prospect?.negocio].filter(Boolean).join(" · ")
+      : cfg.kind === "otro" ? "El piloto ignora este chat"
+      : [projectName ? `📁 ${projectName}` : "📁 Sin proyecto", assignee && `👤 ${assignee}`].filter(Boolean).join("  ·  ")
+    setHead({
+      eyebrow: k ? `${k.dot} ${k.name}` : "Chat",
+      title: name,
+      sub,
+      actions: cfg ? [h("button", { class: "ibtn", title: "Configurar este chat", onclick: () => openSheet("config") }, "⚙️")] : [],
+    })
+    fill(pfoot, inboxButton(count), versionTag())
+
+    if (ui.error) {
+      return fill(pbody, card("err", ctitle("No pude cargar este chat"), ctext(ui.error), h("div", { class: "row" }, btn("Reintentar", () => refreshState()))))
+    }
+    if (blind) {
+      return fill(pbody, card("warn", ctitle("No reconozco los mensajes"),
+        ctext("Recarga la pestaña (después de actualizar la extensión, la página sigue con la versión vieja). Si sigue igual, WhatsApp cambió su página."),
+        h("div", { class: "row" }, btn("Recargar", () => location.reload()), btn("Copiar diagnóstico", copyDiagnostic, "btn ghost"))))
+    }
+    if (!ui.st) return fill(pbody, card("soft", h("div", { class: "ctitle" }, h("span", { class: "spin" }), "Cargando el chat…")))
+
+    // Chat nuevo: ¿qué es?
     if (!cfg) {
-      // Chat sin clasificar: ¿qué es? (con la sugerencia del piloto resaltada).
       if (sg === undefined) requestSuggestion(ui.jid)
       const s = sg && sg !== "loading" ? sg : null
-      bar.append(h("span", { class: "lbl" }, "🤖 ¿Qué es este chat?"))
-      for (const k of KINDS) {
-        bar.append(h("button", {
-          class: `chip${s?.kind === k.id ? " sug" : ""}`,
-          title: k.hint,
-          onclick: () => (k.id === "otro" ? quickSave("otro") : openSheet("config", { kind: k.id, ...(s?.kind === k.id ? s : {}) })),
-        }, `${k.dot} ${k.name}`))
-      }
-      bar.append(h("span", { class: "hint" }, sg === "loading" ? "Leyendo el chat…" : s?.kind ? `Parece ${kindOf(s.kind).name.toLowerCase()}${s.reason ? `: ${s.reason}` : ""}` : ""))
-      if (updateAvailable()) bar.append(updateChip())
-      return
+      return fill(pbody,
+        h("div", {}, h("h3", {}, "¿Qué es este chat?"),
+          h("div", { class: "muted", style: "margin-top:4px" }, "Según lo que elijas, el piloto saca tareas, notas de bitácora o la ficha de ventas.")),
+        sg === "loading" ? card("soft", h("div", { class: "ctitle" }, h("span", { class: "spin" }), "Leyendo el chat para sugerirte…")) : null,
+        s?.kind && s.reason ? h("div", { class: "muted" }, `💡 ${s.reason}`) : null,
+        KINDS.map((kk) => h("button", {
+          class: `opt${s?.kind === kk.id ? " sug" : ""}`,
+          onclick: () => (kk.id === "otro" ? quickSave("otro") : openSheet("config", { kind: kk.id, ...(s?.kind === kk.id ? s : {}) })),
+        }, h("span", { class: "dot" }, kk.dot), h("span", { class: "tx" }, h("b", {}, kk.name), h("small", {}, kk.hint)), s?.kind === kk.id ? h("span", { class: "tag" }, "Sugerido") : null)))
     }
-    if (ui.mode === "busy") return bar.append(h("span", { class: "lbl" }, "🤖 ", ui.status))
-    const k = kindOf(cfg.kind)
+
+    if (ui.mode === "busy") {
+      return fill(pbody, card("hero", h("div", { class: "ctitle" }, h("span", { class: "spin" }), ui.status || "Trabajando…"),
+        ctext("Puedes seguir usando WhatsApp; no cambies de chat hasta que termine.")))
+    }
+
     if (cfg.kind === "otro") {
-      bar.append(h("span", { class: "lbl" }, `${k.dot} Otro · el piloto ignora este chat`), btn("Cambiar", () => openSheet("config"), "btn ghost sm"))
-      return
+      return fill(pbody, card("soft", ctitle("⚪ El piloto ignora este chat"), ctext("Lo marcaste como «Otro» (personal o nada del negocio)."),
+        h("div", { class: "row" }, btn("Cambiar tipo", () => openSheet("config"), "btn ghost"))))
     }
 
     if (ui.mode === "select") {
-      bar.append(
-        h("span", { class: "lbl" }, "🤖 ", h("b", {}, plural(ui.selected.size, "seleccionado", "seleccionados")), selAudios ? ` · ${plural(selAudios, "audio", "audios")}` : ""),
-        h("button", { class: "btn sm", disabled: !ui.selected.size, onclick: () => processSelection() }, "Procesar"),
-        btn("Últimos días…", () => openSheet("days"), "btn ghost sm"),
-        btn("Cancelar", () => { ui.mode = "idle"; ui.selected.clear(); ui.review = null; schedule() }, "btn ghost sm"),
-        h("span", { class: "hint" }, "Clic en las casillas · Shift+clic para un rango"),
-      )
-      return
+      return fill(pbody, card("hero",
+        ctitle(h("span", { class: "n" }, String(ui.selected.size)), plural(ui.selected.size, "mensaje elegido", "mensajes elegidos").replace(/^\d+ /, "")),
+        ctext(selAudios ? `Incluye ${plural(selAudios, "nota de voz", "notas de voz")}: se escuchan y se transcriben.` : "Marca las casillas junto a los mensajes. Shift+clic elige un rango."),
+        ui.review ? ctext(`Revisión de los últimos ${plural(ui.review.days, "día", "días")} · ${OUTPUTS.find((o) => o.id === ui.review.output)?.name}`) : null,
+        h("div", { class: "row" }, h("button", { class: "btn lg block", disabled: !ui.selected.size, onclick: () => processSelection() }, "Procesar lo elegido")),
+        h("div", { class: "row tight" },
+          btn("Últimos días…", () => openSheet("days"), "btn ghost"),
+          btn("Cancelar", () => { ui.mode = "idle"; ui.selected.clear(); ui.review = null; schedule() }, "btn ghost"))))
     }
 
-    // Tipo del chat (y en prospectos, su etapa): clic = ficha / configuración.
-    bar.append(h("button", { class: "chip kind", title: `${k.hint} Clic para ver o cambiar.`, onclick: () => openSheet("config") },
-      `${k.dot} ${cfg.kind === "prospecto" ? ui.st.stageLabel || "Prospecto" : k.name}`))
-    if (cfg.kind === "prospecto" && !/^(Ganado|Perdido)$/.test(ui.st.stageLabel || "")) {
+    // Chat configurado, en espera.
+    const blocks = []
+    blocks.push(fresh.length
+      ? card("hero",
+          ctitle(h("span", { class: "n" }, String(fresh.length)), fresh.length === 1 ? "mensaje nuevo" : "mensajes nuevos"),
+          ctext(audios ? `Incluye ${plural(audios, "nota de voz", "notas de voz")}: se escuchan y se transcriben.` : "Sin procesar todavía."),
+          h("div", { class: "row" }, btn(fresh.length > MAX_BATCH ? `Procesar los últimos ${MAX_BATCH}` : `Procesar ${fresh.length === 1 ? "el mensaje" : `los ${fresh.length}`}`, () => processNew(), "btn lg block")),
+          h("div", { class: "row tight" },
+            btn("Elegir mensajes", () => { ui.mode = "select"; ui.selected.clear(); ui.lastPick = null; schedule() }, "btn ghost sm"),
+            btn("Últimos días…", () => openSheet("days"), "btn ghost sm")),
+          h("div", { class: "row tight" },
+            h("button", { class: "link", title: "No sacar nada de estos mensajes (dejan de contar como nuevos)",
+              onclick: async () => { await ignored.add(ui.jid, fresh.map((el) => el.dataset.id)); ui.ign = await ignored.get(ui.jid); schedule() } }, "Ignorar estos mensajes")))
+      : card("soft",
+          ctitle("✓ Al día"),
+          ctext("No hay mensajes nuevos sin procesar en este chat."),
+          h("div", { class: "row tight" },
+            btn("Elegir mensajes", () => { ui.mode = "select"; ui.selected.clear(); ui.lastPick = null; schedule() }, "btn ghost sm"),
+            btn("Últimos días…", () => openSheet("days"), "btn ghost sm"))))
+
+    if (ui.st.pending.length) {
+      blocks.push(card("warn", ctitle(`⏳ ${plural(ui.st.pending.length, "paso espera", "pasos esperan")} tu visto bueno`),
+        ctext("Tareas, notas o cambios que el piloto propuso y nadie ha aprobado."),
+        h("div", { class: "row" }, btn("Revisar y aprobar", () => openSheet("pending")))))
+    }
+    if (ui.st.notices.length) {
+      blocks.push(card("ok", ctitle(`📣 ${plural(ui.st.notices.length, "tarea terminada", "tareas terminadas")} sin avisar`),
+        ctext("El cliente aún no sabe que ya quedó. Te redacto el aviso; tú lo mandas."),
+        h("div", { class: "row" }, btn("Avisar al cliente", () => openSheet("notices")))))
+    }
+    if (ui.last?.jid === ui.jid) {
+      const r = ui.last.result
+      blocks.push(card("soft", ctitle("Último resultado"), r.resumen ? ctext(r.resumen, "body clamp") : null,
+        h("div", { class: "row tight" }, btn("Ver resultado", () => openSheet("result", r), "btn ghost sm"))))
+    }
+
+    if (cfg.kind === "prospecto") {
       const fu = cfg.followUpAt
       const late = fu && fu < today()
-      const label = !fu ? "📅 sin seguimiento" : fu === today() ? "📅 seguimiento hoy" : late ? `📅 vencido (${shortDate(fu)})` : `📅 ${shortDate(fu)}`
-      bar.append(h("button", { class: `chip${!fu || fu <= today() ? " warn" : ""}`, title: cfg.nextStep ? `Siguiente paso: ${cfg.nextStep}` : "Sin siguiente paso", onclick: () => openSheet("config") }, label))
-      if (ui.st.lead && !["ganada", "perdida"].includes(ui.st.lead.status)) {
-        bar.append(h("button", { class: `chip${ui.st.lead.status === "generada" ? " warn" : ""}`, title: "Abrir el hub de cotizaciones", onclick: () => openDashboard("/cotizaciones") }, `📄 ${ui.st.lead.label}`))
-      }
+      const lead = ui.st.lead
+      blocks.push(h("div", { class: "sectitle" }, "Ventas"))
+      blocks.push(card("",
+        h("div", { class: "inline" },
+          h("div", {}, h("div", { class: "muted" }, "Etapa"), h("div", { class: "what" }, ui.st.stageLabel || "Nuevo")),
+          h("div", {}, h("div", { class: "muted" }, "Seguimiento"),
+            h("div", { class: `what${!fu || fu <= today() ? " duda" : ""}`, style: "margin-top:0" }, !fu ? "Sin fecha" : fu === today() ? "Hoy" : late ? `Vencido (${shortDate(fu)})` : shortDate(fu)))),
+        cfg.nextStep ? ctext(`Siguiente paso: ${cfg.nextStep}`, "body") : ctext("Sin siguiente paso definido."),
+        lead && !["ganada", "perdida"].includes(lead.status) ? ctext(`📄 ${lead.label}`) : null,
+        h("div", { class: "row tight" },
+          btn("Editar ficha", () => openSheet("config"), "btn ghost sm"),
+          lead ? btn("Abrir cotizaciones", () => openDashboard("/cotizaciones"), "btn ghost sm") : null)))
     }
-    bar.append(h("span", { class: "lbl" },
-      fresh.length ? h("b", {}, plural(fresh.length, "nuevo", "nuevos")) : "Sin mensajes nuevos",
-      audios ? ` (${plural(audios, "audio", "audios")})` : ""))
-    if (fresh.length) bar.append(btn(fresh.length > MAX_BATCH ? `Procesar últimos ${MAX_BATCH}` : "Procesar", () => processNew()))
-    bar.append(btn("Elegir mensajes", () => { ui.mode = "select"; ui.selected.clear(); ui.lastPick = null; schedule() }, "btn ghost sm"))
-    if (fresh.length) bar.append(btn("Ignorar", async () => { await ignored.add(ui.jid, fresh.map((el) => el.dataset.id)); ui.ign = await ignored.get(ui.jid); schedule() }, "btn ghost sm"))
-    if (ui.st.pending.length) bar.append(h("button", { class: "chip warn", onclick: () => openSheet("pending") }, `⏳ ${ui.st.pending.length} por aprobar`))
-    if (ui.st.notices.length) bar.append(h("button", { class: "chip ok", onclick: () => openSheet("notices") }, `📣 ${ui.st.notices.length} por avisar`))
-    if (cfg.autoCreate) bar.append(h("span", { class: "chip ap", title: "Lo seguro se crea sin preguntar" }, "Autopiloto"))
-    if (updateAvailable()) bar.append(updateChip())
-    bar.append(h("button", { class: "chip", title: "Configuración del chat", onclick: () => openSheet("config") }, "⚙️"))
+
+    blocks.push(h("div", { class: "sectitle" }, "Lo que sabe el piloto"))
+    blocks.push(card("",
+      cfg.clientContext
+        ? ctext(cfg.clientContext, "body clamp")
+        : ctext("Sin contexto. Cuéntale quién es quién y cómo funcionan las cosas: entiende mejor y redacta mejor las tareas."),
+      h("div", { class: "row tight" },
+        btn(cfg.clientContext ? "Editar" : "Agregar contexto", () => openSheet("config"), "btn ghost sm"),
+        cfg.autoCreate ? h("span", { class: "chip ap", title: "Lo seguro se crea sin preguntar" }, "Autopiloto") : null)))
+
+    fill(pbody, blocks)
   }
 
-  // ── Tarjeta ────────────────────────────────────────────────────
+  // ── Riel (panel plegado) ───────────────────────────────────────
+  let railSig = ""
+  function renderRail() {
+    const cfg = ui.st?.config
+    const fresh = cfg && cfg.kind !== "otro" && ui.mode !== "busy" ? newRows().length : 0
+    const pending = ui.st?.pending.length || 0
+    const notices = ui.st?.notices.length || 0
+    const count = options ? boardCount() : 0
+    const sig = JSON.stringify([fresh, pending, notices, count, ui.mode, !!options, layout.theme])
+    if (sig === railSig) return
+    railSig = sig
+    const rb = (icon, n, title, onclick, cls = "") => h("button", { class: `rb${cls ? ` ${cls}` : ""}`, title, onclick }, icon, n ? h("b", {}, String(n)) : null)
+    const open = (view) => () => { setCollapsed(false); if (view) openSheet(view) }
+    fill(rail,
+      h("button", { class: "logo", title: "Abrir el piloto", onclick: open() }, "aM"),
+      ui.mode === "busy" ? h("span", { class: "spin", title: ui.status }) : null,
+      fresh ? rb("💬", fresh, plural(fresh, "mensaje nuevo", "mensajes nuevos"), open()) : null,
+      pending ? rb("⏳", pending, `${pending} por aprobar`, open("pending"), "warn") : null,
+      notices ? rb("📣", notices, `${notices} por avisar al cliente`, open("notices"), "ok") : null,
+      h("div", { class: "grow" }),
+      rb("📥", count, "Bandeja", open("inbox")),
+      h("button", { class: "rb", title: "Abrir el panel", onclick: open() }, "⟨"))
+  }
+
+  // ── Subvistas (se pintan al abrirlas: tienen formularios) ──────
   function openSheet(kind, data) {
     ui.sheet = { kind, data }
+    if (layout.collapsed) setCollapsed(false)
     renderSheet()
   }
   function closeSheet() {
     ui.sheet = null
-    sheet.style.display = "none"
-    sheet.replaceChildren()
+    panelSig = ""
+    schedule()
   }
   function renderSheet() {
-    if (!ui.sheet || !ui.st) return closeSheet()
+    if (!ui.sheet) return closeSheet()
     const { kind, data } = ui.sheet
-    const titles = { config: (ui.st.config?.kind === "prospecto" ? "Prospecto · " : "Piloto · ") + chatName(), result: "Resultado", pending: "Por aprobar", notices: "Terminadas: ¿avisar al cliente?", days: "Elegir los últimos días" }
-    sheet.replaceChildren(h("div", { class: "top" }, h("h3", {}, titles[kind]), h("button", { class: "x", title: "Cerrar", onclick: closeSheet }, "×")))
-    if (kind === "config") sheet.append(configForm(ui.jid, chatName(), ui.st.config, options, data || {}))
-    if (kind === "result") sheet.append(resultView(data))
-    if (kind === "pending") sheet.append(ui.st.pending.length ? itemsView(ui.st.pending) : muted("No hay nada por aprobar."))
-    if (kind === "notices") sheet.append(ui.st.notices.length ? noticesView(ui.jid, ui.st.notices) : muted("No hay tareas terminadas por avisar."))
-    if (kind === "days") sheet.append(daysForm())
-    sheet.style.display = "block"
-    positionUi()
+    if (kind !== "inbox" && !ui.st) return closeSheet()
+    panelSig = ""
+    const name = chatName()
+    const titles = {
+      config: ui.st?.config ? "Configurar este chat" : "Configurar chat nuevo",
+      result: "Resultado",
+      pending: "Por aprobar",
+      notices: "Avisar al cliente",
+      days: "Revisar los últimos días",
+      inbox: "Bandeja",
+    }
+    setHead({
+      eyebrow: kind === "inbox" ? "Todo el número" : name,
+      title: titles[kind],
+      back: closeSheet,
+      actions: kind === "inbox" ? [h("button", { class: "ibtn", title: "Actualizar", onclick: () => loadBoard() }, "↻")] : [],
+    })
+    fill(pfoot)
+    if (kind === "config") fill(pbody, configForm(ui.jid, name, ui.st.config, options, data || {}))
+    if (kind === "result") fill(pbody, resultView(data))
+    if (kind === "pending") fill(pbody, ui.st.pending.length ? itemsView(ui.st.pending) : muted("No hay nada por aprobar."))
+    if (kind === "notices") fill(pbody, ui.st.notices.length ? noticesView(ui.jid, ui.st.notices) : muted("No hay tareas terminadas por avisar."))
+    if (kind === "days") fill(pbody, daysForm())
+    if (kind === "inbox") fill(pbody, boardContent())
+    pbody.scrollTop = 0
   }
 
   // Configuración del chat según su tipo. `preset` = lo que sugirió el piloto
@@ -857,6 +1141,7 @@
       ui.selected.clear()
       ui.review = null
       await refreshState(jid)
+      ui.last = { jid, result }
       if (jid === ui.jid) openSheet("result", result)
     } catch (e) {
       toast(e.message, "err")
@@ -938,7 +1223,7 @@
     const sales = item.tipo === "prospecto" || item.tipo === "propuesta"
     const head = sales ? salesHead(item)
       : item.tipo === "tarea"
-        ? [item.titulo, nameIn(options.people, item.assigneeId) && `→ ${nameIn(options.people, item.assigneeId)}`, item.fecha].filter(Boolean).join(" · ")
+        ? [item.titulo, nameIn(options.people, item.assigneeId) && `→ ${nameIn(options.people, item.assigneeId)}`, item.fecha && `📅 ${shortDate(item.fecha)}`].filter(Boolean).join(" · ")
         : onTask ? item.taskTitle || "(tarea)" : (item.descripcion || "").slice(0, 160)
     const card = h("div", { class: "card warn" },
       h("div", {}, h("span", { class: "muted" }, KIND_LABEL[item.tipo] + " · "), h("span", { class: "what" }, head)),
@@ -1123,8 +1408,7 @@
     scheduled = false
     marks.replaceChildren()
     placeBadges()
-    positionUi()
-    renderBar()
+    renderPanel()
     const st = ui.st
     if (!st?.config || !ui.jid || chatJid() !== ui.jid) return
     const all = rows()
@@ -1155,28 +1439,6 @@
         chip.style.top = `${b.top + 4}px`
         marks.append(chip)
       }
-    }
-  }
-
-  function positionUi() {
-    positionBoard()
-    const footer = document.querySelector("#main footer")
-    if (!footer || !chatName()) {
-      bar.style.display = "none"
-      sheet.style.display = "none"
-      return
-    }
-    const f = footer.getBoundingClientRect()
-    bar.style.display = "flex"
-    bar.style.left = `${f.left + 12}px`
-    bar.style.bottom = `${window.innerHeight - f.top + 8}px`
-    bar.style.maxWidth = `${Math.max(280, f.width - 24)}px`
-    if (ui.sheet) {
-      sheet.style.display = "block"
-      sheet.style.right = `${window.innerWidth - f.right + 12}px`
-      sheet.style.bottom = `${window.innerHeight - f.top + 8 + bar.offsetHeight + 8}px`
-      sheet.style.width = `${Math.min(440, f.width - 24)}px`
-      sheet.style.maxHeight = `${Math.max(200, f.top - bar.offsetHeight - 110)}px`
     }
   }
 
@@ -1233,7 +1495,7 @@
   }
 
   // ── Bandeja: lo que te toca en todo el número ──────────────────
-  const inbox = { open: false, data: null, loading: false, at: 0 }
+  const inbox = { data: null, loading: false, at: 0 }
   async function loadBoard() {
     if (inbox.loading) return
     inbox.loading = true
@@ -1246,7 +1508,8 @@
       inbox.data = { error: e.message, sections: [] }
     } finally {
       inbox.loading = false
-      if (inbox.open) renderBoard()
+      panelSig = ""
+      if (ui.sheet?.kind === "inbox") renderSheet()
       schedule()
     }
   }
@@ -1263,6 +1526,7 @@
     }
     return out
   }
+  const unreadSig = () => { const l = unreadFromList(); return [...l.configured, ...l.unclassified].map((i) => i.name).join("|") }
   function boardCount() {
     const secs = inbox.data?.sections || []
     const n = (key) => secs.find((x) => x.key === key)?.items.length || 0
@@ -1270,7 +1534,8 @@
     const waiting = new Set([...(secs.find((x) => x.key === "esperando")?.items || []).map((i) => i.name), ...live.configured.map((i) => i.name)])
     return n("hoy") + waiting.size + n("propuestas") + live.unclassified.length
   }
-  function renderBoard() {
+  // Contenido de la bandeja (portada del panel y subvista «Bandeja»).
+  function boardContent() {
     const secs = inbox.data?.sections || []
     const live = unreadFromList()
     const merged = secs.map((sec) => {
@@ -1280,60 +1545,18 @@
     })
     const known = new Set(merged.flatMap((sec) => sec.items.map((i) => i.name)))
     merged.push({ key: "nuevos", title: "🆕 Sin clasificar (mensajes sin leer)", items: live.unclassified.filter((i) => !known.has(i.name)) })
-    fill(board,
-      h("div", { class: "top" }, h("h3", {}, "📥 Bandeja del piloto"),
-        h("div", {}, h("button", { class: "x", title: "Actualizar", onclick: () => loadBoard() }, "↻"), " ", h("button", { class: "x", title: "Cerrar", onclick: () => toggleBoard(false) }, "×"))),
-      inbox.data?.error ? h("div", { class: "duda" }, inbox.data.error) : null,
-      !inbox.data && inbox.loading ? muted("Cargando…") : null,
-      updateAvailable() ? h("div", { class: "row" }, updateChip()) : null,
-    )
-    let any = false
+    const out = []
+    if (inbox.data?.error) out.push(card("err", ctitle("No pude cargar la bandeja"), ctext(inbox.data.error)))
+    if (!inbox.data && inbox.loading) out.push(card("soft", h("div", { class: "ctitle" }, h("span", { class: "spin" }), "Cargando la bandeja…")))
     for (const sec of merged) {
       if (!sec.items.length) continue
-      any = true
-      board.append(h("div", { class: "sec" }, h("h4", {}, `${sec.title} · ${sec.items.length}`),
+      out.push(h("div", { class: "sec" }, h("h4", {}, `${sec.title} · ${sec.items.length}`),
         sec.items.map((it) => h("div", { class: `it${it.hot ? " hot" : ""}`, title: "Abrir el chat", onclick: () => openChat(it.name) },
           h("span", { class: "nm" }, `${it.kind ? kindOf(it.kind).dot + " " : ""}${it.name}`), h("span", { class: "ln" }, it.line)))))
     }
-    if (!any && inbox.data && !inbox.data.error) board.append(muted("Nada pendiente. 🎉"))
-    board.append(muted("«Esperan tu respuesta» y «se enfrían» se actualizan cada vez que abres un chat con el piloto."))
-    positionBoard()
-  }
-  function toggleBoard(open = !inbox.open) {
-    inbox.open = open
-    board.style.display = open ? "block" : "none"
-    if (open) {
-      renderBoard()
-      if (!inbox.data || Date.now() - inbox.at > 30_000) loadBoard()
-    }
-    schedule()
-  }
-  inboxBtn.addEventListener("click", () => toggleBoard())
-  let inboxSig = ""
-  function positionBoard() {
-    const pane = document.querySelector("#pane-side")
-    if (!pane || !options) {
-      inboxBtn.style.display = "none"
-      board.style.display = "none"
-      return
-    }
-    const p = pane.getBoundingClientRect()
-    const count = boardCount()
-    const sig = `${count}|${updateAvailable()}`
-    if (sig !== inboxSig) {
-      inboxSig = sig
-      inboxBtn.replaceChildren("📥 Bandeja", count ? h("b", {}, String(count)) : "", updateAvailable() ? " ⬆" : "")
-    }
-    inboxBtn.style.display = "block"
-    inboxBtn.style.left = `${p.left + 12}px`
-    inboxBtn.style.bottom = `${Math.max(12, window.innerHeight - p.bottom + 12)}px`
-    if (inbox.open) {
-      board.style.display = "block"
-      board.style.left = `${p.left + 8}px`
-      board.style.width = `${Math.min(440, Math.max(300, p.width - 16))}px`
-      board.style.bottom = `${Math.max(12, window.innerHeight - p.bottom + 12) + inboxBtn.offsetHeight + 8}px`
-      board.style.maxHeight = `${Math.max(240, p.height - 80)}px`
-    }
+    if (!out.length && inbox.data) out.push(card("ok", ctitle("🎉 Nada pendiente"), ctext("Ningún chat espera respuesta ni seguimiento.")))
+    out.push(muted("«Esperan tu respuesta» y «se enfrían» se actualizan cada vez que abres un chat con el piloto."))
+    return out
   }
 
   // Abre un chat de la lista por su nombre (si no está a la vista, lo busca).
@@ -1364,7 +1587,7 @@
     }
     const target = it.querySelector('[role="gridcell"]') || it.querySelector("[tabindex]") || it
     for (const type of ["mousedown", "mouseup", "click"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }))
-    toggleBoard(false)
+    if (ui.sheet?.kind === "inbox") closeSheet()
   }
 
   let scheduled = false
@@ -1372,7 +1595,7 @@
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true })
   document.addEventListener("scroll", schedule, true)
   window.addEventListener("resize", schedule)
-  loadOptions().then(() => loadBoard()).catch(() => {}) // marcas de la lista y bandeja (sin conexión configurada, no pasa nada)
+  loadOptions().then(() => loadBoard()).catch((e) => { optError = e.message; panelSig = ""; schedule() }) // marcas de la lista y bandeja
   setInterval(() => { if (options && !inbox.loading && Date.now() - inbox.at > 120_000) loadBoard() }, 30_000)
   setInterval(reportActivity, 5000)
   schedule()
@@ -1386,7 +1609,7 @@
     if (ui.mode === "busy") return // termina lo que está haciendo; luego se actualiza
     Object.assign(ui, { jid, st: null, error: "", mode: "idle", status: "", selected: new Set(), lastPick: null, review: null })
     closeSheet()
-    barSig = ""
+    panelSig = ""
     if (jid) refreshState(jid)
   }, 1000)
 })()
