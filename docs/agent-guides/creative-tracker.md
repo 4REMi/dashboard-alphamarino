@@ -3,7 +3,7 @@
 **Ruta:** dentro de un proyecto (`/projects/[id]`), pestaña de Creativos — más la
 página pública de revisión de cliente, `/share/concepts/[projectId]`
 **Para quién:** ambos (ver "Quién puede ver/hacer qué")
-**Actualizado:** 2026-09-23
+**Actualizado:** 2026-12-10
 
 ## Qué es y para qué sirve
 
@@ -162,6 +162,13 @@ editar uno existente), si ya hay otros assets en ese mismo concepto aparece un
 selector "¿Es una revisión de otro asset?" — elegirlo enlaza ambos y oculta la
 versión anterior del cliente automáticamente, sin pasos manuales aparte.
 
+**Importar un video desde Google Drive (en vez de subirlo)**: «Subir asset» →
+pestaña **«Desde Google Drive»** → pegar el link del archivo (o de su carpeta y
+elegir el archivo) → «Revisar» (nombre, peso, duración, si ya se importó antes)
+→ «Importar». Para varios a la vez: «Desde videos» (clasificador) → «O desde
+Google Drive» → link de carpeta → palomear → «Importar N y clasificar». Ver la
+sección «Importar desde Google Drive».
+
 **Ver el historial de revisiones de un asset**: en la tabla de assets, el badge
 "N revisiones anteriores" bajo el nombre del asset actual — clic para
 expandir/colapsar, clic en una versión anterior para abrirla.
@@ -183,6 +190,11 @@ vinculada).
 - La notificación de comentario de cliente siempre es broadcast a todo el
   equipo del proyecto — no hay manera de dirigirla a alguien específico
   (no existe un campo de "asignado" en `creative_assets`/`creative_briefs`).
+
+- Un asset que se sigue importando desde Drive (o cuya importación falló) no se
+  puede publicar al cliente (`toggleClientVisible` lo rechaza) ni usar en Meta
+  (`meta_crear_anuncio` / `meta_editar_anuncio` lo rechazan; `creativos_listos`
+  lo marca).
 
 ## Quién puede ver/hacer qué
 
@@ -219,6 +231,10 @@ vinculada).
 - `components/projects/hub/creatives/assets-table.tsx` (`buildAssetChains`,
   historial colapsable) y `asset-modal.tsx` (selector "¿es una revisión de…?").
 - `app/share/concepts/[projectId]/page.tsx` — la página pública de revisión.
+- Importar desde Google Drive: `lib/drive/client.ts` (API de Drive),
+  `lib/drive/import-jobs.ts` (cola y trabajador), `app/api/drive-import-worker/route.ts`,
+  `lib/actions/drive-import.ts` (actions de la UI), `lib/mcp/drive-tools.ts` (MCP),
+  migración `141_creative_assets_drive_import.sql`.
 
 ## Medalla "En Meta" por concepto
 En la columna Status de cada concepto: medalla verde con punto y el **logo de cada
@@ -432,3 +448,75 @@ y no confundirlos con lo que se arrastra de meses anteriores:
   para editarla, vacío = sin meta; acción `setNewCreativesGoal`).
 - Pendiente: mostrarlo en el repaso de cierre y llenar con este conteo el
   entregable correspondiente de «Alcance del servicio».
+
+## Importar desde Google Drive (2026-12-10)
+
+En vez de subir el archivo desde la computadora, se pega un link de Google Drive
+y **el servidor** copia el video/imagen a Storage (`creative-assets`). El
+resultado es idéntico a una subida a mano (`file_path`, `thumbnail_path`,
+`asset_url`), así que transcripción, clasificación, portal del cliente y Meta
+funcionan igual.
+
+- **Dónde**: modal «Subir asset» → pestaña «Desde Google Drive» (un archivo, con
+  concepto/brief/plataforma/«nueva versión de…» como siempre), y el clasificador
+  «Desde videos» → «O desde Google Drive» (carpeta completa → borradores sin
+  concepto que luego se clasifican con IA). También por MCP (ver la guía del MCP).
+- **En segundo plano**: el asset se crea al instante como borrador con
+  `import_status = 'pending'`; la tarjeta dice «Importando de Drive» y el
+  Creative Tracker se refresca solo cada 5 s. El trabajador
+  (`/api/drive-import-worker`, con `CRON_SECRET`, mismo patrón que la cola de
+  auditorías) toma 2 a la vez y se re-despierta si quedan más. Errores
+  temporales (red, límite de Google) se reintentan hasta 3 veces; si falla de
+  plano, la tarjeta queda «No se pudo importar» con el motivo y **Reintentar**.
+  Una importación colgada más de 6 min vuelve a la cola sola.
+- **Límites**: **2 GB por video** (ajustable con `DRIVE_MAX_VIDEO_MB`; 2 GB es lo
+  que acepta la Files API de Gemini para el análisis), 20 MB por imagen. La subida
+  a mano desde la computadora sigue en 150 MB. Carpetas: no se recorren
+  subcarpetas (se avisan), máx. 50 archivos por importación desde la UI y 30 por
+  llamada del MCP.
+- **Videos grandes, por trozos**: la copia Drive → Storage va en trozos de 6 MB
+  con la subida reanudable (TUS) de Supabase (`lib/storage/resumable-upload.ts`),
+  nunca con el archivo entero en memoria. Cada vuelta del trabajador copia hasta
+  ~230 s; si no terminó, guarda el avance (`import_bytes_done`, la URL de subida
+  y la ruta) y vuelve a la cola; la siguiente vuelta pide a Drive desde ese byte
+  (`Range`). Un corte de red a la mitad tampoco empieza de cero, y si hubo avance
+  no gasta intento. La tarjeta muestra «Importando de Drive · 45% de 1.2 GB».
+  Un video de 1-2 GB puede tardar 5-10 min.
+- **Supabase debe aceptar el tamaño**: Supabase → Storage → Settings → «Upload
+  file size limit» (y el límite del bucket `creative-assets`, si tiene) debe ser
+  ≥ el límite de arriba. Si no, la importación falla con un mensaje que lo dice.
+- **Análisis con IA de videos grandes**: `describeVideo`
+  (`lib/ai/video-understanding.ts`) manda los videos de más de 100 MB a la Files
+  API de Gemini por trozos de 8 MB mientras los descarga (antes cargaba el video
+  entero en memoria). Si no alcanza el tiempo, el análisis sigue solo con la
+  transcripción, como siempre.
+- **Duplicados**: se guarda `drive_file_id`; al revisar un link se avisa «Ya se
+  importó a este proyecto (concepto X)». Se puede importar otra vez a propósito.
+- **Miniatura**: la que genera Drive (`thumbnailLink`). Si Drive aún no la tiene
+  (video recién subido), el asset queda sin miniatura.
+- **Columnas** (migración 141): `source_kind` ('drive'), `drive_file_id`,
+  `drive_resource_key`, `drive_file_name`, `import_status`
+  (NULL = listo · pending · importing · error), `import_error`,
+  `import_attempts`, `import_started_at`, y para continuar copias a medias
+  `import_upload_url`, `import_target_path`, `import_bytes_done`,
+  `import_bytes_total`.
+- **Permiso**: el mismo que subir un asset (admin/subadmin o miembro del proyecto).
+
+### Configuración (una sola vez, admin)
+
+Variables de entorno en Vercel (con una basta):
+- `GOOGLE_SERVICE_ACCOUNT_JSON` — la llave `.json` de una **cuenta de servicio** de
+  Google Cloud con la **API de Google Drive** activada (el JSON tal cual o en
+  base64). Es gratis. Ve lo que se comparta con su correo (`client_email`, lector)
+  y también los archivos «cualquiera con el enlace». Si los clientes/editores
+  trabajan en una Unidad compartida de la agencia, basta con agregar ese correo a
+  la Unidad una vez.
+- `GOOGLE_DRIVE_API_KEY` (opcional) — clave de API como respaldo para archivos
+  «cualquiera con el enlace».
+- `CRON_SECRET` (ya existe) — para despertar al trabajador; sin ella, la
+  descarga corre en la misma petición que importó.
+
+Si falta todo, el modal y el MCP responden «La importación desde Google Drive no
+está configurada». Si un archivo es privado y no está compartido con la cuenta de
+servicio, el error dice con qué correo compartirlo.
+

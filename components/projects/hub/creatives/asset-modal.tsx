@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { createAsset, updateAsset, deleteAsset, toggleClientVisible } from "@/lib/actions/creatives"
 import { getImageClonesByBrandBrain } from "@/lib/actions/image-clone"
+import { previewDriveLink, importAssetFromDrive, type DrivePreview, type DrivePreviewFile } from "@/lib/actions/drive-import"
 import { createClient } from "@/lib/supabase/client"
 import type { CreativeAsset, BrandBrain, ImageClone } from "@/lib/types"
-import { Trash2, Upload, Eye, EyeOff, ImageIcon, Film, X, Loader2, Sparkles } from "lucide-react"
+import { Trash2, Upload, Eye, EyeOff, ImageIcon, Film, X, Loader2, Sparkles, HardDrive, AlertTriangle } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 const PLATFORMS = ["Meta Ads", "Google Ads", "TikTok Ads", "LinkedIn Ads", "Pinterest Ads"]
@@ -74,7 +75,7 @@ interface AssetModalProps {
   onClose: () => void
 }
 
-type Source = "upload" | "bank"
+type Source = "upload" | "bank" | "drive"
 
 export function AssetModal({
   projectId, cycleId, conceptId, briefId, asset,
@@ -107,6 +108,33 @@ export function AssetModal({
   const [bankClones, setBankClones]         = useState<ImageClone[]>([])
   const [loadingBank, setLoadingBank]       = useState(false)
   const [selectedCloneUrl, setSelectedCloneUrl] = useState<string | null>(null)
+
+  // ── "Desde Google Drive" — pegar el link; el servidor descarga el
+  // archivo a Storage en segundo plano (lib/drive/import-jobs.ts).
+  const [driveUrl, setDriveUrl]             = useState("")
+  const [drivePreview, setDrivePreview]     = useState<DrivePreview | null>(null)
+  const [driveLoading, setDriveLoading]     = useState(false)
+  const [driveFile, setDriveFile]           = useState<DrivePreviewFile | null>(null)
+
+  async function checkDriveLink() {
+    if (!driveUrl.trim()) return
+    setDriveLoading(true)
+    setDriveFile(null)
+    setDrivePreview(null)
+    try {
+      const p = await previewDriveLink(projectId, driveUrl)
+      setDrivePreview(p)
+      if (p.ok && p.kind === "file" && !p.file.problem) setDriveFile(p.file)
+      if (p.ok && p.kind === "folder") {
+        const usable = p.files.filter((f) => !f.problem)
+        if (usable.length === 1) setDriveFile(usable[0])
+      }
+    } catch (e) {
+      setDrivePreview({ ok: false, error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setDriveLoading(false)
+    }
+  }
 
   function selectBankBrain(brainId: string) {
     setBankBrainId(brainId)
@@ -165,6 +193,24 @@ export function AssetModal({
       if (selectedBriefId) fd.set("brief_id", selectedBriefId)
       fd.set("platform", platform)
       if (!isEdit && revisesAssetId) fd.set("revises_asset_id", revisesAssetId)
+
+      if (source === "drive" && !isEdit) {
+        if (!driveFile) return
+        setUploadProgress("Mandando a importar…")
+        try {
+          await importAssetFromDrive(projectId, { id: driveFile.id, resourceKey: driveFile.resourceKey }, {
+            conceptId, briefId: selectedBriefId || null, platform: platform || null,
+            revisesAssetId: revisesAssetId || null, cycleId,
+          })
+        } catch (e) {
+          setUploadError(e instanceof Error ? e.message : String(e))
+          setUploadProgress(null)
+          return
+        }
+        onRefresh?.()
+        onClose()
+        return
+      }
 
       if (source === "bank" && selectedCloneUrl) {
         // asset_url only — thumbnail_path/file_path are always resolved as
@@ -265,11 +311,12 @@ export function AssetModal({
           source === "bank" && !isEdit && "flex-1 min-h-0 flex flex-col overflow-hidden"
         )}>
           {/* Source toggle — only when creating, and only if there's a bank to pick from */}
-          {!isEdit && brandBrains.length > 0 && (
+          {!isEdit && (
             <div className="flex gap-1 p-0.5 bg-muted rounded-lg flex-shrink-0">
               {([
                 { key: "upload" as const, label: "Subir archivo" },
-                { key: "bank" as const, label: "Banco de creativos" },
+                { key: "drive" as const, label: "Desde Google Drive" },
+                ...(brandBrains.length > 0 ? [{ key: "bank" as const, label: "Banco de creativos" }] : []),
               ]).map((t) => (
                 <button
                   key={t.key}
@@ -286,7 +333,17 @@ export function AssetModal({
             </div>
           )}
 
-          {source === "bank" && !isEdit ? (
+          {source === "drive" && !isEdit ? (
+            <DriveSourcePanel
+              url={driveUrl}
+              onUrl={(v) => { setDriveUrl(v); setDrivePreview(null); setDriveFile(null) }}
+              onCheck={checkDriveLink}
+              loading={driveLoading}
+              preview={drivePreview}
+              selected={driveFile}
+              onSelect={setDriveFile}
+            />
+          ) : source === "bank" && !isEdit ? (
             <div className="space-y-3 flex-1 min-h-0 flex flex-col">
               <div className="space-y-1.5 flex-shrink-0">
                 <Label>Brand Brain</Label>
@@ -410,6 +467,10 @@ export function AssetModal({
                 <p className="text-xs text-destructive">{uploadError}</p>
               )}
             </>
+          )}
+
+          {source === "drive" && !isEdit && uploadError && (
+            <p className="text-xs text-destructive">{uploadError}</p>
           )}
 
           {briefs.length > 0 && (
@@ -545,14 +606,107 @@ export function AssetModal({
               disabled={
                 isPending || !canUpload ||
                 (!isEdit && source === "upload" && !file) ||
-                (!isEdit && source === "bank" && !selectedCloneUrl)
+                (!isEdit && source === "bank" && !selectedCloneUrl) ||
+                (!isEdit && source === "drive" && !driveFile)
               }
             >
-              {isPending ? "Guardando…" : isEdit ? "Guardar" : "Subir"}
+              {isPending ? "Guardando…" : isEdit ? "Guardar" : source === "drive" ? "Importar" : "Subir"}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ── Panel "Desde Google Drive" ───────────────────────────────────────
+
+function fmtDuration(sec: number | null) {
+  if (sec == null) return null
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`
+}
+
+function DriveFileLine({ f }: { f: DrivePreviewFile }) {
+  const bits = [f.sizeMb != null ? `${f.sizeMb} MB` : null, fmtDuration(f.durationSec)].filter(Boolean).join(" · ")
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="flex items-center gap-1.5 text-sm">
+        {f.kind === "video" ? <Film className="w-3.5 h-3.5 flex-shrink-0" /> : <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />}
+        <span className="truncate">{f.name}</span>
+      </span>
+      {bits && <span className="block text-[11px] text-muted-foreground">{bits}</span>}
+      {f.problem && <span className="block text-[11px] text-destructive">{f.problem}</span>}
+      {f.duplicate && (
+        <span className="block text-[11px] text-amber-700 dark:text-amber-400">
+          Ya se importó a este proyecto{f.duplicate.conceptName ? ` (concepto "${f.duplicate.conceptName}")` : " (sin concepto)"}. Puedes importarlo otra vez.
+        </span>
+      )}
+    </span>
+  )
+}
+
+function DriveSourcePanel({ url, onUrl, onCheck, loading, preview, selected, onSelect }: {
+  url: string; onUrl: (v: string) => void; onCheck: () => void; loading: boolean
+  preview: DrivePreview | null; selected: DrivePreviewFile | null; onSelect: (f: DrivePreviewFile) => void
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label>Link de Google Drive</Label>
+        <div className="flex gap-2">
+          <input
+            value={url}
+            onChange={(e) => onUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onCheck() } }}
+            placeholder="https://drive.google.com/file/d/…"
+            className="flex-1 min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm"
+          />
+          <Button type="button" variant="outline" onClick={onCheck} disabled={loading || !url.trim()}>
+            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Revisar"}
+          </Button>
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Link de un video/imagen o de una carpeta. El Dashboard copia el archivo a su almacenamiento en segundo plano (videos de hasta 2 GB); puedes cerrar esta ventana.
+        </p>
+      </div>
+
+      {preview && !preview.ok && (
+        <p className="text-xs text-destructive flex gap-1.5"><AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />{preview.error}</p>
+      )}
+
+      {preview?.ok && preview.kind === "file" && (
+        <div className="flex items-start gap-2 rounded-lg border p-3">
+          <HardDrive className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
+          <DriveFileLine f={preview.file} />
+        </div>
+      )}
+
+      {preview?.ok && preview.kind === "folder" && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted-foreground">
+            Carpeta <span className="font-medium text-foreground">{preview.name}</span>: elige el archivo de este asset.
+            {" "}Para importar varios de una vez usa «Desde videos» en la línea del concepto.
+          </p>
+          {preview.files.length === 0 && <p className="text-xs text-muted-foreground">No tiene videos ni imágenes.</p>}
+          <div className="max-h-56 overflow-y-auto rounded-lg border divide-y">
+            {preview.files.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                disabled={!!f.problem}
+                onClick={() => onSelect(f)}
+                className={cn("w-full flex items-start gap-2 px-3 py-2 text-left disabled:opacity-50", selected?.id === f.id ? "bg-primary/10" : "hover:bg-muted/50")}
+              >
+                <span className={cn("mt-1 w-3 h-3 rounded-full border flex-shrink-0", selected?.id === f.id ? "bg-primary border-primary" : "border-muted-foreground/40")} />
+                <DriveFileLine f={f} />
+              </button>
+            ))}
+          </div>
+          {preview.subfolders.length > 0 && (
+            <p className="text-[11px] text-muted-foreground">Subcarpetas (no se abren aquí, pega su link): {preview.subfolders.join(", ")}</p>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

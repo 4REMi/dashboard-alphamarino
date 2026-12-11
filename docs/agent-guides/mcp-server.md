@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-09
+**Actualizado:** 2026-12-10
 
 ## Qué es y para qué sirve
 
@@ -697,3 +697,28 @@ tareas que `detalle_tarea`).
 solo_rechazos, dias). Solo role = 'admin'. No hay herramienta para abrir o
 cerrar la compuerta: una IA no debe poder darse acceso a sí misma; eso se hace
 en /bridge. Detalle en [wp-bridge.md](./wp-bridge.md).
+
+## Importar creativos desde Google Drive — 2026-12-10
+
+`lib/mcp/drive-tools.ts`. Mismo permiso que subir un asset en el Creative Tracker
+(admin/subadmin o miembro del proyecto, `assertCanManageProjectAssets`). La copia
+a Storage corre en segundo plano (`lib/drive/import-jobs.ts`), así que las
+herramientas de importar regresan al instante con el `asset_id` «importando» y
+nunca se acercan al límite de 270 s.
+
+- `drive_ver_link` (solo lectura): archivo o carpeta, peso/duración, si se puede
+  importar y si ya se importó a ese proyecto.
+- `importar_creativo_drive`: UN archivo (link del archivo, o de la carpeta +
+  `archivo`), con `concepto`/`brief`/`plataforma`/`nueva_version_de` opcionales;
+  sin concepto queda como borrador sin concepto. Ciclo activo. Dos pasos.
+- `importar_carpeta_drive`: varios de una carpeta (todos o `archivos`), máx. 30
+  por llamada; salta los ya importados salvo `incluir_duplicados`; todos al mismo
+  `concepto` o sin concepto. Dos pasos.
+- `estado_importacion_drive` (solo lectura): en cola / importando / listo / falló
+  con motivo; sin `asset_ids`, lo abierto más lo terminado en 24 h.
+- `creativos_listos` marca los que siguen importándose; `meta_crear_anuncio` y
+  `meta_editar_anuncio` rechazan un asset sin terminar de importar.
+
+Configuración y detalles: `docs/agent-guides/creative-tracker.md` → «Importar
+desde Google Drive».
+

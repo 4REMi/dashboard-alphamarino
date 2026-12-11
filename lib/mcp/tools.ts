@@ -28,6 +28,7 @@ import { registerTaskTools } from "@/lib/mcp/task-tools"
 import { registerSopTools } from "@/lib/mcp/sop-tools"
 import { registerAuditTools } from "@/lib/mcp/audit-tools"
 import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
+import { registerDriveTools } from "@/lib/mcp/drive-tools"
 import { getProjectContext } from "@/lib/project-context"
 import { interpretStandup } from "@/lib/standup-core"
 
@@ -131,6 +132,8 @@ export function registerMcpTools(server: McpServer) {
   registerBrandBrainTools(server)
   registerScriptTools(server)
   registerConceptTools(server)
+  // Importar creativos desde Google Drive — lib/mcp/drive-tools.ts
+  registerDriveTools(server)
   // Auditorías de Ad Lab, solo lectura — lib/mcp/audit-tools.ts
   registerAuditTools(server)
   registerTaskTools(server)

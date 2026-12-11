@@ -309,12 +309,16 @@ export function registerMetaCreateTools(server: McpServer) {
       const { data } = await db().from("creative_assets")
         .select("id, file_type, format, client_status, revises_asset_id, created_at, concept:creative_concepts(name), links:creative_asset_meta_ads(meta_ad_id)")
         .eq("project_id", c.projectId).order("created_at", { ascending: false }).limit(200)
-      const rows = (data ?? []) as unknown as { id: string; file_type: string | null; format: string | null; client_status: string | null; revises_asset_id: string | null; concept: { name: string | null } | null; links: { meta_ad_id: string }[] }[]
+      const rows = (data ?? []) as unknown as { id: string; file_type: string | null; format: string | null; client_status: string | null; revises_asset_id: string | null; import_status: string | null; concept: { name: string | null } | null; links: { meta_ad_id: string }[] }[]
+      // Importaciones desde Drive sin terminar (migración 141; si falta, no hay).
+      const { data: imp } = await db().from("creative_assets").select("id, import_status").eq("project_id", c.projectId).not("import_status", "is", null)
+      const importState = new Map((imp ?? []).map((r) => [r.id as string, r.import_status as string]))
+      for (const r of rows) r.import_status = importState.get(r.id) ?? null
       const replaced = new Set(rows.map((r) => r.revises_asset_id).filter(Boolean))
       const current = rows.filter((r) => !replaced.has(r.id) && (!concepto || (r.concept?.name ?? "").toLowerCase().includes(concepto.toLowerCase())))
       if (!current.length) return text("No hay creativos que coincidan.")
       const st: Record<string, string> = { approved: "aprobado", changes_requested: "cambios pedidos", pending_review: "pendiente del cliente" }
-      return text(current.map((r) => `- [asset_id ${r.id}] ${r.concept?.name ?? "Sin concepto"} · ${r.file_type ?? "?"}${r.format ? ` ${r.format}` : ""} · ${st[r.client_status ?? ""] ?? "borrador"}${r.links?.length ? ` · ya en Meta (${r.links.length})` : ""}`).join("\n"))
+      return text(current.map((r) => `- [asset_id ${r.id}] ${r.concept?.name ?? "Sin concepto"} · ${r.file_type ?? "?"}${r.format ? ` ${r.format}` : ""} · ${st[r.client_status ?? ""] ?? "borrador"}${r.links?.length ? ` · ya en Meta (${r.links.length})` : ""}${r.import_status === "error" ? " · ⚠️ falló la importación desde Drive (no se puede usar)" : r.import_status ? " · ⏳ importándose desde Drive (aún no se puede usar)" : ""}`).join("\n"))
     },
   )
 
@@ -457,6 +461,8 @@ export function registerMetaCreateTools(server: McpServer) {
       if (set.kind !== "conjunto") throw new Error("conjunto_id no es un conjunto.")
       const { data: asset } = await db().from("creative_assets").select("id, project_id, file_type, file_path, thumbnail_path, asset_url, concept:creative_concepts(name)").eq("id", a.asset_id).single()
       if (!asset || asset.project_id !== c.projectId) throw new Error("Ese asset no es de este proyecto.")
+      const { data: imp } = await db().from("creative_assets").select("import_status").eq("id", a.asset_id).maybeSingle()
+      if (imp?.import_status) throw new Error(imp.import_status === "error" ? "Ese asset falló al importarse desde Google Drive; reinténtalo en el Creative Tracker." : "Ese asset todavía se está importando desde Google Drive. Revisa con estado_importacion_drive y vuelve a intentar cuando termine.")
       const fileUrl = asset.file_path ? ASSET_BASE + asset.file_path : asset.asset_url
       if (!fileUrl) throw new Error("El asset no tiene archivo.")
       const isVideo = asset.file_type === "video" || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(fileUrl)

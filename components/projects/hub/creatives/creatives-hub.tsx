@@ -6,6 +6,7 @@ import { ConceptsTable } from "./concepts-table"
 import { RelationshipMap } from "./relationship-map"
 import { LayoutGrid, Share2, X } from "lucide-react"
 import { getCreativeConcepts, getCreativeAssets, getBriefsForProject } from "@/lib/actions/creatives"
+import { getDriveImportStatus } from "@/lib/actions/drive-import"
 import { getAssetMetaLinkStatus, type AssetMetaLinkStatus } from "@/lib/actions/paid-media-performance"
 import type { CreativeConcept, CreativeAsset, CreativeBrief, PaidMediaCycle } from "@/lib/types"
 import { formatCycleRange, cn } from "@/lib/utils"
@@ -106,6 +107,28 @@ export function CreativesHub({
     reload()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCycleId, projectId])
+
+  // Importaciones desde Google Drive en curso: preguntar cada 5 s y
+  // recargar cuando alguna termine (o falle). Ver lib/drive/import-jobs.ts.
+  const importingIds = assets
+    .filter((a) => a.import_status === "pending" || a.import_status === "importing")
+    .map((a) => a.id)
+  const importingKey = importingIds.join(",")
+  useEffect(() => {
+    if (!importingKey) return
+    const ids = importingKey.split(",")
+    let stopped = false
+    const timer = setInterval(async () => {
+      try {
+        const states = await getDriveImportStatus(projectId, ids)
+        if (stopped) return
+        if (states.some((s) => s.status !== "pending" && s.status !== "importing")) reload()
+        else for (const s of states) updateAssetLocal(s.id, { import_status: s.status, import_bytes_done: s.bytesDone, import_bytes_total: s.bytesTotal })
+      } catch { /* siguiente vuelta */ }
+    }, 5000)
+    return () => { stopped = true; clearInterval(timer) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [importingKey, projectId])
 
   if (cycles.length === 0) {
     return (

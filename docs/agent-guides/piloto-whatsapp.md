@@ -208,6 +208,13 @@ actualiza sola (ver [extension-chrome.md](./extension-chrome.md)).
 
 ## Reglas y restricciones
 
+- **«No reconozco los mensajes de este chat»** (v0.11.3): hay un chat abierto
+  pero `rows()` no encuentra mensajes (antes la barra se quedaba en «🤖 …» para
+  siempre). Primero recargar la pestaña (tras actualizar la extensión, la página
+  sigue con el script viejo). Si sigue, WhatsApp cambió su página: «Copiar
+  diagnóstico» copia conteos y formas de los `data-id` (dígitos cambiados por 9,
+  sin texto de mensajes) para ajustar `SEL` / `rows()`.
+
 - **Nunca envía mensajes**: respuestas y avisos solo se pegan en la caja; la
   persona presiona enviar. Es a propósito (riesgo de cuenta y control).
 - **Notas de bitácora**: el prompt prohíbe mencionar lo que se le cobra al cliente

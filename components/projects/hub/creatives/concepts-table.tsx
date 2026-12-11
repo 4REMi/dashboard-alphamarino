@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils"
 import { PortalReferencesToggle } from "./portal-references-toggle"
 import { isNewInCycle } from "@/lib/utils/new-creatives"
 import { NewCreativesCounter } from "./new-creatives-counter"
+import { retryDriveImport } from "@/lib/actions/drive-import"
+import { importProgressLabel } from "@/lib/utils/import-progress"
 import { PlatformIcon } from "@/components/ui/platform-icon"
 import { ConceptAnalysisModal } from "@/components/ad-lab/concept-analysis-modal"
 import { toAnalysis } from "@/components/projects/hub/creatives/classify-uploader"
@@ -270,7 +272,9 @@ function assetStatus(a: CreativeAsset): { label: string; detail: string } {
   return { label: "En revisión del cliente", detail: "El cliente lo ve y aún no responde." }
 }
 
-export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onNewVersion, onApprove, cycleTag, cycleOptions, onMoveCycle }: {
+export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onNewVersion, onApprove, cycleTag, cycleOptions, onMoveCycle, onRetryImport }: {
+  // Importación desde Drive que falló (ver lib/drive/import-jobs.ts).
+  onRetryImport?: () => void
   piece: AssetPiece
   live: AssetMetaLinkStatus | undefined
   canManage: boolean
@@ -286,7 +290,13 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
 }) {
   const a = piece.current
   const thumb = assetThumbUrl(a)
-  const status = assetStatus(a)
+  const importing = a.import_status === "pending" || a.import_status === "importing"
+  const importFailed = a.import_status === "error"
+  const status = importing
+    ? { label: `Importando de Drive${importProgressLabel(a.import_bytes_done, a.import_bytes_total) ? ` · ${importProgressLabel(a.import_bytes_done, a.import_bytes_total)}` : "…"}`, detail: a.drive_file_name ?? "Copiando el archivo al Dashboard." }
+    : importFailed
+      ? { label: "Falló la importación", detail: a.drive_file_name ?? "Desde Google Drive" }
+      : assetStatus(a)
   const needsChanges = a.client_visible && a.client_status === "changes_requested"
   // Mismo significado que las pastillas del tracker: rojo = cambios
   // pedidos, verde = aprobado, ámbar = borrador (sin publicar), neutro =
@@ -300,7 +310,7 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
         : "bg-card"
   return (
     <div className={cn("rounded-xl border overflow-hidden flex flex-col", tone)}>
-      <button type="button" onClick={onOpen} className="relative aspect-[4/5] bg-muted/50 flex items-center justify-center group">
+      <button type="button" onClick={onOpen} disabled={importing || importFailed} className="relative aspect-[4/5] bg-muted/50 flex items-center justify-center group disabled:cursor-default">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={thumb} alt="" className="w-full h-full object-cover" />
@@ -325,6 +335,14 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
         {live?.anyActive && (
           <span className="absolute top-1.5 right-1.5 text-[10px] font-semibold bg-black/60 text-white px-1.5 py-0.5 rounded" title="Corriendo este ciclo">
             {[live.metaActive ? "Meta" : null, ...(live.manualChannels ?? [])].filter(Boolean).join(" + ")} · {fmt$(live.totalSpend)}
+          </span>
+        )}
+        {(importing || importFailed) && (
+          <span className="absolute inset-0 flex items-center justify-center bg-black/40">
+            <span className={cn("inline-flex items-center gap-1.5 text-[11px] font-medium text-white px-2 py-1 rounded", importFailed ? "bg-red-600/90" : "bg-black/60")}>
+              {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+              {importing ? "Importando de Drive" : "No se pudo importar"}
+            </span>
           </span>
         )}
         <span className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
@@ -359,7 +377,15 @@ export function AssetPieceCard({ piece, live, canManage, canApprove, onOpen, onN
             {a.client_feedback}
           </div>
         )}
-        {canApprove && onApprove && (a.client_status === "approved" ? (
+        {importFailed && (
+          <div className="text-[11px] space-y-1">
+            {a.import_error && <p className="text-red-700 dark:text-red-400 leading-snug">{a.import_error}</p>}
+            {canManage && onRetryImport && (
+              <button type="button" onClick={onRetryImport} className="font-medium text-primary hover:underline">Reintentar</button>
+            )}
+          </div>
+        )}
+        {!importing && !importFailed && canApprove && onApprove && (a.client_status === "approved" ? (
           !a.client_visible && <button type="button" onClick={() => onApprove(false)} className="text-[11px] text-left text-muted-foreground hover:text-foreground">Quitar aprobación</button>
         ) : (
           <button type="button" onClick={() => onApprove(true)}
@@ -841,6 +867,12 @@ function ConceptDetailModal({
                           cycleTag={tagFor(p)}
                           cycleOptions={cycleOptions}
                           onMoveCycle={canMoveCycle && !p.versions[0].revises_asset_id ? (id) => moveCycle(p, id) : undefined}
+                          onRetryImport={() => {
+                            onUpdateAsset(p.current.id, { import_status: "pending", import_error: null })
+                            retryDriveImport(projectId, p.current.id).catch((e) => {
+                              onUpdateAsset(p.current.id, { import_status: "error", import_error: e instanceof Error ? e.message : String(e) })
+                            })
+                          }}
                         />
                       ))}
                     </div>

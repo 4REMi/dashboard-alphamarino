@@ -76,6 +76,8 @@ export function registerMetaEditTools(server: McpServer) {
       if (a.asset_id) {
         const { data } = await db().from("creative_assets").select("id, project_id, file_type, file_path, thumbnail_path, asset_url").eq("id", a.asset_id).single()
         if (!data || data.project_id !== c.projectId) throw new Error("Ese asset no es de este proyecto.")
+        const { data: imp } = await db().from("creative_assets").select("import_status").eq("id", a.asset_id).maybeSingle()
+        if (imp?.import_status) throw new Error("Ese asset todavía no termina de importarse desde Google Drive (o falló).")
         asset = data
         const f = asset.file_path ? ASSET_BASE + asset.file_path : asset.asset_url
         if (!f) throw new Error("El asset no tiene archivo.")

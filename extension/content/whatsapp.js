@@ -453,6 +453,30 @@
     schedule()
   }
 
+  // ── Diagnóstico (cuando no se reconocen los mensajes) ──────────
+  let blindSince = 0
+  function copyDiagnostic() {
+    const main = document.querySelector("#main")
+    const ids = [...document.querySelectorAll("#main [data-id]")]
+    const attrs = (sel) => [...new Set([...(main?.querySelectorAll(sel) || [])].map((e) => e.getAttribute(sel.slice(1, -1))))].slice(0, 25)
+    const info = {
+      ext: chrome.runtime.getManifest().version,
+      ua: navigator.userAgent,
+      title: !!document.querySelector(SEL.title), header: !!document.querySelector(SEL.header), footer: !!document.querySelector("#main footer"),
+      dataIdCount: ids.length,
+      dataIdShapes: [...new Set(ids.map((e) => e.dataset.id.replace(/\d/g, "9").replace(/[A-F0-9]{12,}/gi, "X").slice(0, 60)))].slice(0, 10),
+      topLevel: ids.filter((el) => !el.parentElement?.closest("[data-id]")).length,
+      rows: rows().length,
+      roleRow: main?.querySelectorAll('[role="row"]').length || 0,
+      prePlain: main?.querySelectorAll("[data-pre-plain-text]").length || 0,
+      msgContainer: main?.querySelectorAll('[data-testid="msg-container"]').length || 0,
+      testids: attrs("[data-testid]"),
+    }
+    navigator.clipboard.writeText(JSON.stringify(info, null, 1))
+      .then(() => toast("Diagnóstico copiado. Pégalo en el chat con Claude.", "ok"))
+      .catch(() => toast("No pude copiarlo al portapapeles.", "err"))
+  }
+
   // ── Barra ──────────────────────────────────────────────────────
   let barSig = ""
   function renderBar() {
@@ -461,14 +485,24 @@
     const audios = fresh.filter(isVoice).length
     const selAudios = ui.mode === "select" ? rows().filter((el) => ui.selected.has(el.dataset.id) && isVoice(el)).length : 0
     const sg = suggestions.get(ui.jid)
-    const sig = JSON.stringify([ui.jid, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios, ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review, ui.st?.lead, ui.st?.stageLabel, sg, updateAvailable()])
+    const blind = !ui.jid && blindSince && Date.now() - blindSince > 5000
+    const sig = JSON.stringify([ui.jid, blind, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios, ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review, ui.st?.lead, ui.st?.stageLabel, sg, updateAvailable()])
     if (sig === barSig) return
     barSig = sig
     bar.replaceChildren()
     const btn = (text, onclick, cls = "btn sm") => h("button", { class: cls, onclick }, text)
 
     if (ui.error) return bar.append(h("span", { class: "lbl" }, "🤖 ", h("span", { class: "duda" }, ui.error)), btn("Reintentar", () => refreshState(), "btn ghost sm"))
-    if (!ui.st) return bar.append(h("span", { class: "lbl" }, "🤖 …"))
+    // Hay chat abierto pero no se reconoce ningún mensaje: tras unos segundos
+    // se dice en vez de quedarse en «…» (WhatsApp cambió su página o la
+    // pestaña sigue con una versión vieja de la extensión).
+    if (!ui.jid && blindSince && Date.now() - blindSince > 5000) {
+      return bar.append(
+        h("span", { class: "lbl" }, "🤖 ", h("span", { class: "duda" }, "No reconozco los mensajes de este chat. Recarga la pestaña; si sigue, WhatsApp cambió su página.")),
+        btn("Copiar diagnóstico", copyDiagnostic, "btn ghost sm"),
+      )
+    }
+    if (!ui.st) return bar.append(h("span", { class: "lbl" }, ui.jid ? "🤖 Cargando…" : "🤖 …"))
     if (!cfg) {
       // Chat sin clasificar: ¿qué es? (con la sugerencia del piloto resaltada).
       if (sg === undefined) requestSuggestion(ui.jid)
@@ -1347,6 +1381,7 @@
   setInterval(() => {
     schedule()
     const jid = chatJid()
+    blindSince = !jid && chatName() ? blindSince || Date.now() : 0
     if (jid === ui.jid) return
     if (ui.mode === "busy") return // termina lo que está haciendo; luego se actualiza
     Object.assign(ui, { jid, st: null, error: "", mode: "idle", status: "", selected: new Set(), lastPick: null, review: null })
