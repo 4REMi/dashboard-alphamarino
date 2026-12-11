@@ -27,24 +27,46 @@ function checkId(id: unknown): string {
   return id
 }
 
-/** Abre la compuerta: da acceso a uno o varios empleados (o a todo el equipo). */
-export async function openBridgeGate(input: { siteId: string; profileIds: string[] | "all"; level: BridgeLevel; days: number }) {
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * Abre la compuerta: da acceso a uno o varios empleados (o a todo el equipo).
+ * `wpEmail` (opcional, solo con UNA persona): el correo del usuario de WordPress
+ * con el que esa persona va a entrar, si no es el de su perfil. Así puede usar
+ * un usuario que ya existe en el sitio sin crear otro.
+ */
+export async function openBridgeGate(input: { siteId: string; profileIds: string[] | "all"; level: BridgeLevel; days: number; wpEmail?: string | null }) {
   const me = await requireRole(["admin"])
   const siteId = checkId(input.siteId)
   const level = checkLevel(input.level)
   const days = checkDays(input.days)
 
   // Solo personas del equipo (profiles); los admins del cliente en WordPress nunca están aquí.
-  const { data: team } = await db().from("profiles").select("id, role").in("role", ["admin", "subadmin", "employee"])
+  const { data: team } = await db().from("profiles").select("id, role, email").in("role", ["admin", "subadmin", "employee"])
   const teamIds = new Set((team ?? []).map((p) => p.id))
   const ids = input.profileIds === "all" ? [...teamIds] : [...new Set(input.profileIds.map(checkId))].filter((id) => teamIds.has(id))
   if (!ids.length) throw new Error("Elige al menos a una persona")
+
+  let wpEmail: string | null = typeof input.wpEmail === "string" ? input.wpEmail.trim().toLowerCase() : ""
+  if (wpEmail) {
+    if (wpEmail.length > 200 || !EMAIL.test(wpEmail)) throw new Error("Correo de WordPress inválido")
+    if (input.profileIds === "all" || ids.length !== 1) throw new Error("El correo de WordPress es para una sola persona")
+    const owner = (team ?? []).find((p) => String(p.email ?? "").toLowerCase() === wpEmail)
+    if (owner && owner.id !== ids[0]) throw new Error("Ese correo es de otra persona del equipo")
+    if (owner) wpEmail = null // es su propio correo: no hace falta guardarlo
+    else {
+      // En un sitio, un correo de WordPress solo puede estar asignado a una persona a la vez.
+      const { data: taken } = await db().from("bridge_grants").select("profile_id").eq("site_id", siteId).eq("wp_email", wpEmail)
+        .is("revoked_at", null).gt("expires_at", new Date().toISOString()).neq("profile_id", ids[0]).limit(1)
+      if (taken?.length) throw new Error("Ese correo de WordPress ya lo usa otra persona en este sitio. Quítale el acceso primero.")
+    }
+  } else wpEmail = null
 
   const expires = new Date(Date.now() + days * 86_400_000).toISOString()
   const now = new Date().toISOString()
   // Un acceso vigente por persona y sitio: el nuevo reemplaza al anterior.
   await db().from("bridge_grants").update({ revoked_at: now }).eq("site_id", siteId).in("profile_id", ids).is("revoked_at", null)
-  const { error } = await db().from("bridge_grants").insert(ids.map((profile_id) => ({ site_id: siteId, profile_id, level, expires_at: expires, created_by: me })))
+  const { error } = await db().from("bridge_grants").insert(ids.map((profile_id) => ({ site_id: siteId, profile_id, level, expires_at: expires, created_by: me, wp_email: wpEmail })))
   if (error) throw new Error("No se pudo abrir la compuerta")
   await db().from("bridge_sites").update({ status: "active" }).eq("id", siteId).eq("status", "pending")
   done()

@@ -17,7 +17,7 @@ export type BridgeData = {
     project_id: string | null; wp_version: string | null; bridge_version: string | null; last_seen_at: string | null
     deactivated_at: string | null; notes: string | null; created_at: string
   }[]
-  grants: { id: string; site_id: string; profile_id: string; level: Level; expires_at: string; auto: boolean; created_at: string }[]
+  grants: { id: string; site_id: string; profile_id: string; level: Level; expires_at: string; auto: boolean; created_at: string; wp_email: string | null }[]
   team: { id: string; full_name: string; email: string | null; role: string }[]
   members: { project_id: string; profile_id: string }[]
   projects: { id: string; name: string }[]
@@ -139,6 +139,7 @@ function SiteCard({ site, data }: { site: BridgeData["sites"][number]; data: Bri
             <div key={g.id} className="flex items-center justify-between gap-2 text-sm rounded-lg bg-muted/40 px-3 py-1.5">
               <span>
                 <b>{people.get(g.profile_id)?.full_name ?? "?"}</b> · {LEVEL[g.level].label} · vence {shortDate(g.expires_at)}
+                {g.wp_email && <span className="ml-1 text-xs text-muted-foreground">· entra con {g.wp_email}</span>}
                 {g.auto && <span className="ml-1 text-xs text-muted-foreground">(autoaprobado)</span>}
               </span>
               <button className={btn} disabled={busy} onClick={() => run(() => revokeBridgeGrant(g.id))}>Quitar</button>
@@ -178,6 +179,8 @@ function OpenGate({ site, data, busy, run }: { site: BridgeData["sites"][number]
   const [all, setAll] = useState(false)
   const [level, setLevel] = useState<Level>("write")
   const [days, setDays] = useState(7)
+  const [wpEmail, setWpEmail] = useState("")
+  const single = !all && picked.size === 1
 
   // Primero quienes están en el proyecto del sitio, luego el resto del equipo.
   const { inProject, rest } = useMemo(() => {
@@ -207,6 +210,13 @@ function OpenGate({ site, data, busy, run }: { site: BridgeData["sites"][number]
         {inProject.length > 0 && <p className="text-xs text-muted-foreground px-2 pt-2 sm:col-span-2">Resto del equipo</p>}
         {rest.map((p) => <Person key={p.id} p={p} />)}
       </div>
+      <div className="space-y-1">
+        <label className="text-xs font-medium" htmlFor={`wp-email-${site.id}`}>Correo del usuario de WordPress (opcional)</label>
+        <input id={`wp-email-${site.id}`} type="email" className={cn(input, "w-full")} disabled={!single} value={single ? wpEmail : ""}
+          placeholder={single ? "Vacío = su correo del Dashboard" : "Elige a una sola persona para usarlo"}
+          onChange={(e) => setWpEmail(e.target.value)} />
+        <p className="text-xs text-muted-foreground">Si va a entrar con un usuario de WordPress que ya existe en el sitio (p. ej. el que te dio el cliente), pon aquí el correo de ESE usuario. No hace falta crear otro usuario.</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <select className={input} value={level} onChange={(e) => setLevel(e.target.value as Level)}>
           {(Object.keys(LEVEL) as Level[]).map((l) => <option key={l} value={l}>{LEVEL[l].label}</option>)}
@@ -215,12 +225,12 @@ function OpenGate({ site, data, busy, run }: { site: BridgeData["sites"][number]
           {DAY_OPTIONS.map((d) => <option key={d} value={d}>{d === 1 ? "1 día" : `${d} días`}</option>)}
         </select>
         <button className={btnPrimary} disabled={busy || (!all && picked.size === 0)}
-          onClick={() => run(async () => { await openBridgeGate({ siteId: site.id, profileIds: all ? "all" : [...picked], level, days }); setShow(false) })}>
+          onClick={() => run(async () => { await openBridgeGate({ siteId: site.id, profileIds: all ? "all" : [...picked], level, days, wpEmail: single ? wpEmail : null }); setWpEmail(""); setShow(false) })}>
           <LockOpen className="w-3.5 h-3.5" />Abrir
         </button>
         <button className={btn} onClick={() => setShow(false)}>Cancelar</button>
       </div>
-      <p className="text-xs text-muted-foreground">{LEVEL[level].hint} El acceso entra en máximo 5 minutos. Cada persona usa la contraseña de aplicación de SU usuario de WordPress, con el mismo correo que tiene en el Dashboard.</p>
+      <p className="text-xs text-muted-foreground">{LEVEL[level].hint} El acceso entra en máximo 5 minutos. Cada persona usa la contraseña de aplicación de SU usuario de WordPress, con el mismo correo que tiene en el Dashboard, o con el correo de WordPress que pongas arriba.</p>
     </div>
   )
 }

@@ -2,7 +2,7 @@
 
 **Ruta:** /bridge (y `/api/bridge/*` para el plugin)
 **Para quién:** solo admin (role = 'admin'; subadmin NO)
-**Actualizado:** 2026-12-04
+**Actualizado:** 2026-12-11
 
 ## Qué es y para qué sirve
 El plugin de WordPress "Alpha Marino Bridge" (repo privado `4REMi/alphamarino-wp-bridge`)
@@ -23,6 +23,11 @@ la cierra al terminar. Nadie edita `wp-config.php`.
   activo pero sin accesos; *Bloqueado* = no da acceso a nadie aunque haya accesos.
 - **Acceso** (`bridge_grants`): persona + sitio + nivel + vencimiento. Uno vigente
   por persona y sitio; abrir otra vez reemplaza el anterior.
+- **Correo de WordPress** (`bridge_grants.wp_email`, opcional): el correo del
+  usuario de WP con el que esa persona entra, si no es el de su perfil. Sirve para
+  usar un usuario que ya existe en el sitio (p. ej. el admin que dio el cliente)
+  sin crear otro. El plugin valida contra ese correo; la bitácora lo atribuye a la
+  persona del acceso.
 - **Nivel**: `read` (solo lectura) · `write` (Elementor, ajustes, campos, caché) ·
   `files` (lo anterior + archivos del tema hijo).
 - **Autoaprobar** (`bridge_employee_settings`): por empleado. Si ESA persona
@@ -36,6 +41,9 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Abrir la compuerta**: /bridge → Sitios → el sitio → "Abrir compuerta a
   alguien" → elegir personas (primero las del proyecto vinculado, luego el resto,
   o "Todo el equipo") → nivel → días → Abrir. Tarda máximo 5 min en llegar al sitio.
+- **Entrar con un usuario de WP que ya existe**: al abrir, elegir a UNA persona y
+  poner en "Correo del usuario de WordPress" el correo de ese usuario (el de su
+  contraseña de aplicación). Vacío = su correo del Dashboard.
 - **Cerrar**: "Quitar" por persona, o "Cerrar compuerta" para todos.
 - **Vincular a proyecto**: el selector del sitio. Sirve para ordenar a quién se ofrece primero.
 - **Autoaprobar**: pestaña Autoaprobar → palomear persona, nivel, días → Guardar.
@@ -45,9 +53,13 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Retirar versión**: deja de ofrecerse; los sitios ya actualizados no cambian.
 
 ## Reglas y restricciones
-- El empleado usa SIEMPRE la contraseña de aplicación de SU propio usuario admin
-  de WordPress, con el MISMO correo que en el Dashboard. El plugin identifica por
-  correo; si no coincide, lo rechaza (y aparece en la bitácora).
+- El empleado usa la contraseña de aplicación de un usuario admin de WordPress
+  cuyo correo coincida con el de su perfil del Dashboard, o con el "correo de
+  WordPress" de su acceso. El plugin identifica por correo; si no coincide, lo
+  rechaza (y aparece en la bitácora).
+- Correo de WordPress: solo con una persona a la vez; no puede ser el correo de
+  otra persona del equipo ni estar asignado a otra persona vigente en el mismo
+  sitio. Si dos accesos dan el mismo correo, el plugin recibe uno con el nivel más alto.
 - Los admins de WP del cliente nunca aparecen como opción: solo `profiles` del equipo.
 - Si el Dashboard no responde, el plugin cierra (no hay "modo abierto").
 - Sin `BRIDGE_SIGNING_SEED` (Vercel) nada funciona: el plugin no acepta accesos sin
@@ -72,6 +84,7 @@ verifican el rol. Los empleados solo ven el efecto: su IA entra o no entra.
 
 ## Dónde vive esto en el código
 - `supabase/migrations/138_wp_bridge.sql` — tablas y bucket privado `bridge-releases`.
+- `supabase/migrations/141_bridge_grant_wp_email.sql` — columna `wp_email` de los accesos.
 - `lib/bridge/crypto.ts` — Ed25519 (firma del Dashboard) y HMAC (firma del sitio).
 - `lib/bridge/core.ts` — registro, autenticación del sitio, accesos firmados,
   bitácora, versiones y mantenimiento (sin "use server").

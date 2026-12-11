@@ -145,15 +145,23 @@ export async function accessFor(site: BridgeSite, nonce: string, versions: { wp?
     // bridge_grants tiene dos FK a profiles (profile_id y created_by): hay que
     // nombrar cuál, o PostgREST responde error y nadie tendría acceso.
     const { data, error } = await db().from("bridge_grants")
-      .select("level, expires_at, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
+      .select("level, expires_at, wp_email, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
       .eq("site_id", site.id).is("revoked_at", null).gt("expires_at", now.toISOString())
     if (error) throw new Error(`bridge accessFor: ${error.message}`)
-    users = (data ?? [])
-      .map((g) => {
-        const p = g.profile as unknown as { email?: string; role?: string } | null
-        return { email: String(p?.email ?? "").toLowerCase(), level: g.level as BridgeLevel, expires_at: g.expires_at as string, log: p?.role === "admin" }
-      })
-      .filter((u) => u.email)
+    // wp_email (opcional): el correo del usuario de WordPress con el que entra
+    // esa persona, si no es el de su perfil. Un correo, una fila: si dos accesos
+    // caen en el mismo correo, gana el nivel más alto.
+    const byEmail = new Map<string, (typeof users)[number]>()
+    for (const g of data ?? []) {
+      const p = g.profile as unknown as { email?: string; role?: string } | null
+      const email = String(g.wp_email || p?.email || "").toLowerCase()
+      if (!email) continue
+      const u = { email, level: g.level as BridgeLevel, expires_at: g.expires_at as string, log: p?.role === "admin" }
+      const prev = byEmail.get(email)
+      if (!prev || BRIDGE_LEVELS.indexOf(u.level) > BRIDGE_LEVELS.indexOf(prev.level)) byEmail.set(email, { ...u, log: u.log || !!prev?.log })
+      else if (u.log) prev.log = true
+    }
+    users = [...byEmail.values()]
   }
   await db().from("bridge_sites").update({
     last_seen_at: now.toISOString(),
@@ -185,6 +193,13 @@ export async function ingestEvents(site: BridgeSite, events: unknown): Promise<{
   if (!Array.isArray(events)) return { error: "events debe ser una lista" }
   if (events.length > MAX_EVENTS_PER_BATCH) return { error: `máximo ${MAX_EVENTS_PER_BATCH} eventos por envío` }
   const people = await profilesByEmail()
+  // Correos de WordPress asignados a una persona en ESTE sitio (bridge_grants.wp_email):
+  // lo que llegue con ese correo se atribuye a esa persona. Incluye accesos ya
+  // vencidos o quitados, para que la bitácora vieja siga con nombre.
+  const { data: aliases } = await db().from("bridge_grants").select("wp_email, profile_id")
+    .eq("site_id", site.id).not("wp_email", "is", null).order("created_at", { ascending: true })
+  const aliasOf = new Map((aliases ?? []).map((a) => [String(a.wp_email), a.profile_id as string]))
+  const fullNames = new Map([...people.values()].map((p) => [p.id, p]))
 
   const rows = (events as IncomingEvent[]).flatMap((e) => {
     const localId = Number(e.local_id)
@@ -199,7 +214,7 @@ export async function ingestEvents(site: BridgeSite, events: unknown): Promise<{
       kind,
       user_login: clip(e.user_login, 60),
       user_email: email,
-      profile_id: email ? people.get(email)?.id ?? null : null,
+      profile_id: email ? aliasOf.get(email) ?? people.get(email)?.id ?? null : null,
       app_password: clip(e.app_password, 100),
       ip: clip(e.ip, 45),
       method: clip(e.method, 8),
@@ -231,7 +246,7 @@ export async function ingestEvents(site: BridgeSite, events: unknown): Promise<{
   const rejected = rows.filter((r) => r.kind !== "lifecycle" && r.status >= 400)
   if (rejected.length && (!site.last_alert_at || Date.now() - Date.parse(site.last_alert_at) > ALERT_COOLDOWN_MS)) {
     const who = [...new Set(rejected.map((r) => {
-      const p = r.profile_id ? [...people.values()].find((x) => x.id === r.profile_id) : undefined
+      const p = r.profile_id ? fullNames.get(r.profile_id) : undefined
       return p?.full_name ?? (r.user_email || r.user_login || "desconocido")
     }))].slice(0, 5).join(", ")
     await db().from("bridge_sites").update({ last_alert_at: new Date().toISOString() }).eq("id", site.id)

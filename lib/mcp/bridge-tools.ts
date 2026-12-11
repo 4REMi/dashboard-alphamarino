@@ -28,7 +28,7 @@ export function registerBridgeTools(server: McpServer) {
     const now = new Date().toISOString()
     const [{ data: sites }, { data: grants, error: grantsError }] = await Promise.all([
       db().from("bridge_sites").select("id, home_url, site_name, status, is_staging, allow_production, installed_by_name, installed_by_email, bridge_version, last_seen_at, deactivated_at").order("created_at", { ascending: false }),
-      db().from("bridge_grants").select("site_id, level, expires_at, auto, profile:profiles!bridge_grants_profile_id_fkey(full_name)").is("revoked_at", null).gt("expires_at", now),
+      db().from("bridge_grants").select("site_id, level, expires_at, auto, wp_email, profile:profiles!bridge_grants_profile_id_fkey(full_name)").is("revoked_at", null).gt("expires_at", now),
     ])
     if (grantsError) return text(`No pude leer los accesos: ${grantsError.message}`)
     const q = busqueda?.trim().toLowerCase()
@@ -37,7 +37,7 @@ export function registerBridgeTools(server: McpServer) {
     return text(list.map((s) => {
       const g = (grants ?? []).filter((x) => x.site_id === s.id)
       const state = s.status === "blocked" ? "BLOQUEADO" : s.status === "pending" ? "PENDIENTE" : g.length ? "ABIERTA" : "cerrada"
-      const people = g.map((x) => `${(x.profile as unknown as { full_name?: string } | null)?.full_name ?? "?"} (${x.level}, vence ${when(x.expires_at)}${x.auto ? ", autoaprobado" : ""})`).join("; ")
+      const people = g.map((x) => `${(x.profile as unknown as { full_name?: string } | null)?.full_name ?? "?"} (${x.level}, vence ${when(x.expires_at)}${x.wp_email ? `, entra con ${x.wp_email}` : ""}${x.auto ? ", autoaprobado" : ""})`).join("; ")
       return `- ${s.site_name || s.home_url} — ${s.home_url}\n  compuerta: ${state} · ${s.is_staging ? "staging" : s.allow_production ? "producción permitida" : "producción (cerrado por regla)"} · Bridge ${s.bridge_version ?? "?"} · último contacto ${when(s.last_seen_at)}${s.deactivated_at ? ` · DESACTIVADO ${when(s.deactivated_at)}` : ""}\n  instaló: ${s.installed_by_name || s.installed_by_email || "—"}${people ? `\n  acceso: ${people}` : ""}`
     }).join("\n"))
   })

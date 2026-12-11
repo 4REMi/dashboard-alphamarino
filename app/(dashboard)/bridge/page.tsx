@@ -17,7 +17,7 @@ export default async function BridgePage() {
   const now = new Date().toISOString()
   const [sites, grants, team, members, projects, settings, releases, events] = await Promise.all([
     db.from("bridge_sites").select("id, home_url, site_name, status, allow_production, is_staging, installed_by_email, installed_by_name, installed_by_profile_id, project_id, wp_version, bridge_version, last_seen_at, deactivated_at, notes, created_at").order("created_at", { ascending: false }),
-    db.from("bridge_grants").select("id, site_id, profile_id, level, expires_at, auto, created_at").is("revoked_at", null).gt("expires_at", now),
+    db.from("bridge_grants").select("id, site_id, profile_id, level, expires_at, auto, created_at, wp_email").is("revoked_at", null).gt("expires_at", now),
     db.from("profiles").select("id, full_name, email, role").in("role", ["admin", "subadmin", "employee"]).order("full_name"),
     db.from("project_members").select("project_id, profile_id"),
     db.from("projects").select("id, name").order("name"),
