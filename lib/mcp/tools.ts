@@ -29,6 +29,7 @@ import { registerTaskTools } from "@/lib/mcp/task-tools"
 import { registerSopTools } from "@/lib/mcp/sop-tools"
 import { registerAuditTools } from "@/lib/mcp/audit-tools"
 import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
+import { registerWhatsappTools } from "@/lib/mcp/whatsapp-tools"
 import { registerDriveTools } from "@/lib/mcp/drive-tools"
 import { getProjectContext } from "@/lib/project-context"
 import { interpretStandup } from "@/lib/standup-core"
@@ -142,6 +143,8 @@ export function registerMcpTools(server: McpServer) {
   // Banco de SOPs — lib/mcp/sop-tools.ts
   registerSopTools(server)
   registerBridgeTools(server)
+  // Contexto de WhatsApp (piloto), solo lectura — lib/mcp/whatsapp-tools.ts
+  registerWhatsappTools(server)
 
   server.registerTool(
     "crear_tarea",

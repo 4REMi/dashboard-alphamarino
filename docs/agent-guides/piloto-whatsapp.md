@@ -2,7 +2,7 @@
 
 **Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora, tarjeta «Chats de WhatsApp» del proyecto y hub de cotizaciones (`/cotizaciones`)
 **Para quién:** admin y subadmin
-**Actualizado:** 2026-12-06
+**Actualizado:** 2026-12-11
 
 ## Qué es y para qué sirve
 
@@ -207,6 +207,13 @@ bandeja muestran «⬆ vX». Con la extensión publicada en la Chrome Web Store 
 actualiza sola (ver [extension-chrome.md](./extension-chrome.md)).
 
 ## Reglas y restricciones
+
+- **Lo procesado lo leen los agentes (MCP, 2026-12-11):** `contexto_cliente`,
+  `mensajes_cliente` y `briefing_cliente` (solo admin/subadmin, solo lectura)
+  exponen el contexto del chat, el texto de lo procesado y el estado del
+  cliente. Ver «Contexto de WhatsApp para agentes» en
+  [mcp-server.md](./mcp-server.md). Lo que nadie procesó con el piloto no
+  existe para ellos.
 
 - **«No reconozco los mensajes de este chat»** (v0.11.3): hay un chat abierto
   pero `rows()` no encuentra mensajes (antes la barra se quedaba en «🤖 …» para
