@@ -165,7 +165,7 @@ versión anterior del cliente automáticamente, sin pasos manuales aparte.
 **Importar un video desde Google Drive (en vez de subirlo)**: «Subir asset» →
 pestaña **«Desde Google Drive»** → pegar el link del archivo (o de su carpeta y
 elegir el archivo) → «Revisar» (nombre, peso, duración, si ya se importó antes)
-→ «Importar». Para varios a la vez: «Desde videos» (clasificador) → «O desde
+→ «Importar». Para varios a la vez: «Crear desde asset existente» (clasificador) → «O desde
 Google Drive» → link de carpeta → palomear → «Importar N y clasificar». Ver la
 sección «Importar desde Google Drive».
 
@@ -275,6 +275,17 @@ hasta 3 coincidencias con % de confianza y un concepto nuevo pre-llenado
 (editable). Nada se asigna sin un clic: `assignAssetToConcept` o
 `createConceptFromAsset`. Transcripción y análisis quedan en
 `creative_assets.transcript` / `ai_analysis` (migración 112) para reusarlos.
+
+## Sección «Sin concepto» (2026-12-11)
+Los creativos con `concept_id` nulo (importados de Drive por MCP sin concepto,
+o subidos al clasificador y nunca asignados) antes no aparecían en ninguna
+parte: la tabla solo pinta creativos dentro de un concepto, y el clasificador
+solo muestra lo subido en esa misma ventana. Ahora, para quien puede manejar
+assets, arriba de los grupos de conceptos aparece una caja ámbar **«Sin
+concepto»** (`unassigned-assets.tsx`) con sus miniaturas: se palomean y se
+mueven a un concepto (`moveAssetsToConcept`, la misma acción de «Mover a otro
+concepto»). Siguen siendo borradores ocultos al cliente. Por MCP:
+`asignar_concepto_assets` (sin `asset_ids` lista los que no tienen concepto).
 
 ## Aprobación interna (sin cliente) — 2026-10-13
 
@@ -459,8 +470,8 @@ funcionan igual.
 
 - **Dónde**: modal «Subir asset» → pestaña «Desde Google Drive» (un archivo, con
   concepto/brief/plataforma/«nueva versión de…» como siempre), y el clasificador
-  «Desde videos» → «O desde Google Drive» (carpeta completa → borradores sin
-  concepto que luego se clasifican con IA). También por MCP (ver la guía del MCP).
+  «Crear desde asset existente» → «O desde Google Drive» (carpeta completa →
+  borradores sin concepto que luego se clasifican con IA). También por MCP (ver la guía del MCP).
 - **En segundo plano**: el asset se crea al instante como borrador con
   `import_status = 'pending'`; la tarjeta dice «Importando de Drive» y el
   Creative Tracker se refresca solo cada 5 s. El trabajador

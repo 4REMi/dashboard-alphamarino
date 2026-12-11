@@ -56,7 +56,7 @@ type Item = {
   doneLabel?: string
 }
 
-// Se abre desde el encabezado de una línea ("Desde videos"): es otra forma de
+// Se abre desde el encabezado de una línea o la barra ("Crear desde asset existente"): es otra forma de
 // crear conceptos, junto a "Nuevo" (manual) y "Generar" (IA desde Brand Brain).
 export function ClassifyUploader({ projectId, cycleId, brandLines, lineId, open, onOpenChange, onDone }: {
   projectId: string; cycleId: string | null; brandLines: BrandLine[]; lineId: string | null

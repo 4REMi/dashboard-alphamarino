@@ -17,7 +17,7 @@ import {
 
 // Importar creativos desde Google Drive al Creative Tracker por MCP, igual
 // que «Desde Google Drive» del modal de asset y del clasificador
-// («Desde videos»). Mismo permiso que subir un asset a mano: admin/subadmin
+// («Crear desde asset existente»). Mismo permiso que subir un asset a mano: admin/subadmin
 // o miembro del proyecto. La descarga corre en segundo plano
 // (lib/drive/import-jobs.ts): las herramientas de importar regresan al
 // instante con el asset_id en estado "importando"; estado_importacion_drive
@@ -108,7 +108,7 @@ export function registerDriveTools(server: McpServer) {
     "importar_creativo_drive",
     {
       title: "Importar creativo desde Google Drive",
-      description: "Importa UN video o imagen de Google Drive como asset del Creative Tracker de un proyecto, igual que «Subir asset → Desde Google Drive»: el servidor copia el archivo al Dashboard en segundo plano (queda «importando» y luego listo; consulta con estado_importacion_drive). Nace como borrador, oculto al cliente, en el ciclo activo. Con concepto (y opcional brief) queda ligado; sin concepto queda como borrador sin concepto. nueva_version_de = asset_id del que esta es una nueva versión. Si el link es de una carpeta, indica `archivo` (nombre o parte). El archivo debe estar compartido con la cuenta de servicio del Dashboard o como «cualquiera con el enlace». Dos pasos (confirmar).",
+      description: "Importa UN video o imagen de Google Drive como asset del Creative Tracker de un proyecto, igual que «Subir asset → Desde Google Drive»: el servidor copia el archivo al Dashboard en segundo plano (queda «importando» y luego listo; consulta con estado_importacion_drive). Nace como borrador, oculto al cliente, en el ciclo activo. Con concepto (y opcional brief) queda ligado; sin concepto queda como borrador sin concepto (sección «Sin concepto» del Creative Tracker; se mueve con asignar_concepto_assets). nueva_version_de = asset_id del que esta es una nueva versión. Si el link es de una carpeta, indica `archivo` (nombre o parte). El archivo debe estar compartido con la cuenta de servicio del Dashboard o como «cualquiera con el enlace». Dos pasos (confirmar).",
       inputSchema: z.object({
         proyecto: z.string(),
         link: z.string().min(5).describe("Link de Drive del archivo (o de su carpeta + `archivo`)"),
@@ -174,7 +174,7 @@ export function registerDriveTools(server: McpServer) {
     "importar_carpeta_drive",
     {
       title: "Importar carpeta de Google Drive",
-      description: `Importa varios videos/imágenes de una carpeta de Google Drive al Creative Tracker (máx. ${MAX_FOLDER_IMPORT} por llamada), cada uno como asset borrador oculto al cliente, en el ciclo activo. Sin \`archivos\` importa todos los que se puedan, saltando los que ya se importaron a este proyecto (salvo incluir_duplicados). Con concepto todos quedan ligados a ese concepto; sin concepto quedan como borradores sin concepto (para clasificarlos después en «Desde videos»). No entra a subcarpetas. La copia corre en segundo plano: consulta con estado_importacion_drive. Dos pasos (confirmar).`,
+      description: `Importa varios videos/imágenes de una carpeta de Google Drive al Creative Tracker (máx. ${MAX_FOLDER_IMPORT} por llamada), cada uno como asset borrador oculto al cliente, en el ciclo activo. Sin \`archivos\` importa todos los que se puedan, saltando los que ya se importaron a este proyecto (salvo incluir_duplicados). Con concepto todos quedan ligados a ese concepto; sin concepto quedan como borradores sin concepto (se ven en la sección «Sin concepto» del Creative Tracker; muévelos con asignar_concepto_assets). No entra a subcarpetas. La copia corre en segundo plano: consulta con estado_importacion_drive. Dos pasos (confirmar).`,
       inputSchema: z.object({
         proyecto: z.string(),
         link: z.string().min(5).describe("Link de la carpeta de Drive"),
@@ -230,7 +230,7 @@ export function registerDriveTools(server: McpServer) {
       }
       if (ok) await scheduleWorker()
       revalidatePath(`/projects/${p.id}`)
-      return text(`⏳ ${ok} importación(es) en cola:\n${results.join("\n")}\n\nSe copian de dos en dos en segundo plano. Revisa con estado_importacion_drive (proyecto "${p.name}").${concept ? "" : " Sin concepto: clasifícalos en el Creative Tracker («Desde videos») o con la IA del dashboard."}`)
+      return text(`⏳ ${ok} importación(es) en cola:\n${results.join("\n")}\n\nSe copian de dos en dos en segundo plano. Revisa con estado_importacion_drive (proyecto "${p.name}").${concept ? "" : " Sin concepto: quedan en la sección «Sin concepto» del Creative Tracker; agrúpalos con asignar_concepto_assets."}`)
     },
   )
 
@@ -276,6 +276,51 @@ export function registerDriveTools(server: McpServer) {
         pending ? `\n${pending} siguen en curso; vuelve a consultar en un minuto.` : "",
         failedAccess && email ? `\nPara los que fallaron por acceso: comparte el archivo o la carpeta con ${email} (lector) y dale Reintentar en el Creative Tracker.` : "",
       ].filter(Boolean).join("\n"))
+    },
+  )
+
+  server.registerTool(
+    "asignar_concepto_assets",
+    {
+      title: "Asignar concepto a creativos",
+      description: "Mueve creativos ya importados (asset_id) a un concepto del Creative Tracker, p. ej. los borradores sin concepto que dejó importar_carpeta_drive. Sin asset_ids lista los creativos SIN concepto del proyecto (con su asset_id y nombre de archivo) para elegir. Se mueven también sus versiones; si tenían brief de otro concepto, quedan sin brief. No vuelve a subir archivos ni cambia lo que ve el cliente. Dos pasos (confirmar).",
+      inputSchema: z.object({
+        proyecto: z.string(),
+        asset_ids: z.array(z.string()).max(100).optional().describe("Creativos a mover. Omítelo para listar los que no tienen concepto"),
+        concepto: z.string().optional().describe("Nombre (o parte) del concepto destino"),
+        confirmar: z.boolean().default(false),
+      }),
+    },
+    async (a, ctx: ToolCtx) => {
+      const profileId = profileOf(ctx)
+      const p = await resolveProject(a.proyecto)
+      await assertCanManageProjectAssets(p.id, profileId)
+      if (!a.asset_ids?.length) {
+        const { data } = await db().from("creative_assets").select("id, drive_file_name, file_type, format, import_status, created_at").eq("project_id", p.id).is("concept_id", null).order("created_at", { ascending: true }).limit(200)
+        const rows = data ?? []
+        if (!rows.length) return text(`${p.name} no tiene creativos sin concepto.`)
+        return text(`${p.name} · ${rows.length} creativo(s) sin concepto:\n${rows.map((r) => `- [asset_id ${r.id}] "${r.drive_file_name ?? r.format ?? "sin nombre"}" · ${r.file_type ?? "?"}${r.import_status ? ` · ${r.import_status === "error" ? "importación falló" : "importando"}` : ""}`).join("\n")}\n\nPara moverlos: asset_ids + concepto.`)
+      }
+      if (!a.concepto?.trim()) throw new Error("Indica el concepto destino.")
+      const concept = await findConcept(p.id, p.name, a.concepto)
+      const { data: picked } = await db().from("creative_assets").select("id, project_id, brief_id, drive_file_name, format").in("id", a.asset_ids)
+      const own = (picked ?? []).filter((x) => x.project_id === p.id)
+      const missing = a.asset_ids.filter((id) => !own.some((x) => x.id === id))
+      if (missing.length) throw new Error(`No son creativos de ${p.name}: ${missing.join(", ")}`)
+      // Versiones de esos creativos (revises_asset_id) van con ellos.
+      const { data: versions } = await db().from("creative_assets").select("id, project_id, brief_id, drive_file_name, format").eq("project_id", p.id).in("revises_asset_id", a.asset_ids)
+      const all = [...own, ...(versions ?? []).filter((v) => !own.some((x) => x.id === v.id))]
+      const desc = `${p.name} · ${all.length} creativo(s) → concepto "${concept.name}":\n${all.map((x) => `- "${x.drive_file_name ?? x.format ?? x.id}" [${x.id}]`).join("\n")}`
+      if (!a.confirmar) return text(`Movería:\n${desc}\n\nNo se movió nada. Si es correcto, vuelve a llamar con confirmar: true.`)
+      const briefIds = [...new Set(all.map((x) => x.brief_id).filter(Boolean))] as string[]
+      const { data: briefs } = briefIds.length ? await db().from("creative_briefs").select("id, concept_id").in("id", briefIds) : { data: [] }
+      const keep = new Set((briefs ?? []).filter((b) => b.concept_id === concept.id).map((b) => b.id))
+      for (const x of all) {
+        const { error } = await db().from("creative_assets").update({ concept_id: concept.id, brief_id: x.brief_id && keep.has(x.brief_id) ? x.brief_id : null }).eq("id", x.id).eq("project_id", p.id)
+        if (error) throw new Error(`No se pudo mover ${x.id}: ${error.message}`)
+      }
+      revalidatePath(`/projects/${p.id}`)
+      return text(`✅ Movidos al concepto "${concept.name}".\n${desc}`)
     },
   )
 }

@@ -28,6 +28,7 @@ import { PlatformIcon } from "@/components/ui/platform-icon"
 import { ConceptAnalysisModal } from "@/components/ad-lab/concept-analysis-modal"
 import { toAnalysis } from "@/components/projects/hub/creatives/classify-uploader"
 import { ClassifyUploader } from "@/components/projects/hub/creatives/classify-uploader"
+import { UnassignedAssets } from "@/components/projects/hub/creatives/unassigned-assets"
 
 function fmt$(v: number) {
   return `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`
@@ -1698,6 +1699,11 @@ export function ConceptsTable({ concepts: allConcepts, assets: allAssets, briefs
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Creativos sin concepto: si no, no se ven en ningún lado */}
+      {canManageAssets && (
+        <UnassignedAssets assets={allAssets.filter((a) => !a.concept_id)} concepts={allConcepts} projectId={projectId} onDone={onRefresh} />
+      )}
 
       {/* Grouped concept tables */}
       {groups.map(({ line, concepts: groupConcepts, groupId }) => {

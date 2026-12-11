@@ -685,7 +685,7 @@ function DriveSourcePanel({ url, onUrl, onCheck, loading, preview, selected, onS
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">
             Carpeta <span className="font-medium text-foreground">{preview.name}</span>: elige el archivo de este asset.
-            {" "}Para importar varios de una vez usa «Desde videos» en la línea del concepto.
+            {" "}Para importar varios de una vez usa «Crear desde asset existente» en la barra del Creative Tracker.
           </p>
           {preview.files.length === 0 && <p className="text-xs text-muted-foreground">No tiene videos ni imágenes.</p>}
           <div className="max-h-56 overflow-y-auto rounded-lg border divide-y">

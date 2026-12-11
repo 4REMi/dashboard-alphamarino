@@ -719,7 +719,11 @@ nunca se acercan al límite de 270 s.
   sin concepto queda como borrador sin concepto. Ciclo activo. Dos pasos.
 - `importar_carpeta_drive`: varios de una carpeta (todos o `archivos`), máx. 30
   por llamada; salta los ya importados salvo `incluir_duplicados`; todos al mismo
-  `concepto` o sin concepto. Dos pasos.
+  `concepto` o sin concepto. Dos pasos. Los que quedan sin concepto se ven en
+  la sección «Sin concepto» del Creative Tracker.
+- `asignar_concepto_assets`: mueve creativos ya importados a un concepto (con
+  sus versiones; el brief se quita si era de otro concepto). Sin `asset_ids`
+  lista los creativos sin concepto del proyecto. Dos pasos.
 - `estado_importacion_drive` (solo lectura): en cola / importando / listo / falló
   con motivo; sin `asset_ids`, lo abierto más lo terminado en 24 h.
 - `creativos_listos` marca los que siguen importándose; `meta_crear_anuncio` y
