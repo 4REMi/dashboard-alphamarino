@@ -136,6 +136,94 @@ export function registerMetaEditTools(server: McpServer) {
   )
 
   server.registerTool(
+    "meta_crear_anuncio_desde",
+    {
+      title: "Meta: crear anuncio desde uno existente",
+      description: "Crea un anuncio PAUSADO en un conjunto reutilizando el video o la imagen, la página y el Instagram de un anuncio que ya existe en la cuenta (sirve para creativos que no están en el Creative Tracker). No duplica: rearma un creativo limpio, sin las opciones viejas que hacen fallar meta_duplicar, y le pone directo el texto, título, CTA, URL y UTMs nuevos (lo que no se indique se toma del original). En conjuntos de mensajes el CTA se pone solo según el destino. El nombre lleva la firma [aM] al inicio. Sin confirmar: true solo muestra el plan.",
+      inputSchema: z.object({
+        proyecto: z.string(),
+        ad_id: z.string().describe("Anuncio original del que se toma el video/imagen"),
+        conjunto_id: z.string().describe("Conjunto donde se crea el anuncio nuevo"),
+        nombre: z.string().min(3),
+        texto: z.string().min(1).optional(),
+        titulo: z.string().optional(),
+        cta: z.enum(CTAS).optional(),
+        url: z.string().url().optional(),
+        url_tags: z.string().optional().describe("Parámetros sin '?'. Cadena vacía para no llevar ninguno"),
+        confirmar: z.boolean().default(false),
+      }),
+    },
+    async (a, ctx: ToolCtx) => {
+      const profileId = await requireEditor(ctx)
+      const c = await client(a.proyecto)
+      const o = await own(c, a.ad_id)
+      if (o.kind !== "anuncio") throw new Error("ad_id no es un anuncio.")
+      const set = await own(c, a.conjunto_id)
+      if (set.kind !== "conjunto") throw new Error("conjunto_id no es un conjunto.")
+      const ad = await get<{ creative?: { id: string } }>(a.ad_id, { fields: "creative{id}" })
+      if (!ad.creative?.id) throw new Error("El anuncio original no tiene creativo.")
+      const cr = await get<{ object_story_spec?: Record<string, any>; asset_feed_spec?: unknown; url_tags?: string; instagram_user_id?: string; instagram_actor_id?: string }>(ad.creative.id, { fields: "object_story_spec,asset_feed_spec,url_tags,instagram_user_id,instagram_actor_id" })
+      const spec = cr.object_story_spec ?? {}
+      const key = spec.video_data ? "video_data" : spec.link_data ? "link_data" : null
+      if (!key) throw new Error(cr.asset_feed_spec ? "El original es un anuncio dinámico (varias versiones): no se puede rearmar desde aquí." : "El original usa una publicación existente (sin video/imagen propios): no se puede rearmar desde aquí.")
+      const d = spec[key] as Record<string, any>
+      const isVideo = key === "video_data"
+      if (isVideo && !d.video_id) throw new Error("No pude leer el video del anuncio original.")
+      if (!isVideo && !d.image_hash && !d.picture) throw new Error("No pude leer la imagen del anuncio original.")
+      if (!spec.page_id) throw new Error("El anuncio original no tiene página.")
+      const igId = spec.instagram_user_id ?? spec.instagram_actor_id ?? cr.instagram_user_id ?? cr.instagram_actor_id ?? null
+
+      const forcedCta = await ctaForAdset(set.id, a.cta ?? null)
+      const prevUrl = (isVideo ? null : d.link) ?? d.call_to_action?.value?.link ?? null
+      const prevForm = d.call_to_action?.value?.lead_gen_form_id ?? null
+      const texto = a.texto ?? d.message ?? null
+      if (!texto) throw new Error("El original no tiene texto: indica texto.")
+      const titulo = a.titulo ?? (isVideo ? d.title : d.name) ?? null
+      const ctaType = forcedCta?.type ?? a.cta ?? d.call_to_action?.type ?? "LEARN_MORE"
+      const url = forcedCta ? null : a.url ?? (prevForm ? null : prevUrl)
+      const form = forcedCta || a.url ? null : prevForm
+      if (!forcedCta && !url && !form) throw new Error("Falta url (el original no tiene un destino reutilizable).")
+      const tags = a.url_tags != null ? a.url_tags || null : cr.url_tags ?? null
+      const nombre = /^\[aM\]/i.test(a.nombre.trim()) ? a.nombre.trim() : `[aM] ${a.nombre.trim()}`
+
+      const desc = [`Anuncio "${nombre}" en "${set.name}" · ${isVideo ? "video" : "imagen"} de "${o.name}" [${o.id}] · PAUSADO`,
+        `  Texto: ${clip(texto, 160)}`, `  Título: ${clip(titulo)}`, `  CTA: ${ctaType}${forcedCta ? " (según el destino del conjunto)" : ""}`,
+        `  Destino: ${forcedCta ? "mensajes" : form ? `formulario ${form}` : url}`, `  UTMs: ${tags ?? "—"}`,
+        igId ? "  Página e Instagram del original" : "  Página del original (sin Instagram)"].join("\n")
+      if (!a.confirmar) return text(`Crearía en ${c.name}:\n${desc}${confirmHint}`)
+
+      // Creativo limpio: solo los campos que necesita, nada heredado.
+      const cta: Record<string, unknown> = forcedCta
+        ? { type: forcedCta.type, value: { ...forcedCta.value } }
+        : { type: ctaType, value: form ? { lead_gen_form_id: form } : { link: url } }
+      const welcome = forcedCta && d.page_welcome_message ? { page_welcome_message: d.page_welcome_message } : {}
+      const newSpec: Record<string, any> = { page_id: spec.page_id, ...(igId ? { instagram_user_id: igId } : {}) }
+      if (isVideo) {
+        newSpec.video_data = { video_id: d.video_id, message: texto, call_to_action: cta, ...(titulo ? { title: titulo } : {}),
+          ...(d.image_hash ? { image_hash: d.image_hash } : d.image_url ? { image_url: d.image_url } : {}), ...welcome }
+        if (!d.image_hash && !d.image_url) {
+          const v = await get<{ picture?: string }>(d.video_id, { fields: "picture" }).catch(() => null)
+          if (!v?.picture) throw new Error("No pude obtener la miniatura del video original.")
+          newSpec.video_data.image_url = v.picture
+        }
+      } else {
+        newSpec.link_data = { ...(d.image_hash ? { image_hash: d.image_hash } : { picture: d.picture }), message: texto, ...(titulo ? { name: titulo } : {}),
+          ...(d.description ? { description: d.description } : {}), link: forcedCta?.value.link ?? url ?? `https://facebook.com/${spec.page_id}`, call_to_action: cta, ...welcome }
+      }
+      const act = `act_${c.account}`
+      const body: Record<string, string> = { name: nombre, object_story_spec: JSON.stringify(newSpec) }
+      if (tags) body.url_tags = tags
+      const creative = await post(`${act}/adcreatives`, body) as { id: string }
+      const newAd = await post(`${act}/ads`, { name: nombre, adset_id: set.id, creative: JSON.stringify({ creative_id: creative.id }), status: "PAUSED" }) as { id: string }
+      // Si el original estaba vinculado a un asset del Creative Tracker, el nuevo también.
+      const { data: link } = await db().from("creative_asset_meta_ads").select("creative_asset_id").eq("project_id", c.projectId).eq("meta_ad_id", a.ad_id).limit(1).maybeSingle()
+      if (link?.creative_asset_id) await db().from("creative_asset_meta_ads").insert({ creative_asset_id: link.creative_asset_id, project_id: c.projectId, meta_ad_id: newAd.id, linked_by: profileId }).then(() => {}, () => {})
+      await log(c, profileId, `Anuncio creado desde ${o.id} (pausado):\n${desc}\n  id ${newAd.id}`)
+      return text(`✅ Anuncio creado pausado [ad_id ${newAd.id}]. Revísalo en Ads Manager y actívalo con meta_cambiar_estado.\n${desc}${await deliveryCheck(newAd.id)}`)
+    },
+  )
+
+  server.registerTool(
     "meta_buscar_intereses",
     {
       title: "Meta: buscar intereses",

@@ -75,7 +75,13 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
 - **Editar en Meta** (`lib/mcp/meta-edit-tools.ts`): `meta_editar_anuncio`
   (texto, título, CTA, URL, UTMs o cambiar el video/imagen por un asset del
   Creative Tracker; crea un creativo igual con los cambios y lo asigna →
-  vuelve a revisión), `meta_buscar_intereses`, `meta_publicos` (personalizados
+  vuelve a revisión), `meta_crear_anuncio_desde` (anuncio nuevo PAUSADO en
+  un conjunto con el video/imagen, página e Instagram de un anuncio existente
+  de la cuenta —para creativos que no viven en el Creative Tracker—; rearma un
+  creativo limpio en vez de copiar, porque `meta_duplicar` falla con opciones
+  viejas del creativo; texto/título/CTA/URL/UTMs nuevos o heredados; nombre
+  con la firma `[aM]`; si el original estaba vinculado a un asset, el nuevo
+  también), `meta_buscar_intereses`, `meta_publicos` (personalizados
   y similares), `meta_programacion` (fechas, presupuesto total, puja: menor
   costo / costo objetivo / tope).
   Mensaje de bienvenida de anuncios de mensajes: `meta_bienvenida_leer` y
