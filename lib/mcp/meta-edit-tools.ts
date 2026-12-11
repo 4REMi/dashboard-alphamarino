@@ -165,7 +165,7 @@ export function registerMetaEditTools(server: McpServer) {
       const cr = await get<{ object_story_spec?: Record<string, any>; asset_feed_spec?: unknown; url_tags?: string; instagram_user_id?: string; instagram_actor_id?: string }>(ad.creative.id, { fields: "object_story_spec,asset_feed_spec,url_tags,instagram_user_id,instagram_actor_id" })
       const spec = cr.object_story_spec ?? {}
       const key = spec.video_data ? "video_data" : spec.link_data ? "link_data" : null
-      if (!key) throw new Error(cr.asset_feed_spec ? "El original es un anuncio dinámico (varias versiones): no se puede rearmar desde aquí." : "El original usa una publicación existente (sin video/imagen propios): no se puede rearmar desde aquí.")
+      if (!key) throw new Error(cr.asset_feed_spec ? "El original es un anuncio dinámico (varias versiones): no se puede rearmar desde aquí." : "El original usa una publicación existente: para promocionar ese post usa meta_promocionar_publicacion.")
       const d = spec[key] as Record<string, any>
       const isVideo = key === "video_data"
       if (isVideo && !d.video_id) throw new Error("No pude leer el video del anuncio original.")

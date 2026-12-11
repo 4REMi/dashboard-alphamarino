@@ -89,6 +89,21 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   los redacta desde el objetivo que describe el usuario). Meta no edita
   creativos: se crea uno igual con el mensaje nuevo y se asigna al anuncio
   (vuelve a revisión). `meta_crear_anuncio` acepta `saludo` y `preguntas`.
+- **Publicaciones orgánicas / promocionar el grid**
+  (`lib/mcp/meta-organic-tools.ts`): `meta_publicaciones` (posts recientes del
+  Instagram o de la página de Facebook del cliente con métricas — IG: likes,
+  comentarios, alcance, guardados, compartidos, reproducciones; FB: reacciones,
+  comentarios, compartidos —; `imagenes: true` adjunta miniaturas para verlas)
+  y `meta_promocionar_publicacion` (anuncio PAUSADO con el post tal cual,
+  conserva su prueba social: IG con `source_instagram_media_id` + CTA/url
+  opcional; FB con `object_story_id`, botón del post, no en conjuntos de
+  mensajes). Solo páginas/IG que la cuenta publicitaria del proyecto puede usar
+  (`promote_pages`). Leer posts de FB usa el token de la página (se pide con el
+  token del sistema). Requiere que el usuario del sistema tenga
+  pages_read_engagement / instagram_basic / instagram_manage_insights; si no,
+  la herramienta lo dice. Flujo típico: `meta_activos_cuenta` →
+  `meta_publicaciones` → elegir → crear campaña/conjunto →
+  `meta_promocionar_publicacion`.
 - **Captura rápida** (`captura_rapida` en `lib/mcp/tools.ts`): misma IA que el
   botón del dashboard (`interpretStandup` en `lib/standup-core.ts`, que también
   usa `processStandup`). Siempre dos pasos: con `texto` regresa vista previa

@@ -13,6 +13,7 @@ import { registerFinanceTools } from "@/lib/mcp/finance-tools"
 import { registerMetaTools } from "@/lib/mcp/meta-tools"
 import { registerMetaCreateTools } from "@/lib/mcp/meta-create-tools"
 import { registerMetaEditTools } from "@/lib/mcp/meta-edit-tools"
+import { registerMetaOrganicTools } from "@/lib/mcp/meta-organic-tools"
 import { registerProjectTools } from "@/lib/mcp/project-tools"
 import { registerDeliverableTools } from "@/lib/mcp/deliverable-tools"
 import { registerCustomerTools } from "@/lib/mcp/customer-tools"
@@ -121,6 +122,7 @@ export function registerMcpTools(server: McpServer) {
   registerMetaTools(server)
   registerMetaCreateTools(server)
   registerMetaEditTools(server)
+  registerMetaOrganicTools(server)
   registerProjectTools(server)
   registerDeliverableTools(server)
   registerCustomerTools(server)
