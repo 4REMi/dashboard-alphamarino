@@ -84,7 +84,7 @@ verifican el rol. Los empleados solo ven el efecto: su IA entra o no entra.
 
 ## Dónde vive esto en el código
 - `supabase/migrations/138_wp_bridge.sql` — tablas y bucket privado `bridge-releases`.
-- `supabase/migrations/141_bridge_grant_wp_email.sql` — columna `wp_email` de los accesos.
+- `supabase/migrations/142_bridge_grant_wp_email.sql` — columna `wp_email` de los accesos.
 - `lib/bridge/crypto.ts` — Ed25519 (firma del Dashboard) y HMAC (firma del sitio).
 - `lib/bridge/core.ts` — registro, autenticación del sitio, accesos firmados,
   bitácora, versiones y mantenimiento (sin "use server").
