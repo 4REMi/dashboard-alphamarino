@@ -22,6 +22,13 @@ const CTAS = ["LEARN_MORE", "SIGN_UP", "BOOK_TRAVEL", "BOOK_NOW", "CONTACT_US", 
 
 const toMinor = (n: number) => String(Math.round(n * 100))
 
+// Personalización por ubicación (un solo anuncio, dos imágenes): la vertical
+// 9:16 va en Stories y Reels, la otra (4:5 / 1:1) en el resto. Meta lo arma
+// con asset_feed_spec + asset_customization_rules y optimization_type PLACEMENT;
+// object_story_spec queda solo con la página / cuenta de Instagram.
+const VERTICAL_RULE = { publisher_platforms: ["facebook", "instagram"], facebook_positions: ["story", "facebook_reels"], instagram_positions: ["story", "reels"] }
+const FEED_RULE = { publisher_platforms: ["facebook", "instagram"], facebook_positions: ["feed", "marketplace", "video_feeds", "search"], instagram_positions: ["stream", "explore", "profile_feed"] }
+
 // POST con un reintento si Meta pide is_adset_budget_sharing_enabled (campañas sin CBO en versiones nuevas).
 async function postRetry(path: string, body: Record<string, string>) {
   try { return await post(path, body) }
@@ -436,11 +443,12 @@ export function registerMetaCreateTools(server: McpServer) {
     "meta_crear_anuncio",
     {
       title: "Meta: crear anuncio",
-      description: "Crea un anuncio PAUSADO en un conjunto usando un creativo del Creative Tracker (asset_id de creativos_listos): sube la imagen o el video a Meta, arma el creativo con texto, título, CTA y destino, y vincula el anuncio a su concepto en el dashboard. Para leads con formulario pasa form_id; para sitio, url. Sin confirmar: true solo muestra el plan.",
+      description: "Crea un anuncio PAUSADO en un conjunto usando un creativo del Creative Tracker (asset_id de creativos_listos): sube la imagen o el video a Meta, arma el creativo con texto, título, CTA y destino, y vincula el anuncio a su concepto en el dashboard. Para leads con formulario pasa form_id; para sitio, url. Con asset_id_vertical (imagen 9:16) queda UN solo anuncio que usa asset_id en feed y la vertical en Stories y Reels. Sin confirmar: true solo muestra el plan.",
       inputSchema: z.object({
         proyecto: z.string(),
         conjunto_id: z.string(),
         asset_id: z.string(),
+        asset_id_vertical: z.string().optional().describe("Opcional, solo imágenes con destino a sitio (url): versión 9:16 del mismo estático. Queda UN anuncio: asset_id se muestra en feed y esta en Stories y Reels (personalización por ubicación). Ambos deben ser imágenes del Creative Tracker de este proyecto"),
         nombre: z.string().min(3),
         page_id: z.string(),
         instagram_id: z.string().optional(),
@@ -474,7 +482,22 @@ export function registerMetaCreateTools(server: McpServer) {
       if (!a.form_id && !messaging && !a.url) throw new Error("Falta url (o form_id para formulario instantáneo).")
       const concept = (asset.concept as unknown as { name: string | null } | null)?.name ?? "sin concepto"
 
-      const desc = `Anuncio "${a.nombre}" en "${set.name}" · ${isVideo ? "video" : "imagen"} del concepto "${concept}" · CTA ${ctaType}${forcedCta ? " (según el destino del conjunto)" : ""}${a.form_id ? " · formulario" : a.url ? ` · ${a.url}` : ""} · PAUSADO\n  Texto: ${a.texto.slice(0, 160)}${a.texto.length > 160 ? "…" : ""}${a.titulo ? `\n  Título: ${a.titulo}` : ""}`
+      // Versión vertical (personalización por ubicación).
+      let verticalUrl: string | null = null
+      if (a.asset_id_vertical) {
+        if (a.asset_id_vertical === a.asset_id) throw new Error("asset_id_vertical debe ser otro creativo (la versión 9:16).")
+        if (isVideo) throw new Error("La versión vertical por ubicación por ahora solo está disponible para imágenes.")
+        if (messaging || a.form_id) throw new Error("La versión vertical por ubicación por ahora solo funciona con destino a sitio (url), no con formulario ni mensajes. Crea el anuncio sin asset_id_vertical y cambia la imagen de Stories/Reels en Ads Manager.")
+        if (a.saludo || a.preguntas?.length) throw new Error("saludo/preguntas no aplican con asset_id_vertical.")
+        const { data: v } = await db().from("creative_assets").select("id, project_id, file_type, file_path, asset_url, import_status").eq("id", a.asset_id_vertical).single()
+        if (!v || v.project_id !== c.projectId) throw new Error("El asset vertical no es de este proyecto.")
+        if (v.import_status) throw new Error("El asset vertical todavía no termina de importarse desde Google Drive (o falló).")
+        verticalUrl = v.file_path ? ASSET_BASE + v.file_path : v.asset_url
+        if (!verticalUrl) throw new Error("El asset vertical no tiene archivo.")
+        if (v.file_type === "video" || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(verticalUrl)) throw new Error("El asset vertical es un video; debe ser imagen.")
+      }
+
+      const desc = `Anuncio "${a.nombre}" en "${set.name}" · ${isVideo ? "video" : "imagen"} del concepto "${concept}" ${verticalUrl ? ` + versión 9:16 [${a.asset_id_vertical}] para Stories y Reels (un solo anuncio)` : ""} · CTA ${ctaType}${forcedCta ? " (según el destino del conjunto)" : ""}${a.form_id ? " · formulario" : a.url ? ` · ${a.url}` : ""} · PAUSADO\n  Texto: ${a.texto.slice(0, 160)}${a.texto.length > 160 ? "…" : ""}${a.titulo ? `\n  Título: ${a.titulo}` : ""}`
       if (!a.confirmar) return text(`Crearía en ${c.name}:\n- ${desc}${confirmHint}`)
 
       const act = `act_${c.account}`
@@ -490,6 +513,7 @@ export function registerMetaCreateTools(server: McpServer) {
         ? { type: forcedCta.type, value: { ...forcedCta.value } }
         : { type: ctaType, value: a.form_id ? { lead_gen_form_id: a.form_id } : a.url ? { link: a.url } : {} }
       const spec: Record<string, unknown> = { page_id: a.page_id, ...(a.instagram_id ? { instagram_user_id: a.instagram_id } : {}) }
+      let assetFeed: Record<string, unknown> | null = null
       if (isVideo) {
         const v = await post(`${act}/advideos`, { file_url: fileUrl, name: a.nombre }) as { id: string }
         // Esperar a que Meta procese el video (máx. ~90 s) para tener miniatura.
@@ -506,13 +530,29 @@ export function registerMetaCreateTools(server: McpServer) {
         else throw new Error("El video sigue procesándose en Meta; intenta de nuevo en un minuto.")
         if (a.saludo || a.preguntas?.length) video_data.page_welcome_message = welcomeJson(null, a.saludo, a.preguntas)
         spec.video_data = video_data
+      } else if (verticalUrl) {
+        const [feedHash, vertHash] = [await imageHash(fileUrl), await imageHash(verticalUrl)]
+        assetFeed = {
+          images: [{ hash: feedHash, adlabels: [{ name: "am_feed" }] }, { hash: vertHash, adlabels: [{ name: "am_vertical" }] }],
+          bodies: [{ text: a.texto }],
+          ...(a.titulo ? { titles: [{ text: a.titulo }] } : {}),
+          link_urls: [{ website_url: a.url }],
+          call_to_action_types: [ctaType],
+          ad_formats: ["SINGLE_IMAGE"],
+          asset_customization_rules: [
+            { customization_spec: VERTICAL_RULE, image_label: { name: "am_vertical" }, priority: 1 },
+            { customization_spec: FEED_RULE, image_label: { name: "am_feed" }, priority: 2 },
+          ],
+          optimization_type: "PLACEMENT",
+        }
       } else {
         spec.link_data = { image_hash: await imageHash(fileUrl), message: a.texto, ...(a.titulo ? { name: a.titulo } : {}), link: forcedCta?.value.link ?? a.url ?? `https://facebook.com/${a.page_id}`, call_to_action: cta,
           ...(a.saludo || a.preguntas?.length ? { page_welcome_message: welcomeJson(null, a.saludo, a.preguntas) } : {}) }
       }
-      const creative = await post(`${act}/adcreatives`, { name: a.nombre, object_story_spec: JSON.stringify(spec) }) as { id: string }
+      const creative = await post(`${act}/adcreatives`, { name: a.nombre, object_story_spec: JSON.stringify(spec), ...(assetFeed ? { asset_feed_spec: JSON.stringify(assetFeed) } : {}) }) as { id: string }
       const ad = await post(`${act}/ads`, { name: a.nombre, adset_id: set.id, creative: JSON.stringify({ creative_id: creative.id }), status: "PAUSED" }) as { id: string }
       await db().from("creative_asset_meta_ads").insert({ creative_asset_id: asset.id, project_id: c.projectId, meta_ad_id: ad.id, linked_by: profileId })
+      if (a.asset_id_vertical) await db().from("creative_asset_meta_ads").insert({ creative_asset_id: a.asset_id_vertical, project_id: c.projectId, meta_ad_id: ad.id, linked_by: profileId }).then(() => {}, () => {})
       await log(c, profileId, `Anuncio creado (pausado): ${desc} · id ${ad.id}`)
       // Releer: Meta puede aceptar el anuncio y aun así reportar problemas.
       const issues = await deliveryCheck(ad.id)
