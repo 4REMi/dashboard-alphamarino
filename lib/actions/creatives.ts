@@ -445,9 +445,22 @@ export async function deleteAsset(id: string, projectId: string): Promise<void> 
   const { role, userId } = await getRole()
   await assertCanManageAssets(projectId, role, userId)
 
-  const { error } = await supabase.from("creative_assets").delete().eq("id", id)
+  // project_id: el permiso se verificó para ESTE proyecto; no borrar de otro.
+  const { error } = await supabase.from("creative_assets").delete().eq("id", id).eq("project_id", projectId)
   if (error) throw error
   revalidateProject(projectId)
+}
+
+// Borrado en bloque (sección «Sin concepto»). Solo del proyecto indicado.
+export async function deleteAssets(ids: string[], projectId: string): Promise<number> {
+  const supabase = await createClient()
+  const { role, userId } = await getRole()
+  await assertCanManageAssets(projectId, role, userId)
+  if (!ids.length) return 0
+  const { data, error } = await supabase.from("creative_assets").delete().in("id", ids.slice(0, 200)).eq("project_id", projectId).select("id")
+  if (error) throw error
+  revalidateProject(projectId)
+  return data?.length ?? 0
 }
 
 export async function toggleClientVisible(
