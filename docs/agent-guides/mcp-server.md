@@ -62,7 +62,13 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   Creative Tracker con asset_id), `meta_crear_campana` (CBO/ABO, categoría
   especial para vivienda/empleo/crédito), `meta_crear_conjunto` (optimización
   según objetivo y destino; audiencia amplia), `meta_crear_anuncio` (sube la
-  imagen/video del asset, arma el creativo y vincula el anuncio al asset).
+  imagen/video del asset, arma el creativo y vincula el anuncio al asset;
+  con `asset_id_vertical` —otra imagen 9:16 del Creative Tracker— queda UN
+  solo anuncio con personalización por ubicación: `asset_id` en feed y la
+  vertical en Stories y Reels de Facebook e Instagram, vía `asset_feed_spec`
+  con `optimization_type: PLACEMENT`; por ahora solo imágenes con destino a
+  sitio (url), no formulario ni mensajes. Esos anuncios ya no se editan con
+  `meta_editar_anuncio`: se cambian en Ads Manager o se crean de nuevo).
   Todo se crea PAUSADO y con confirmación en dos pasos.
   Ubicación: `meta_segmentacion` (lee la segmentación de conjuntos activos o
   pasados), `meta_buscar_ubicacion` (nombre → key de ciudad/estado/CP), y en

@@ -64,7 +64,7 @@ export function registerMetaEditTools(server: McpServer) {
       const cr = await get<{ name?: string; object_story_spec?: Record<string, any>; asset_feed_spec?: unknown; url_tags?: string }>(ad.creative.id, { fields: "name,object_story_spec,asset_feed_spec,url_tags" })
       const spec = JSON.parse(JSON.stringify(cr.object_story_spec ?? {})) as Record<string, any>
       const key = spec.video_data ? "video_data" : spec.link_data ? "link_data" : null
-      if (!key) throw new Error(cr.asset_feed_spec ? "Es un anuncio dinámico (varias versiones): edítalo en Ads Manager." : "Este anuncio usa una publicación existente: su contenido se edita en la publicación.")
+      if (!key) throw new Error(cr.asset_feed_spec ? "Es un anuncio con varias versiones (dinámico o con imagen distinta por ubicación, p. ej. 4:5 en feed y 9:16 en Stories/Reels): edítalo en Ads Manager o créalo de nuevo con meta_crear_anuncio." : "Este anuncio usa una publicación existente: su contenido se edita en la publicación.")
       const d = spec[key]
       const before = { texto: d.message ?? null, titulo: (key === "video_data" ? d.title : d.name) ?? null, cta: d.call_to_action?.type ?? null, url: (key === "link_data" ? d.link : null) ?? d.call_to_action?.value?.link ?? null, tags: cr.url_tags ?? null }
       const fixesCta = !!forcedCta && before.cta !== forcedCta.type

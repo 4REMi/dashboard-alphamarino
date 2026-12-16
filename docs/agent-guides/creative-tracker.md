@@ -284,7 +284,9 @@ solo muestra lo subido en esa misma ventana. Ahora, para quien puede manejar
 assets, arriba de los grupos de conceptos aparece una caja ámbar **«Sin
 concepto»** (`unassigned-assets.tsx`) con sus miniaturas: se palomean y se
 mueven a un concepto (`moveAssetsToConcept`, la misma acción de «Mover a otro
-concepto»). Siguen siendo borradores ocultos al cliente. Por MCP:
+concepto»), o **borrar** (`deleteAssets`, con confirmación; solo del proyecto;
+no toca anuncios ya creados en Meta, y su vínculo con ellos se borra en
+cascada). Siguen siendo borradores ocultos al cliente. Por MCP:
 `asignar_concepto_assets` (sin `asset_ids` lista los que no tienen concepto).
 
 ## Aprobación interna (sin cliente) — 2026-10-13

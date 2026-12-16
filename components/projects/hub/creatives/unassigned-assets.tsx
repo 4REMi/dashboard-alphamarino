@@ -1,14 +1,14 @@
 "use client"
 
 import { useState, useTransition } from "react"
-import { Film, ImageIcon, Loader2, AlertTriangle, ExternalLink } from "lucide-react"
-import { moveAssetsToConcept } from "@/lib/actions/creatives"
+import { Film, ImageIcon, Loader2, AlertTriangle, ExternalLink, Trash2 } from "lucide-react"
+import { moveAssetsToConcept, deleteAssets } from "@/lib/actions/creatives"
 import type { CreativeAsset, CreativeConcept } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 // Videos/imágenes del proyecto que no tienen concepto (p. ej. importados de
 // Drive por el MCP sin concepto). Sin esta sección no se ven en ninguna parte
-// del Creative Tracker. Aquí se seleccionan y se mueven a un concepto.
+// del Creative Tracker. Aquí se seleccionan y se mueven a un concepto o se borran.
 
 const ASSET_BASE = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/creative-assets/`
 const fileUrl = (a: CreativeAsset) => (a.file_path ? ASSET_BASE + a.file_path : a.asset_url)
@@ -37,12 +37,25 @@ export function UnassignedAssets({ assets, concepts, projectId, onDone }: {
     })
   }
 
+  function remove() {
+    if (!selected.size) return
+    const n = selected.size
+    if (!window.confirm(`¿Borrar ${n} creativo${n !== 1 ? "s" : ""} del Creative Tracker? No se puede deshacer. No toca los anuncios que ya estén en Meta.`)) return
+    setError(null)
+    startTransition(async () => {
+      try {
+        await deleteAssets([...selected], projectId)
+        setSelected(new Set()); onDone()
+      } catch (e) { setError(e instanceof Error ? e.message : "No se pudieron borrar.") }
+    })
+  }
+
   return (
     <div className="border border-amber-300/60 rounded-lg bg-amber-50/40 dark:bg-amber-950/10 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-amber-300/40">
         <AlertTriangle className="w-4 h-4 text-amber-600" />
         <p className="text-sm font-medium">Sin concepto <span className="text-muted-foreground font-normal">· {assets.length}</span></p>
-        <p className="text-xs text-muted-foreground">Borradores que no pertenecen a ningún concepto; el cliente no los ve. Selecciónalos y muévelos a un concepto.</p>
+        <p className="text-xs text-muted-foreground">Borradores que no pertenecen a ningún concepto; el cliente no los ve. Selecciónalos y muévelos a un concepto, o bórralos.</p>
         <div className="ml-auto flex items-center gap-2">
           <button type="button" className="text-xs underline text-muted-foreground" onClick={() => setSelected(allOn ? new Set() : new Set(assets.map((a) => a.id)))}>
             {allOn ? "Quitar selección" : "Seleccionar todos"}
@@ -55,6 +68,10 @@ export function UnassignedAssets({ assets, concepts, projectId, onDone }: {
           <button type="button" onClick={move} disabled={!target || !selected.size || isPending}
             className="rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground disabled:opacity-50">
             {isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Mover"}
+          </button>
+          <button type="button" onClick={remove} disabled={!selected.size || isPending} title="Borrar los seleccionados"
+            className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50">
+            <Trash2 className="w-3.5 h-3.5" />Borrar
           </button>
         </div>
       </div>
