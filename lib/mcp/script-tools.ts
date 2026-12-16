@@ -45,7 +45,7 @@ export async function findConcept(projectId: string, projectName: string, q: str
   const s = q.trim().toLowerCase()
   const exact = rows.filter((c) => (c.name ?? "").trim().toLowerCase() === s)
   const hits = exact.length ? exact : rows.filter((c) => (c.name ?? "").toLowerCase().includes(s))
-  if (!hits.length) throw new Error(`${projectName} no tiene un concepto "${q}".`)
+  if (!hits.length) throw new Error(`${projectName} no tiene un concepto "${q}". Si es nuevo, créalo con crear_concepto (solo admin/subadmin) y luego agrega el guion.`)
   if (hits.length > 1) throw new Error(`"${q}" coincide con varios conceptos de ${projectName}: ${hits.map((c) => c.name).join(", ")}. Sé más específico.`)
   return hits[0]
 }

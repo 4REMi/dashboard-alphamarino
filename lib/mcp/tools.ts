@@ -25,6 +25,7 @@ import { registerReceiptTools } from "@/lib/mcp/receipt-tools"
 import { registerBrandBrainTools } from "@/lib/mcp/brand-brain-tools"
 import { registerScriptTools } from "@/lib/mcp/script-tools"
 import { registerConceptTools } from "@/lib/mcp/concept-tools"
+import { registerTropicalizeTools } from "@/lib/mcp/tropicalize-tools"
 import { registerTaskTools } from "@/lib/mcp/task-tools"
 import { registerSopTools } from "@/lib/mcp/sop-tools"
 import { registerAuditTools } from "@/lib/mcp/audit-tools"
@@ -135,6 +136,8 @@ export function registerMcpTools(server: McpServer) {
   registerBrandBrainTools(server)
   registerScriptTools(server)
   registerConceptTools(server)
+  // Tropicalizar videos de la biblioteca en briefs — lib/mcp/tropicalize-tools.ts
+  registerTropicalizeTools(server)
   // Importar creativos desde Google Drive — lib/mcp/drive-tools.ts
   registerDriveTools(server)
   // Auditorías de Ad Lab, solo lectura — lib/mcp/audit-tools.ts

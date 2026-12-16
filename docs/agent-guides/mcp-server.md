@@ -590,7 +590,8 @@ Cada concepto creativo puede estar ligado a una línea (`creative_concepts.brand
 - `eliminar_guion` — igual que borrar la referencia en el editor (`patchRemoveReference`): quita la clave de guion, título, revisión y, si era video de referencia, del brief.
 - `aprobar_guiones(…, guiones?)` — aprobación interna sin cliente (`patchApproveScripts`); sin lista aprueba todos.
 - La lógica de los guiones vive en `lib/briefs/scripts-core.ts` (sin `"use server"`), compartida con las actions del dashboard (`updateBriefScript`, `deleteBriefReference`, `updateScriptTitle`, `autoApproveBriefScripts`, `addManualScriptToBrief`…).
-- No disponible por MCP: regenerar un guion desde un video de referencia (transcripción, tarda minutos) ni el constructor por mecánicas; el chat puede escribir el guion directamente.
+- Tropicalizar un video de referencia: ver «Tropicalizar videos en briefs» (`tropicalizar_video`). Sigue sin estar el constructor por mecánicas; el chat puede escribir el guion directamente.
+- Si `crear_guion` / `generar_guiones_ia` no encuentran el concepto, el error ya apunta a `crear_concepto`: un agente llegó a decir que el MCP no podía crear conceptos (no lo había visto en su lista de herramientas).
 
 ## detalle_tarea — 2026-11-09
 
@@ -784,3 +785,14 @@ Reglas:
   transcripciones. `automation_logs` no tiene `chat_id`: se liga por ese
   encabezado, así que **renombrar el chat en el piloto separa su historial**.
 - Un mensaje que entró a dos corridas sale una sola vez.
+
+## Tropicalizar videos en briefs — 2026-12-16
+
+`lib/mcp/tropicalize-tools.ts`. Mismo resultado que adjuntar un video de referencia a un brief en el Creative Tracker (`generateBriefContent` / `generateReferenceScript`): el video queda en `attached_ad_ids` y su guion bajo la clave = id del video (la página compartida muestra la referencia junto al guion).
+
+- `buscar_videos_biblioteca(buscar?, board?, limite)` — solo lectura, cualquier usuario del MCP (la RLS de `saved_ads` deja leer a todos). Busca en la biblioteca de Ad Lab por página, hook, copy, caption o notas y/o por board; solo lista los que tienen video (`resolveSavedAdMedia`). Devuelve el `video_id`.
+- `tropicalizar_video(proyecto, concepto, brief?, video_id, titulo?, reemplazar?, transcript_id?, confirmar)` — solo admin/subadmin, dos pasos. Transcribe con AssemblyAI y adapta con `adaptWithClaude` usando el Brand Brain del brief (o del proyecto), la línea del brief (o del concepto) y la estrategia del concepto. Si el concepto no tiene brief, lo crea como `crear_guion`. Queda en revisión del cliente. Si el video ya tiene guion en ese brief, se niega salvo `reemplazar: true`.
+- Tiempo: la transcripción espera máx. 150 s (el MCP corta a 270 s). Si no termina, no guarda nada y devuelve el `transcript_id`; la siguiente llamada con ese id retoma sin pagar otra transcripción. Si el video ya se clonó en Ad Lab, reutiliza esa transcripción (`ad_clones.assemblyai_transcript_id`).
+- Videos sin voz → error; para guiones solo visuales, `crear_guion`.
+- No disponible: tropicalizar un video que no está en la biblioteca (link de TikTok/IG/Meta suelto). Primero hay que guardarlo en Ad Lab (extensión de Chrome o buscador).
+- Flujo típico: `crear_concepto` (si es nuevo) → `buscar_videos_biblioteca` → `tropicalizar_video` → `editar_guion` (agregar 🎬 visual / 📝 texto en pantalla) → `aprobar_guiones` si aplica.
