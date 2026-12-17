@@ -32,6 +32,7 @@ import { registerAuditTools } from "@/lib/mcp/audit-tools"
 import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
 import { registerWhatsappTools } from "@/lib/mcp/whatsapp-tools"
 import { registerDriveTools } from "@/lib/mcp/drive-tools"
+import { registerReportTools } from "@/lib/mcp/report-tools"
 import { getProjectContext } from "@/lib/project-context"
 import { interpretStandup } from "@/lib/standup-core"
 
@@ -129,6 +130,8 @@ export function registerMcpTools(server: McpServer) {
   registerDeliverableTools(server)
   registerCustomerTools(server)
   registerManualTools(server)
+  // Creador de reportes de paid media — lib/mcp/report-tools.ts
+  registerReportTools(server)
   registerQuoteTools(server)
   registerDomainTools(server)
   registerBriefTools(server)

@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-11
+**Actualizado:** 2026-12-17
 
 ## Qué es y para qué sirve
 
@@ -140,6 +140,26 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   palabras en común, o lo suma con `sumar_a_alcance`). `resumen_tareas` y
   `mis_tareas_pendientes` marcan 📎 falta/subido. Los dos tipos de entregable
   NO están ligados en datos: la conexión es esta propuesta.
+- **Reportes de paid media** (`lib/mcp/report-tools.ts`): el MISMO creador de
+  reportes del proyecto (tarjeta «Reportes», `lib/actions/reports.ts`), con el
+  mismo formato, editor, PDF/Word y portal. `reportes_proyecto` (lista con id,
+  estado y enlace + ciclos disponibles), `ver_reporte` (números del snapshot,
+  secciones visuales incluidas/quitadas y narrativa; sin id toma el más
+  reciente), `crear_reporte` (periodo `ciclo_actual`/`ciclo_anterior`/
+  `ultimos_14_dias`/`rango`; si Claude manda la narrativa —resumen,
+  que_funciono, que_no_funciono, contexto, siguientes_pasos, nota_cierre— se
+  usa tal cual, útil para datos que solo tiene el chat como ventas de la
+  tienda; si no, la IA del dashboard redacta con los números y `notas`; queda
+  en BORRADOR) y `editar_reporte` (reescribir secciones, `regenerar_con_ia`
+  con notas nuevas y opcionalmente números actualizados, incluir/quitar
+  secciones visuales, renombrar u ocultar filas de las tablas de campañas y
+  entregables, `entregado` true/false; entregar pide `confirmar: true` porque
+  lo publica en el portal del cliente). Los números NUNCA se editan desde el
+  chat. Permisos: los de la UI (admin/subadmin o miembro del proyecto): las
+  actions de reportes reciben `actingProfileId` y aplican esa regla a mano con
+  el cliente admin. El alcance/frecuencia del reporte ya no usa
+  `getMetaRangeReach` (dependía de la sesión del navegador) sino
+  `fetchRangeReach` de `lib/meta/report-insights.ts`, igual para UI y MCP.
 - **Clientes** (`lib/mcp/customer-tools.ts`): `buscar_clientes` (con o sin
   proyecto, filtro por estado o "sin proyecto"), `detalle_cliente` (contacto,
   proyectos con tipo y marca; finanzas solo con `view_project_financials`),

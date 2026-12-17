@@ -3,13 +3,16 @@
 import { getProjectContext, contextBlock } from "@/lib/project-context"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
-import { getMetaRangeReach } from "@/lib/actions/meta"
+import { createAdminClient } from "@/lib/supabase/admin"
+import { assertActingProfile } from "@/lib/trusted-context"
+import type { SupabaseClient } from "@supabase/supabase-js"
 import { parseAiJson } from "@/lib/utils/ai-json"
 import { resultLabel, RESULT_SINGULAR } from "@/lib/utils/result-label"
 import { totalsForRange, type ManualSnapshot } from "@/lib/utils/manual-campaign-calc"
 import { formatCycleRange } from "@/lib/utils"
+import { EMPTY_SECTIONS } from "@/lib/reports/types"
 import type { ReportData, ReportSections, ReportRow, ReportChannel, ReportCreative, ReportCampaign, ReportKpi, PaidMediaReport } from "@/lib/reports/types"
-import { fetchReportInsights } from "@/lib/meta/report-insights"
+import { fetchReportInsights, fetchRangeReach } from "@/lib/meta/report-insights"
 
 // Reportes de Paid Media bajo demanda (cualquier rango). Los números salen
 // del dashboard y se guardan como snapshot; la narrativa es un borrador de
@@ -19,11 +22,29 @@ import { fetchReportInsights } from "@/lib/meta/report-insights"
 
 const ASSET_BASE = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/creative-assets/`
 
-async function auth() {
+// Sesión normal (UI): cliente con cookies y la RLS de paid_media_reports
+// decide. Con actingProfileId (solo el MCP, ver lib/trusted-context.ts): el id
+// debe ser el perfil que autenticó ESTA petición, se usa el cliente admin y se
+// aplica a mano la misma regla que la RLS (admin/subadmin o miembro del
+// proyecto) con requireProjectAccess.
+async function auth(actingProfileId?: string): Promise<{ supabase: SupabaseClient; userId: string; acting: boolean }> {
+  if (actingProfileId) {
+    assertActingProfile(actingProfileId)
+    return { supabase: createAdminClient(), userId: actingProfileId, acting: true }
+  }
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("No autenticado")
-  return { supabase, userId: user.id }
+  return { supabase: supabase as unknown as SupabaseClient, userId: user.id, acting: false }
+}
+
+async function requireProjectAccess(a: { supabase: SupabaseClient; userId: string; acting: boolean }, projectId: string) {
+  if (!a.acting) return
+  const [{ data: profile }, { data: member }] = await Promise.all([
+    a.supabase.from("profiles").select("role").eq("id", a.userId).single(),
+    a.supabase.from("project_members").select("profile_id").eq("project_id", projectId).eq("profile_id", a.userId).maybeSingle(),
+  ])
+  if (profile?.role !== "admin" && profile?.role !== "subadmin" && !member) throw new Error("No tienes acceso a los reportes de este proyecto (solo admin/subadmin o miembros del proyecto).")
 }
 
 const isoAdd = (iso: string, n: number) => {
@@ -33,7 +54,7 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00
 
 type StatRow = { ad_id: string; date: string; spend: number | null; impressions: number | null; link_clicks: number | null; results: number | null; results_type: string | null; purchase_value?: number | null }
 
-async function statsInRange(supabase: Awaited<ReturnType<typeof createClient>>, projectId: string, start: string, end: string) {
+async function statsInRange(supabase: SupabaseClient, projectId: string, start: string, end: string) {
   const out: StatRow[] = []
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from("meta_ad_daily_stats")
@@ -63,8 +84,10 @@ function delta(cur: number | null, prev: number | null, lowerIsBetter = false): 
   return { texto: `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(0)}% vs. período anterior`, tono: good ? "pos" : "neg" }
 }
 
-export async function buildReportData(projectId: string, start: string, end: string): Promise<ReportData> {
-  const { supabase } = await auth()
+export async function buildReportData(projectId: string, start: string, end: string, actingProfileId?: string): Promise<ReportData> {
+  const a = await auth(actingProfileId)
+  await requireProjectAccess(a, projectId)
+  const { supabase } = a
   const [{ data: project }, { data: integration }, { data: context }, { data: ads }, stats] = await Promise.all([
     supabase.from("projects").select("name, customer:customers(name, company)").eq("id", projectId).single(),
     supabase.from("project_integrations").select("currency, account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
@@ -82,7 +105,12 @@ export async function buildReportData(projectId: string, start: string, end: str
   const prevStart = isoAdd(start, -len), prevEnd = isoAdd(start, -1)
   const [prevStats, reach] = await Promise.all([
     statsInRange(supabase, projectId, prevStart, prevEnd),
-    getMetaRangeReach(projectId, start, end),
+    fetchRangeReach({
+      accountId: (integration?.account_id as string | null) ?? null,
+      token: process.env.META_SYSTEM_USER_TOKEN ?? null,
+      campaignIds: (context?.synced_campaign_ids as string[] | null) ?? [],
+      since: start, until: end,
+    }),
   ])
 
   const t = sum(stats), p = sum(prevStats)
@@ -377,12 +405,18 @@ Responde ÚNICAMENTE con JSON: {"resumen": "", "que_funciono": [""], "que_no_fun
 }
 
 // ── CRUD ──────────────────────────────────────────────────────────────
-export async function createReport(projectId: string, input: { start: string; end: string; notes: string; cycleId?: string | null }): Promise<string> {
-  const { supabase, userId } = await auth()
+// `sections` (solo MCP): la narrativa ya escrita por quien llama; si viene,
+// no se pide el borrador a la IA. Los campos que falten quedan vacíos.
+export async function createReport(projectId: string, input: { start: string; end: string; notes: string; cycleId?: string | null; sections?: Partial<ReportSections> }, actingProfileId?: string): Promise<string> {
+  const a = await auth(actingProfileId)
+  await requireProjectAccess(a, projectId)
+  const { supabase, userId } = a
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.start) || !/^\d{4}-\d{2}-\d{2}$/.test(input.end) || input.end < input.start) throw new Error("Rango de fechas inválido")
-  const data = await buildReportData(projectId, input.start, input.end)
+  const data = await buildReportData(projectId, input.start, input.end, actingProfileId)
   if (!data.canales.length) throw new Error("No hay gasto registrado en ese rango (Meta ni campañas manuales).")
-  const sections = await draftSections(data, input.notes, contextBlock(await getProjectContext(projectId, { since: input.start, until: input.end })))
+  const sections: ReportSections = input.sections
+    ? { ...EMPTY_SECTIONS, ...input.sections }
+    : await draftSections(data, input.notes, contextBlock(await getProjectContext(projectId, { since: input.start, until: input.end })))
   const { data: row, error } = await supabase.from("paid_media_reports").insert({
     project_id: projectId, cycle_id: input.cycleId ?? null, start_date: input.start, end_date: input.end,
     title: `Reporte ${data.periodo.label}`, notes: input.notes.trim() || null, data, sections, created_by: userId,
@@ -392,32 +426,36 @@ export async function createReport(projectId: string, input: { start: string; en
   return row.id as string
 }
 
-export async function getReports(projectId: string): Promise<Pick<PaidMediaReport, "id" | "title" | "start_date" | "end_date" | "status" | "created_at" | "delivered_at">[]> {
-  const { supabase } = await auth()
+export async function getReports(projectId: string, actingProfileId?: string): Promise<Pick<PaidMediaReport, "id" | "title" | "start_date" | "end_date" | "status" | "created_at" | "delivered_at">[]> {
+  const a = await auth(actingProfileId)
+  await requireProjectAccess(a, projectId)
+  const { supabase } = a
   const { data, error } = await supabase.from("paid_media_reports").select("id, title, start_date, end_date, status, created_at, delivered_at")
     .eq("project_id", projectId).order("created_at", { ascending: false })
   if (error) return []
   return data ?? []
 }
 
-export async function getReport(id: string): Promise<PaidMediaReport | null> {
-  const { supabase } = await auth()
-  const { data } = await supabase.from("paid_media_reports").select("*").eq("id", id).maybeSingle()
+export async function getReport(id: string, actingProfileId?: string): Promise<PaidMediaReport | null> {
+  const a = await auth(actingProfileId)
+  const { data } = await a.supabase.from("paid_media_reports").select("*").eq("id", id).maybeSingle()
+  if (data) await requireProjectAccess(a, data.project_id as string)
   return (data as PaidMediaReport | null) ?? null
 }
 
-export async function saveReportSections(id: string, sections: ReportSections, notes?: string): Promise<void> {
-  const { supabase } = await auth()
+export async function saveReportSections(id: string, sections: ReportSections, notes?: string, actingProfileId?: string): Promise<void> {
+  const { supabase } = await auth(actingProfileId)
+  if (actingProfileId && !(await getReport(id, actingProfileId))) throw new Error("Reporte no encontrado")
   const { error } = await supabase.from("paid_media_reports").update({ sections, ...(notes !== undefined ? { notes } : {}), updated_at: new Date().toISOString() }).eq("id", id)
   if (error) throw new Error(error.message)
 }
 
 // Vuelve a escribir la narrativa (con notas nuevas); opcionalmente refresca los números.
-export async function regenerateReport(id: string, notes: string, refreshData: boolean): Promise<PaidMediaReport> {
-  const { supabase } = await auth()
-  const current = await getReport(id)
+export async function regenerateReport(id: string, notes: string, refreshData: boolean, actingProfileId?: string): Promise<PaidMediaReport> {
+  const { supabase } = await auth(actingProfileId)
+  const current = await getReport(id, actingProfileId)
   if (!current) throw new Error("Reporte no encontrado")
-  const data = refreshData ? await buildReportData(current.project_id, current.start_date, current.end_date) : current.data
+  const data = refreshData ? await buildReportData(current.project_id, current.start_date, current.end_date, actingProfileId) : current.data
   const sections = await draftSections(data, notes, contextBlock(await getProjectContext(current.project_id, { since: current.start_date, until: current.end_date })))
   // Los ajustes de tablas (nombres, filas ocultas) y qué secciones se incluyen
   // son decisiones del usuario: se conservan.
@@ -429,8 +467,9 @@ export async function regenerateReport(id: string, notes: string, refreshData: b
   return row as PaidMediaReport
 }
 
-export async function setReportDelivered(id: string, delivered: boolean): Promise<void> {
-  const { supabase } = await auth()
+export async function setReportDelivered(id: string, delivered: boolean, actingProfileId?: string): Promise<void> {
+  const { supabase } = await auth(actingProfileId)
+  if (actingProfileId && !(await getReport(id, actingProfileId))) throw new Error("Reporte no encontrado")
   const { data, error } = await supabase.from("paid_media_reports")
     .update({ status: delivered ? "delivered" : "draft", delivered_at: delivered ? new Date().toISOString() : null }).eq("id", id).select("project_id").single()
   if (error) throw new Error(error.message)

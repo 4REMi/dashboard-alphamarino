@@ -184,3 +184,27 @@ export async function fetchReportInsights(opts: {
 
   return { visitas, audiencia, ubicaciones, porAnuncio }
 }
+
+// Alcance y frecuencia deduplicados del rango (lo mismo que getMetaRangeReach
+// en lib/actions/meta.ts, pero recibe la cuenta y campañas ya leídas): así
+// el reporte no depende de la sesión del navegador y funciona igual desde el
+// MCP. null si no hay cuenta/token o si Meta falla.
+export async function fetchRangeReach(opts: {
+  accountId: string | null
+  token: string | null
+  campaignIds: string[]
+  since: string
+  until: string
+}): Promise<{ reach: number; frequency: number } | null> {
+  if (!opts.accountId || !opts.token) return null
+  const today = new Date().toISOString().slice(0, 10)
+  const params: Record<string, string> = {
+    fields: "reach,frequency",
+    time_range: JSON.stringify({ since: opts.since, until: opts.until > today ? today : opts.until }),
+  }
+  if (opts.campaignIds.length) params.filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: opts.campaignIds }])
+  const rows = await insights(opts.accountId, opts.token, params)
+  const row = rows?.[0]
+  if (!row) return null
+  return { reach: Number(row.reach ?? 0), frequency: Number(row.frequency ?? 0) }
+}
