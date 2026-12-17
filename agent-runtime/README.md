@@ -10,7 +10,7 @@ Un solo servicio que hace dos cosas:
    propio agente).
 
 Los agentes no son procesos: son filas en la tabla `agents`. Sumar un agente
-no requiere desplegar nada. Guía completa: `docs/agent-guides/agentes-autonomos.md`.
+no requiere desplegar nada. Guía completa: `docs/agent-guides/agentes-autonomos.md`. Para que una sesión local de Claude Code haga todo el despliegue: `DESPLIEGUE-SESION-LOCAL.md`.
 
 ## Desplegar en Railway (primera vez)
 
