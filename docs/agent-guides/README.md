@@ -93,5 +93,6 @@ grep-ear todo el repo desde cero.
 | [auditorias.md](./auditorias.md) | Ad Lab — Auditorías de cuentas publicitarias (`/ad-lab/auditorias`) | 2026-11-26 |
 | [piloto-whatsapp.md](./piloto-whatsapp.md) | Extensión de Chrome — Piloto de WhatsApp Web (tipos de chat: clientes, prospectos, equipo, proveedores; tareas, bitácora, ventas y propuestas; bandeja) | 2026-12-06 |
 | [wp-bridge.md](./wp-bridge.md) | WP Bridge (`/bridge`, solo admin) — compuerta del plugin de WordPress, accesos por empleado, bitácora y versiones | 2026-12-04 |
+| [agentes-autonomos.md](./agentes-autonomos.md) | Agentes autónomos (Fase 1) — servicio en Railway, número de WhatsApp de agentes, cola, corridas, alta por script | 2026-12-17 |
 
 Actualiza esta tabla cada vez que agregues un archivo nuevo.

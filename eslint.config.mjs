@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Servicio aparte (Railway), con su propio package.json y tsconfig.
+    "agent-runtime/**",
   ]),
 ]);
 

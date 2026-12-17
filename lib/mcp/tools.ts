@@ -31,6 +31,7 @@ import { registerSopTools } from "@/lib/mcp/sop-tools"
 import { registerAuditTools } from "@/lib/mcp/audit-tools"
 import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
 import { registerWhatsappTools } from "@/lib/mcp/whatsapp-tools"
+import { registerAgentTools } from "@/lib/mcp/agent-tools"
 import { registerDriveTools } from "@/lib/mcp/drive-tools"
 import { registerReportTools } from "@/lib/mcp/report-tools"
 import { getProjectContext } from "@/lib/project-context"
@@ -151,6 +152,8 @@ export function registerMcpTools(server: McpServer) {
   registerBridgeTools(server)
   // Contexto de WhatsApp (piloto), solo lectura — lib/mcp/whatsapp-tools.ts
   registerWhatsappTools(server)
+  // Solo agentes autónomos: hablar en sus grupos de WhatsApp — lib/mcp/agent-tools.ts
+  registerAgentTools(server)
 
   server.registerTool(
     "crear_tarea",

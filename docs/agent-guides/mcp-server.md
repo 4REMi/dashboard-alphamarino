@@ -812,6 +812,19 @@ Reglas:
   encabezado, así que **renombrar el chat en el piloto separa su historial**.
 - Un mensaje que entró a dos corridas sale una sola vez.
 
+## Herramientas de agentes autónomos (solo agentes) — 2026-12-17
+
+`lib/mcp/agent-tools.ts`. Solo funcionan con la API key de un agente de la
+tabla `agents` que esté encendido, y solo sobre sus grupos (`agent_chats`).
+Con la key de una persona devuelven error. Detalle en
+`docs/agent-guides/agentes-autonomos.md`.
+
+- `enviar_mensaje_grupo(chat?, texto)`: deja el mensaje en `agent_wa_outbox`;
+  el gateway de WhatsApp (`agent-runtime/`) lo envía. Aplica el límite
+  `limits.max_msgs_per_hour` del agente por grupo (10 por defecto).
+- `historial_grupo(chat?, dias?, buscar?)`: mensajes guardados del grupo
+  (`agent_wa_messages`), más viejos primero, marcados como información.
+
 ## Tropicalizar videos en briefs — 2026-12-16
 
 `lib/mcp/tropicalize-tools.ts`. Mismo resultado que adjuntar un video de referencia a un brief en el Creative Tracker (`generateBriefContent` / `generateReferenceScript`): el video queda en `attached_ad_ids` y su guion bajo la clave = id del video (la página compartida muestra la referencia junto al guion).
