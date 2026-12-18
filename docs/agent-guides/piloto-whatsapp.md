@@ -2,7 +2,7 @@
 
 **Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora, tarjeta «Chats de WhatsApp» del proyecto y hub de cotizaciones (`/cotizaciones`)
 **Para quién:** admin y subadmin
-**Actualizado:** 2026-12-11
+**Actualizado:** 2026-12-18
 
 ## Qué es y para qué sirve
 
@@ -306,7 +306,7 @@ políticas RLS de las tablas: solo admin/subadmin.
 - `lib/inbox/board.ts` — `suggestKind` y `getBoard`.
 - `lib/inbox/whatsapp.ts` — interpretación, tareas conocidas, seguro vs. dudoso,
   ejecución y `whatsapp_items`. `lib/inbox/chats.ts` — configuración (tipo y ficha
-  de ventas), estado, `applySales`, `sendToQuotes`, actividad, avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq, con Gemini de respaldo. Sin `"use server"`.
+  de ventas), estado, `applySales`, `sendToQuotes`, actividad, avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq (`verbose_json`, para registrar los segundos de audio), con Gemini de respaldo. Sin `"use server"`. Cada llamada de IA del piloto se registra con su costo en `/actividad-ia` → Costos (ver `mcp-server.md`).
 - `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
   — tarjeta del proyecto.
 - `supabase/migrations/134_*` (source del log), `135_whatsapp_pilot.sql` (tablas) y

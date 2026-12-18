@@ -8,6 +8,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { ServiceOffer, ServiceAddon, Currency, ServiceDeliverable, DeliverableCadence } from "@/lib/types"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 const CADENCES: DeliverableCadence[] = ["once", "monthly", "quarterly", "biannual", "continuous"]
 
@@ -459,7 +460,7 @@ export async function suggestServiceOffer(input: {
   }
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "servicios.sugerir" }, { apiKey })
 
   const typeList = input.projectTypes.map((t) => `- ${t.name} (id: ${t.id})`).join("\n") || "(sin tipos de proyecto registrados)"
 

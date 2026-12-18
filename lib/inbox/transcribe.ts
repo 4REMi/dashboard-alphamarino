@@ -4,6 +4,9 @@
 // app/api/extension/inbox/* después de withExtensionAuth.
 
 import { ExtensionError } from "@/lib/ad-lab/extension"
+import { trackedFetch } from "@/lib/api-costs/log"
+
+const track = trackedFetch({ feature: "whatsapp.transcribir" })
 
 export const MAX_AUDIO_B64 = 4_000_000 // ~3 MB de audio por envío (WhatsApp: ~1 min ≈ 100 KB)
 const str = (v: unknown, max = 4000) => (typeof v === "string" ? v.slice(0, max) : "")
@@ -31,11 +34,11 @@ async function transcribeGroq(audio: { base64: string; mime: string }, key: stri
   const bytes = Buffer.from(audio.base64, "base64")
   form.set("file", new Blob([bytes], { type: audio.mime }), `nota.${EXT[audio.mime] ?? "ogg"}`)
   form.set("model", GROQ_MODEL)
-  form.set("response_format", "json")
+  form.set("response_format", "verbose_json") // trae `duration`: con eso se calcula el costo
   form.set("temperature", "0")
   let last = ""
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(GROQ_URL, {
+    const res = await track(GROQ_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}` },
       body: form,
@@ -77,7 +80,7 @@ async function transcribeGemini(audio: { base64: string; mime: string }): Promis
   let lastError = "sin respuesta"
   for (const model of GEMINI_MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(`${GEMINI}/${model}:generateContent?key=${key}`, {
+      const res = await track(`${GEMINI}/${model}:generateContent?key=${key}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(90_000),

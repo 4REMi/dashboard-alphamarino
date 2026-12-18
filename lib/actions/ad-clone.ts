@@ -4,10 +4,10 @@ import { WRITING_RULES } from "@/lib/ai/writing-tics"
 import { requireSessionOrTrusted } from "@/lib/auth/guards"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import Anthropic from "@anthropic-ai/sdk"
 import type { AdClone, AdCloneLine, MetaAdResult, BrandBrain, CreativeConcept } from "@/lib/types"
 import { saveAd } from "@/lib/actions/ad-lab"
 import { SCRIPT_STRUCTURES, type ScriptStructureKey } from "@/lib/constants/creatives"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 const ASSEMBLYAI_BASE = "https://api.assemblyai.com/v2"
 
@@ -74,7 +74,7 @@ export async function adaptWithClaude(
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
 
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "clonar_anuncio.adaptar" }, { apiKey })
 
   const brandLine = typeof brandLineOrAngulo === "object" ? brandLineOrAngulo : null
   const angulo    = typeof brandLineOrAngulo === "string" ? brandLineOrAngulo : null
@@ -155,7 +155,7 @@ export async function writeScriptFromConcept(
   await requireSessionOrTrusted()
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "clonar_anuncio.guion" }, { apiKey })
 
   const structure = SCRIPT_STRUCTURES.find((s) => s.key === structureKey) ?? SCRIPT_STRUCTURES[0]
 

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server"
 import { METHODS, METHOD_KEYS, TRIGGERS, AWARENESS, wordBudget, spokenBeats, methodBrief, type MethodKey, type ScriptHook, type ScriptPart } from "@/lib/scripts/framework"
 import { WRITING_RULES, findWritingTics, ticsFeedback, type Tic } from "@/lib/ai/writing-tics"
 import { sanitizeDials, hookDialsBrief, refineBrief, HOOK_REFINES, type HookDials, type HookRefine } from "@/lib/scripts/hook-dials"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Constructor de guiones paso a paso: cada función propone opciones para UN
 // paso; nada escribe el guion completo de un jalón. Contexto = concepto
@@ -87,7 +88,7 @@ async function ask<T>(system: string, user: string, ctxName: string, schema: Rec
 async function askOnce<T>(system: string, user: string, ctxName: string, schema: Record<string, unknown>): Promise<T> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const msg = await new Anthropic({ apiKey }).messages.create({
+  const msg = await anthropicClient({ feature: "guiones.generar" }, { apiKey }).messages.create({
     model: MODEL, max_tokens: 4000, system,
     tools: [{ name: "responder", description: "Devuelve la respuesta en este formato.", input_schema: { type: "object", ...schema } as Anthropic.Tool.InputSchema }],
     tool_choice: { type: "tool", name: "responder" },

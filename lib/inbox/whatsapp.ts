@@ -22,6 +22,7 @@ import { ExtensionError } from "@/lib/ad-lab/extension"
 import { transcribe, MAX_AUDIO_B64 } from "@/lib/inbox/transcribe"
 import manifest from "@/extension/manifest.json"
 import { requireChat, listChats, applySales, sendToQuotes, STAGES, KIND_NAME, type ChatConfig, type InboxMode, type ChatKind } from "@/lib/inbox/chats"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // ── Tipos que viajan entre la extensión y el servidor ─────────────
 
@@ -339,7 +340,7 @@ async function decideSteps(input: {
 }): Promise<{ resumen: string; respuesta: string | null; pasos: RawStep[] }> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "whatsapp.interpretar" }, { apiKey })
   const today = new Date().toISOString().slice(0, 10)
 
   const prompt = [

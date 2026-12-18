@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 export type TipoMovimiento =
   | "ingreso" | "gasto_proyecto" | "gasto_general" | "dominio"
@@ -106,7 +107,7 @@ export async function classifyMessage(
 ): Promise<Movimiento[]> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "telegram.clasificar" }, { apiKey })
 
   const response = await client.messages.create({
     model: "claude-haiku-4-5",
@@ -183,7 +184,7 @@ export async function classifyStandup(
 ): Promise<Movimiento[]> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "telegram.standup" }, { apiKey })
 
   const response = await client.messages.create({
     model: "claude-sonnet-4-6",

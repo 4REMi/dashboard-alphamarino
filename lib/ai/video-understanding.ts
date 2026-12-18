@@ -1,3 +1,4 @@
+import { trackedFetch } from "@/lib/api-costs/log"
 // "Ver" un video con Gemini 2.5 Flash: escenas con tiempos, lo que se ve,
 // lo que se oye (voz, música, efectos), texto en pantalla, formato y tono.
 // Solo servidor. API oficial de Gemini (GEMINI_API_KEY): el video va
@@ -177,7 +178,7 @@ async function viaGoogle(url: string, kind: "video" | "image", deadline: number)
       for (let attempt = 0; attempt < 3; attempt++) {
         // Sin tiempo para un intento útil (un video tarda 20-60 s): rendirse.
         if (b.left() < 25_000) throw new OutOfTime()
-        const res = await fetch(`${G}/v1beta/models/${model}:generateContent?key=${key}`, {
+        const res = await trackedFetch({ feature: "video.describir" })(`${G}/v1beta/models/${model}:generateContent?key=${key}`, {
           method: "POST",
           signal: b.signal(),
           headers: { "Content-Type": "application/json" },

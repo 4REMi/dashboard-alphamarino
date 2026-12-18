@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { BrandLine } from "@/lib/types"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Núcleo de brand lines, SIN "use server": recibe el cliente de Supabase de
 // quien llama. La UI pasa su cliente con sesión (RLS); el MCP
@@ -87,8 +88,7 @@ ${userDescription?.trim() ? `DESCRIPCIÓN PROPORCIONADA POR EL USUARIO (fuente d
 
 Genera la ficha de esta línea basándote en el contexto de la marca${userDescription?.trim() ? " y la descripción proporcionada" : ""}.`
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "brand_brains.lineas" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
   const message = await client.messages.create({
     model: "claude-sonnet-4-6",

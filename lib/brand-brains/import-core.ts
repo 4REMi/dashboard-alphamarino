@@ -3,8 +3,8 @@
 // verifican sesión, así que no deben quedar expuestas como server actions.
 // Quien las llama ya verificó quién es: la action con sesión
 // (lib/actions/brand-brain-import.ts) o el MCP (lib/mcp/brand-brain-tools.ts).
-import Anthropic from "@anthropic-ai/sdk"
 import type { BrandBrain } from "@/lib/types"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 function apifyToken() {
   const token = process.env.APIFY_API_TOKEN
@@ -67,7 +67,7 @@ function extractCssColors(html: string): string[] {
 async function analyzeWithClaude(content: string, cssColors?: string[]): Promise<Partial<BrandBrain>> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "brand_brains.importar" }, { apiKey })
 
   const colorHint = cssColors?.length
     ? `\nCSS COLOR CANDIDATES (from the site's stylesheets — pick 1-4 that best represent the brand):\n${cssColors.join("  ")}\n`

@@ -5,6 +5,9 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import Anthropic from "@anthropic-ai/sdk"
 import { saveAd } from "@/lib/actions/ad-lab"
 import type { ImageClone, ImageCloneLine, MetaAdResult, BrandBrain, VisualDirection } from "@/lib/types"
+import { anthropicClient, recordApiCall } from "@/lib/api-costs/log"
+import { replicateImageCost } from "@/lib/api-costs/pricing"
+import { estimateImageCostUsd } from "@/lib/actions/ad-nodes/providers/pricing"
 
 const REPLICATE_BASE = "https://api.replicate.com/v1"
 const REPLICATE_MODEL = "google/nano-banana-pro"
@@ -94,6 +97,7 @@ function replicateHeaders() {
 }
 
 async function replicateSubmit(input: Record<string, unknown>): Promise<string> {
+  const started = Date.now()
   const res = await fetch(`${REPLICATE_BASE}/models/${REPLICATE_MODEL}/predictions`, {
     method: "POST",
     headers: replicateHeaders(),
@@ -102,8 +106,11 @@ async function replicateSubmit(input: Record<string, unknown>): Promise<string> 
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error((err as { detail?: string }).detail ?? `Replicate error ${res.status}`)
+    const message = (err as { detail?: string }).detail ?? `Replicate error ${res.status}`
+    recordApiCall({ feature: "clonar_imagen.generar" }, { provider: "replicate", model: REPLICATE_MODEL, ok: false, httpStatus: res.status, error: message, durationMs: Date.now() - started, costUsd: 0 })
+    throw new Error(message)
   }
+  recordApiCall({ feature: "clonar_imagen.generar" }, { provider: "replicate", model: REPLICATE_MODEL, ok: true, httpStatus: res.status, durationMs: Date.now() - started, units: { images: 1 }, costUsd: replicateImageCost(REPLICATE_MODEL) })
   const data = await res.json() as { id: string }
   return data.id
 }
@@ -185,6 +192,7 @@ function apimartUnwrap(data: ApimartTaskResponse): ApimartTaskResponse {
 }
 
 async function apimartSubmit(input: Record<string, unknown>): Promise<string> {
+  const started = Date.now()
   const res = await fetch(`${APIMART_BASE}/images/generations`, {
     method: "POST",
     headers: apimartHeaders(),
@@ -193,8 +201,13 @@ async function apimartSubmit(input: Record<string, unknown>): Promise<string> {
   })
   if (!res.ok) {
     const err = apimartUnwrap(await res.json().catch(() => ({})) as ApimartTaskResponse)
-    throw new Error(apimartErrorMessage(err.error) ?? apimartErrorMessage(err.message) ?? `APIMart error ${res.status}`)
+    const message = apimartErrorMessage(err.error) ?? apimartErrorMessage(err.message) ?? `APIMart error ${res.status}`
+    recordApiCall({ feature: "clonar_imagen.generar" }, { provider: "apimart", model: APIMART_MODEL, ok: false, httpStatus: res.status, error: message, durationMs: Date.now() - started, costUsd: 0 })
+    throw new Error(message)
   }
+  const images = typeof input.n === "number" && input.n > 0 ? input.n : 1
+  const costUsd = estimateImageCostUsd(APIMART_MODEL, String(input.size ?? "1:1")).then((p) => (p == null ? null : p * images))
+  recordApiCall({ feature: "clonar_imagen.generar" }, { provider: "apimart", model: APIMART_MODEL, ok: true, httpStatus: res.status, durationMs: Date.now() - started, units: { images }, costUsd })
   const parsed = await res.json() as ApimartTaskResponse
   const raw = apimartUnwrap(parsed)
   const jobId = raw.task_id ?? raw.id
@@ -297,7 +310,7 @@ async function extractAndAdaptWithClaude(
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
 
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "clonar_imagen.extraer" }, { apiKey })
 
   const usps     = (brain.usps         ?? []).join(", ") || "—"
   const benefits = (brain.key_benefits ?? []).join(", ") || "—"
@@ -890,9 +903,7 @@ export async function generateVisualDirection(
     refUrls.length > 0 ? `Remaining images = destination brand references (product/packaging/UI/etc).` : "",
     extraInstructions?.trim() ? `\nUSER ADJUSTMENT REQUEST\n${extraInstructions.trim()}` : "",
   ].filter(Boolean).join("\n")
-
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "clonar_imagen.direccion" }, { apiKey })
   const message = await client.messages.create({
     model: "claude-opus-4-7",
     max_tokens: 4096,
@@ -929,7 +940,7 @@ export async function checkAnguloCompatibility(
     .single()
   if (!brain) throw new Error("Brand Brain no encontrado")
 
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "clonar_imagen.compatibilidad" }, { apiKey })
   const usps     = ((brain.usps as string[] | null)         ?? []).join(", ") || "—"
   const benefits = ((brain.key_benefits as string[] | null) ?? []).join(", ") || "—"
   const pains    = ((brain.pain_points as string[] | null)  ?? []).join(", ") || "—"
@@ -1780,7 +1791,7 @@ Responde ÚNICAMENTE con JSON válido (sin markdown):
     images.forEach((img, i) => { content.push({ type: "text", text: `SLIDE ${i + 1}` }); content.push(img) })
     content.push({ type: "text", text: prompt })
 
-    const client = new Anthropic({ apiKey })
+    const client = anthropicClient({ feature: "carrusel.clonar" }, { apiKey })
     const msg = await client.messages.create({ model: "claude-opus-4-7", max_tokens: 8192, messages: [{ role: "user", content }] })
     const text = msg.content.filter((x) => x.type === "text").map((x) => (x as { text: string }).text).join("").trim()
     if (msg.stop_reason === "max_tokens") throw new Error("La respuesta de la IA se cortó (carrusel muy largo). Intenta con menos slides.")

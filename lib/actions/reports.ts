@@ -13,6 +13,7 @@ import { formatCycleRange } from "@/lib/utils"
 import { EMPTY_SECTIONS } from "@/lib/reports/types"
 import type { ReportData, ReportSections, ReportRow, ReportChannel, ReportCreative, ReportCampaign, ReportKpi, PaidMediaReport } from "@/lib/reports/types"
 import { fetchReportInsights, fetchRangeReach } from "@/lib/meta/report-insights"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Reportes de Paid Media bajo demanda (cualquier rango). Los números salen
 // del dashboard y se guardan como snapshot; la narrativa es un borrador de
@@ -366,8 +367,7 @@ function neutral(d: ReportRow["delta"]): ReportRow["delta"] {
 async function draftSections(data: ReportData, notes: string, projectCtx = ""): Promise<ReportSections> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "reportes.generar" }, { apiKey })
 
   const system = `Eres el estratega de paid media de Alpha Marino y escribes el reporte para el cliente, en español, con tono claro y directo (sin jerga de agencia, sin disculpas, sin relleno).
 

@@ -2,6 +2,7 @@
 
 import { requireSessionOrTrusted } from "@/lib/auth/guards"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { trackedFetch } from "@/lib/api-costs/log"
 
 const REPLICATE_BASE  = "https://api.replicate.com/v1"
 const REPLICATE_MODEL = "google/nano-banana-pro"
@@ -30,7 +31,7 @@ export async function submitResizePrediction(imageUrl: string, ratio: string): P
   })
 
   for (let attempt = 0; attempt < 6; attempt++) {
-    const res = await fetch(`${REPLICATE_BASE}/models/${REPLICATE_MODEL}/predictions`, {
+    const res = await trackedFetch({ feature: "imagenes.redimensionar" })(`${REPLICATE_BASE}/models/${REPLICATE_MODEL}/predictions`, {
       method: "POST", headers: replicateHeaders(), body, cache: "no-store",
     })
 

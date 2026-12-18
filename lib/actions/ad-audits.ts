@@ -15,6 +15,7 @@ import { parseAiJson } from "@/lib/utils/ai-json"
 import { getAuditBrand, inferAuditBrandCore, promoteAuditBrandCore } from "@/lib/ad-audit/brand"
 import { can } from "@/lib/permissions"
 import type { Profile } from "@/lib/types"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -155,8 +156,7 @@ export async function generateCampaignHypotheses(campaignId: string): Promise<{ 
   }))
   if (sets.length === 0) throw new Error("Hace falta al menos un conjunto con 2 o más anuncios para comparar")
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "auditorias.anuncio" }, { apiKey: process.env.ANTHROPIC_API_KEY })
   const msg = await client.messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 2500,

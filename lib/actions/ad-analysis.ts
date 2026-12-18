@@ -8,6 +8,7 @@ import { describeVideo, type VideoDescription } from "@/lib/ai/video-understandi
 import { parseAiJson } from "@/lib/utils/ai-json"
 import { CONCEPT_NAME_RULE } from "@/lib/ai/concept-naming"
 import { PARTS_JSON_SHAPE, PARTS_PROMPT, normalizeParts, type CreativeParts } from "@/lib/ad-audit/parts"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Análisis de concepto de un anuncio de la librería (Ad Lab). Sin Brand
 // Brain: el contexto de la marca se INFIERE de lo que hay — nombre de la
@@ -143,8 +144,7 @@ export async function analyzeLibraryAd(ad: LibraryAdInput): Promise<LibraryAdAna
   ])
   const dias = ad.startDate ? Math.max(1, Math.round((Date.now() / 1000 - ad.startDate) / 86400)) : null
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "anuncios.analizar" }, { apiKey: process.env.ANTHROPIC_API_KEY })
   const msg = await client.messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 3600,

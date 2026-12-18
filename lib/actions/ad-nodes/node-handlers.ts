@@ -1,5 +1,6 @@
 import type { AdNodeConfig, AdNodeRunOutput } from "@/lib/types"
 import { callApimartChat } from "./providers/apimart"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Synchronous node handlers — Text, LLM, and Image/Video Analysis all
 // resolve in one await, same as generateCreativeConcepts's single-call
@@ -115,9 +116,7 @@ export async function runLLMNode(config: AdNodeConfig, upstream: AdNodeRunOutput
   const content = imageBlocks.length > 0
     ? [...imageBlocks, { type: "text" as const, text: userPrompt.trim() || "Describe esta imagen con el mayor detalle posible." }]
     : userPrompt
-
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "ad_nodes.llm" }, { apiKey })
   const message = await client.messages.create({
     model,
     max_tokens: 2048,
@@ -136,9 +135,7 @@ export async function runAnalysisNode(config: AdNodeConfig, upstream: AdNodeRunO
   if (imageUrls.length === 0) throw new Error("Este nodo de análisis necesita una imagen de un nodo Image conectado")
 
   const imageBlock = await downloadImageAsBase64(imageUrls[0])
-
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "ad_nodes.analisis" }, { apiKey })
   const message = await client.messages.create({
     model: "claude-opus-4-7",
     max_tokens: 1024,

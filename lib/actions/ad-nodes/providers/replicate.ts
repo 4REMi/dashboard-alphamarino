@@ -1,4 +1,5 @@
 import type { GenerationAdapter, GenerationPollResult } from "./types"
+import { trackedFetch } from "@/lib/api-costs/log"
 
 // Generic Replicate adapter, parameterized by model slug — unlike
 // lib/actions/image-clone.ts's replicateSubmit/replicatePoll (hard-coded to
@@ -23,7 +24,7 @@ async function submitWithRetry(model: string, input: Record<string, unknown>): P
   let delay = 12_000
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const res = await fetch(`${REPLICATE_BASE}/models/${model}/predictions`, {
+      const res = await trackedFetch({ feature: "ad_nodes.generar" })(`${REPLICATE_BASE}/models/${model}/predictions`, {
         method: "POST",
         headers: replicateHeaders(),
         body: JSON.stringify({ input }),

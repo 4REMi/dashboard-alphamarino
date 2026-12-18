@@ -8,10 +8,10 @@
 // SIN "use server": usa el cliente admin. Lo llaman las rutas
 // app/api/extension/inbox/* (después de withExtensionAuth) y el cron diario.
 
-import Anthropic from "@anthropic-ai/sdk"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { notify } from "@/lib/notifications/notify"
 import { ExtensionError } from "@/lib/ad-lab/extension"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 export type InboxMode = "auto" | "bitacora" | "tareas"
 const MODES: InboxMode[] = ["auto", "bitacora", "tareas"]
@@ -314,7 +314,7 @@ export async function draftClientNotice(jid: string, taskId: string): Promise<st
     : { data: null }
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const res = await new Anthropic({ apiKey }).messages.create({
+  const res = await anthropicClient({ feature: "whatsapp.aviso" }, { apiKey }).messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 400,
     messages: [{

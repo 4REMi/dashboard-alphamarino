@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-17
+**Actualizado:** 2026-12-18
 
 ## Qué es y para qué sirve
 
@@ -508,6 +508,34 @@ error, duración y por qué conexión (`via`: "API key: <nombre>" u "OAuth:
 - Solo RLS de lectura para admin; se escribe con el cliente admin.
 - No guarda lo que la persona le escribe a su IA, solo las herramientas que la
   IA ejecutó.
+
+**Rediseño y pestaña Costos (2026-12-18).** `/actividad-ia` ahora abre en
+**Costos** (sin parámetro); "Cambios" es `?tab=cambios` y "Llamadas MCP" sigue en
+`?tab=llamadas`. Las tres pestañas tienen tarjetas de resumen arriba; Cambios es
+una línea de tiempo agrupada por día (Hoy/Ayer, hora de CDMX) con buscador.
+- **Qué se registra:** cada llamada a un proveedor externo de IA (Claude, Gemini,
+  Groq, APIMart, Replicate) en la tabla `api_calls` (migración 144): función del
+  dashboard (`feature`, catálogo en `lib/api-costs/features.ts`), modelo, persona
+  (sesión; null = automático), proyecto opcional, tokens/unidades, duración, error
+  y `cost_usd`. Las corridas de agentes autónomos (`agent_runs`) se suman por la
+  vista `api_call_costs`.
+- **Cómo se instrumenta:** `lib/api-costs/log.ts` (sin `"use server"`).
+  `anthropicClient({ feature }, opts)` en lugar de `new Anthropic(...)`, y
+  `trackedFetch({ feature })` en lugar de `fetch` para Gemini/Groq/APIMart/Replicate.
+  Para algo que no pasa por esos dos, `recordApiCall(ctx, entry)`. El insert va en
+  `after()` y nunca rompe la llamada. **Toda llamada nueva a una API de IA debe usar
+  uno de estos tres** y una `feature` del catálogo (agrégala si no existe).
+- **Precios:** `lib/api-costs/pricing.ts` (`RATES`, por prefijo de modelo; con
+  contexto largo, caché y cambios de precio con fecha). Claude es tarifa oficial;
+  Gemini, Groq y APIMart están marcadas "Por confirmar". Replicate no tiene tarifa
+  aún: esas llamadas se guardan con `cost_usd` null y la UI las cuenta como "sin
+  tarifa" (no suman). Las llamadas fallidas cuestan 0.
+- **UI Costos:** periodo (este mes, 7/30/90 días, mes pasado), gasto vs. el mismo
+  tramo del periodo anterior, proyección al cierre del mes, gráfica diaria apilada
+  por proveedor (con vista de tabla), rankings por función, modelo y persona (clic =
+  filtrar), tabla paginada de 50 y **Exportar CSV** (`app/api/admin/api-costs`,
+  solo admin, tope 20,000). Consultas en `lib/ai-activity/costs.ts`.
+- Solo RLS de lectura para admin; se escribe con el cliente admin.
 
 ## crear_tarea completo — 2026-10-15
 

@@ -7,6 +7,7 @@ import { aaiPost, aaiGet } from "@/lib/actions/ad-clone"
 import { describeVideo, type VideoDescription } from "@/lib/ai/video-understanding"
 import { parseAiJson } from "@/lib/utils/ai-json"
 import { CONCEPT_NAME_RULE } from "@/lib/ai/concept-naming"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Embudo "Subir y clasificar": un video suelto (sin brief) se transcribe,
 // la IA lo "ve" (Gemini) y Claude lo compara contra los conceptos del
@@ -111,8 +112,7 @@ export async function classifyAsset(projectId: string, assetId: string, lineId: 
   const { data: lines } = project?.brand_brain_id ? await db.from("brand_lines").select("id, name, description").eq("brand_brain_id", project.brand_brain_id) : { data: [] }
   if (!transcript && !video) throw new Error(asset.file_type === "image" ? "No se pudo analizar la imagen. Inténtalo de nuevo." : "No se pudo transcribir ni analizar el video. Revisa que tenga audio o inténtalo de nuevo.")
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "creativos.clasificar" }, { apiKey: process.env.ANTHROPIC_API_KEY })
   const msg = await client.messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 4096,

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import Anthropic from "@anthropic-ai/sdk"
-
-const client = new Anthropic()
+import { anthropicClient } from "@/lib/api-costs/log"
 
 const SUGGEST_TASK_TOOL: Anthropic.Tool = {
   name: "suggest_task",
@@ -92,7 +91,7 @@ export async function POST(req: NextRequest) {
       { role: "user", content: userMessage },
     ]
 
-    const response = await client.messages.create({
+    const response = await anthropicClient({ feature: "tareas.sugerir" }).messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 1024,
       system: systemPrompt,

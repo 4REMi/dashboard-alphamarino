@@ -13,13 +13,13 @@
 // Viven en audit_brand_brains / audit_brand_lines (migración 126) y solo
 // llegan a /brand-brains si alguien los "lleva" (promoteAuditBrand).
 
-import Anthropic from "@anthropic-ai/sdk"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { draftFromWebsite } from "@/lib/brand-brains/import-core"
 import { insertBrandLine } from "@/lib/brand-brains/lines-core"
 import { parseAiJson } from "@/lib/utils/ai-json"
 import { getAccountCampaignViews } from "@/lib/ad-audit/queries"
 import type { BrandBrain, BrandBrainColor } from "@/lib/types"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 export interface AuditBrandBrain {
   account_id: string
@@ -170,7 +170,7 @@ export async function inferAuditBrandCore(accountId: string, profileId: string):
     }
   })
 
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "auditorias.marca" }, { apiKey: process.env.ANTHROPIC_API_KEY })
   const msg = await client.messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 3500,

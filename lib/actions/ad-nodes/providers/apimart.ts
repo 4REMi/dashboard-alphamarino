@@ -1,4 +1,5 @@
 import type { GenerationAdapter, GenerationPollResult } from "./types"
+import { trackedFetch } from "@/lib/api-costs/log"
 
 // APIMart (https://api.apimart.ai) — a unified async-task API over many
 // image/video models (Seedance, Sora2, Veo3, GPT-Image, etc.). Submit gets a
@@ -89,7 +90,7 @@ export async function callApimartChat(model: string, prompt: string, systemPromp
     ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
     { role: "user", content: userContent },
   ]
-  const res = await fetch(`${APIMART_BASE}/chat/completions`, {
+  const res = await trackedFetch({ feature: "ad_nodes.llm" })(`${APIMART_BASE}/chat/completions`, {
     method: "POST",
     headers: apimartHeaders(),
     // stream:false is required — without it this endpoint defaults to a
@@ -113,7 +114,7 @@ export function apimartAdapter(kind: "image" | "video", model: string): Generati
 
   return {
     async submit(input) {
-      const res = await fetch(`${APIMART_BASE}/${submitPath}`, {
+      const res = await trackedFetch({ feature: "ad_nodes.generar" })(`${APIMART_BASE}/${submitPath}`, {
         method: "POST",
         headers: apimartHeaders(),
         body: JSON.stringify({ model, ...input }),

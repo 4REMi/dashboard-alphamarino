@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { sendMessage, getTelegramFileBase64, type TelegramImageMediaType } from "@/lib/telegram-bot/telegram"
 import { findByName } from "@/lib/telegram-bot/match"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // ============================================================
 // Monto → letras (pesos MXN), determinístico — nunca se le pide a la IA
@@ -93,7 +94,7 @@ async function classifyRecibo(
 ): Promise<ReciboExtraido> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = new Anthropic({ apiKey })
+  const client = anthropicClient({ feature: "telegram.recibos" }, { apiKey })
 
   const content: Anthropic.ContentBlockParam[] = []
   if (image) {

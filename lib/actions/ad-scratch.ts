@@ -3,6 +3,7 @@
 import { WRITING_RULES } from "@/lib/ai/writing-tics"
 import { createClient } from "@/lib/supabase/server"
 import type { BrandBrain, ScratchAdIdea } from "@/lib/types"
+import { anthropicClient, trackedFetch } from "@/lib/api-costs/log"
 
 // Ad Lab — crear estáticos DESDE CERO (sin anuncio de referencia).
 //
@@ -102,9 +103,7 @@ CRÍTICO — VALIDEZ DEL JSON: si necesitas citar una frase o palabra dentro de 
   const userPrompt = `${brandBlock}${conceptBlock}${prevBlock}
 
 Genera 5 ideas de creativo estático nuevas y distintas entre sí (varía el ángulo visual y de copy entre ellas, no propongas 5 variaciones del mismo layout).`
-
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "adlab.desde_cero" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
   const message = await client.messages.create({
     model: "claude-sonnet-4-6",
@@ -327,7 +326,7 @@ async function generateScratchImage(
   if (!token) throw new Error("REPLICATE_KEY no configurado")
 
   async function submitOne(): Promise<string> {
-    const res = await fetch(`https://api.replicate.com/v1/models/${REPLICATE_MODEL}/predictions`, {
+    const res = await trackedFetch({ feature: "adlab.desde_cero.imagen" })(`https://api.replicate.com/v1/models/${REPLICATE_MODEL}/predictions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({

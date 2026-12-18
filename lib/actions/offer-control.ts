@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { parseAiJson } from "@/lib/utils/ai-json"
 import type { DeliverableCadence, ServiceDeliverable } from "@/lib/types"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // Revisión de control de las ofertas: la IA propone, por línea de
 // entregable, un texto de control corto y verificable + cadencia + cantidad.
@@ -83,8 +84,7 @@ export async function suggestControlForOffer(offerId: string, opts: { onlyMissin
   if (toAsk.length) {
     const apiKey = process.env.ANTHROPIC_API_KEY
     if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-    const Anthropic = (await import("@anthropic-ai/sdk")).default
-    const client = new Anthropic({ apiKey })
+    const client = anthropicClient({ feature: "ofertas.control" }, { apiKey })
     const msg = await client.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 4096,

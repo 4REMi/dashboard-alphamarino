@@ -5,9 +5,9 @@
 // SIN "use server": usa el cliente admin y la API de Claude. Lo llaman las
 // rutas app/api/extension/inbox/* después de withExtensionAuth.
 
-import Anthropic from "@anthropic-ai/sdk"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { CHAT_KINDS, LEAD_LABEL, effectiveStage, type ChatKind, type SalesStage } from "@/lib/inbox/chats"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // ── Sugerir el tipo de un chat nuevo ──────────────────────────────
 
@@ -80,7 +80,7 @@ export async function suggestKind(input: { name: string; isGroup: boolean; messa
 async function classifyWithAi(name: string, isGroup: boolean, lines: string[]): Promise<KindSuggestion> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) return { kind: null, reason: "" }
-  const res = await new Anthropic({ apiKey }).messages.create({
+  const res = await anthropicClient({ feature: "whatsapp.clasificar" }, { apiKey }).messages.create({
     model: process.env.WA_CLASSIFY_MODEL || "claude-haiku-5-5",
     max_tokens: 300,
     tools: [{

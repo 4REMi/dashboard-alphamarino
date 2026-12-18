@@ -19,6 +19,7 @@ import type {
 import { adaptWithClaude, aaiPost, aaiGet, writeScriptFromConcept } from "@/lib/actions/ad-clone"
 import type { ScriptStructureKey } from "@/lib/constants/creatives"
 import { formatCycleRange } from "@/lib/utils"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 // ── helpers ──────────────────────────────────────────────────
 
@@ -899,8 +900,7 @@ El brief debe enfocarse en este producto/servicio específico.`
 
     const c = brief.concept as Record<string, unknown>
 
-    const Anthropic = (await import("@anthropic-ai/sdk")).default
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+    const client = anthropicClient({ feature: "creativos.brief" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
     const usps = (brain.usps ?? []).join(", ") || "—"
     const benefits = (brain.key_benefits ?? []).join(", ") || "—"
@@ -1316,8 +1316,7 @@ ${prevConcepts.length === 0 ? "Sin historial — cliente nuevo." : prevConcepts.
 
 Genera 5 conceptos creativos nuevos. ${brandBlock ? "Usa el Brand Brain como fuente principal de contexto sobre la marca, su audiencia, sus dolores y su tono." : ""} Evita repetir combinaciones de ángulo+persona+dolor que ya existen en el historial. Si hay conceptos con status "Archived" y un insight negativo, aprende de ellos para no repetir el mismo error. Si hay conceptos "Winner" o "Evergreen", úsalos como referencia de qué tipo de mensaje resuena con este cliente.`
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "creativos.conceptos" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
   const message = await client.messages.create({
     model: "claude-sonnet-4-6",
@@ -1350,8 +1349,7 @@ Genera 5 conceptos creativos nuevos. ${brandBlock ? "Usa el Brand Brain como fue
 // bank accumulates options to compare and reuse.
 
 async function generateCopyText(prompt: string): Promise<{ hook: string; copy: string; cta: string }> {
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "creativos.copy" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
   const message = await client.messages.create({
     model: "claude-sonnet-4-6",
@@ -1559,8 +1557,7 @@ async function draftConceptFromCreative(creative: {
 
   const transcript = creative.video_url ? await transcribeVideo(creative.video_url) : null
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "creativos.concepto_desde_creativo" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
   const systemPrompt = `Eres un estratega de publicidad digital experto en ingeniería inversa de creativos — dado un anuncio real, reconstruyes el concepto/estrategia detrás de él.
 
@@ -1690,8 +1687,7 @@ Sin markdown, sin texto extra. Solo el JSON.`
 
 Genera el concepto creativo basado en esta idea.`
 
-  const Anthropic = (await import("@anthropic-ai/sdk")).default
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  const client = anthropicClient({ feature: "creativos.autollenar" }, { apiKey: process.env.ANTHROPIC_API_KEY })
 
   const message = await client.messages.create({
     model: "claude-sonnet-4-6",
