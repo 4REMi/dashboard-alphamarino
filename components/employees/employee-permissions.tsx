@@ -67,6 +67,16 @@ const PERMISSION_LABELS: { key: keyof UserPermissions; label: string; descriptio
     label: "Agregar clientes",
     description: "Agregar o importar nuevos clientes desde /customers",
   },
+  {
+    key: "mcp_meta_read",
+    label: "MCP · Ver campañas de Meta",
+    description: "Su IA puede leer campañas, métricas, anuncios y segmentación. Employee: solo en sus proyectos. Además el proyecto debe permitir leer (Cuenta publicitaria → Conexión MCP).",
+  },
+  {
+    key: "mcp_meta_write",
+    label: "MCP · Editar campañas de Meta",
+    description: "Su IA puede pausar, cambiar presupuesto y crear o editar anuncios. Requiere \"Ver\" y que el proyecto permita editar.",
+  },
 ]
 
 interface Props {
@@ -84,7 +94,11 @@ export function EmployeePermissions({ employee }: Props) {
     const current = can({ role: employee.role, permissions }, key)
     const next = !current
 
-    const updated = { ...permissions, [key]: next }
+    const updated: UserPermissions = { ...permissions, [key]: next }
+    // Editar Meta por MCP exige Ver: se mueven juntos para que no quede una
+    // combinación que el servidor igual rechazaría.
+    if (key === "mcp_meta_write" && next) updated.mcp_meta_read = true
+    if (key === "mcp_meta_read" && !next) updated.mcp_meta_write = false
     setPermissions(updated)
 
     startTransition(async () => {

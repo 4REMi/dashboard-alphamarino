@@ -57,20 +57,28 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   cuenta de Meta del proyecto. Presupuesto con tope ±50% salvo
   `permitir_cambio_grande`. Copias se crean pausadas. Todo cambio queda en la
   bitácora como "Meta (vía Claude)".
-- **Interruptor por proyecto "La IA puede editar campañas"** (2026-12-18,
-  migración 145, tabla `project_ai_permissions`): las 13 herramientas de Meta que
-  MODIFICAN algo (cambiar estado, presupuesto, renombrar, duplicar, bienvenida,
-  segmentación, programación, crear campaña/conjunto/anuncio, editar anuncio,
-  crear anuncio desde otro, promocionar publicación) llaman a `requireMetaWrite`
-  después de resolver el proyecto y antes de la vista previa. **Admin siempre
-  pasa**; un subadmin solo si el proyecto lo tiene encendido. Apagado por defecto
-  (sin fila = apagado); si la tabla no existe o falla la lectura, cuenta como
-  apagado. Las herramientas que solo leen no cambian. Se ve y se mueve en el
-  proyecto → tarjeta "Cuenta publicitaria" (solo paid media con cuenta
-  conectada): subadmin lo ve con candado, solo admin lo cambia
-  (`setProjectMetaWrite` en `lib/actions/ai-permissions.ts`, `requireRole(["admin"])`
-  y RLS de escritura solo `is_admin()`). Va en tabla aparte de
-  `project_integrations` porque esa la puede editar un subadmin.
+- **Permisos de Meta por MCP: dos llaves** (2026-12-18; migraciones 145-146,
+  `requireMetaUser` + `requireMetaAccess` en `lib/mcp/meta-tools.ts`). Para que
+  la IA de alguien lea o edite Meta en un proyecto se necesitan:
+  1. **Permiso de la persona** en `profiles.permissions` (su perfil → Permisos,
+     solo admin lo cambia): `mcp_meta_read` ("MCP · Ver campañas de Meta") y
+     `mcp_meta_write` ("MCP · Editar campañas de Meta", exige también ver).
+     Subadmin trae los dos por defecto; employee ninguno.
+  2. **Permiso del proyecto** en `project_ai_permissions` (proyecto → Cuenta
+     publicitaria → **Conexión MCP · Meta Ads**, solo admin): "Leer campañas"
+     (`meta_read`, encendido por defecto) y "Editar campañas" (`meta_write`,
+     apagado por defecto; sin leer no hay editar). Sin fila = leer sí, editar no.
+  3. **Employee: solo en proyectos donde es miembro** (`project_members`).
+     Subadmin, en todos. **Admin siempre pasa** todo.
+  Toda herramienta de Meta llama primero a `requireMetaUser` (permiso personal
+  de ver); las que tocan un proyecto llaman `requireMetaAccess(..., "read" |
+  "write")` después de resolverlo y antes de la vista previa. Si falla la
+  lectura del proyecto, editar cuenta como apagado. La sección del proyecto
+  muestra además el desglose "Quién puede qué" con el motivo de cada persona
+  (`getProjectAiPermissions` en `lib/actions/ai-permissions.ts` replica la
+  regla). Va en tabla aparte de `project_integrations` porque esa la puede
+  editar un subadmin. `requireEditor` sigue existiendo para herramientas que
+  no son de Meta (manual-tools, project-tools).
 - **Crear en Meta** (`lib/mcp/meta-create-tools.ts`): `meta_activos_cuenta`
   (páginas+Instagram, pixeles, formularios), `creativos_listos` (assets del
   Creative Tracker con asset_id), `meta_crear_campana` (CBO/ABO, categoría

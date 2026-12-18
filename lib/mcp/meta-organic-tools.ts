@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/server"
-import { client, get, post, own, log, text, token, requireEditor, requireMetaWrite, confirmHint, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
+import { client, get, post, own, log, text, token, requireMetaUser, requireMetaAccess, confirmHint, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
 
 // Publicaciones orgánicas (el "grid") de la página de Facebook y del
 // Instagram del cliente: leerlas con sus métricas para decidir cuál
@@ -40,7 +40,7 @@ export function registerMetaOrganicTools(server: McpServer) {
     "meta_publicaciones",
     {
       title: "Meta: publicaciones orgánicas (grid)",
-      description: "Lista las publicaciones recientes del Instagram o de la página de Facebook del cliente (el grid), con sus métricas: Instagram → likes, comentarios, alcance, guardados, compartidos y reproducciones; Facebook → reacciones, comentarios y compartidos. Sirve para decidir cuál tiene potencial para promocionar (luego meta_promocionar_publicacion con su publicacion_id). Con imagenes: true adjunta las miniaturas de las primeras 6 para verlas. page_id / instagram_id salen de meta_activos_cuenta. Solo admin/subadmin.",
+      description: "Lista las publicaciones recientes del Instagram o de la página de Facebook del cliente (el grid), con sus métricas: Instagram → likes, comentarios, alcance, guardados, compartidos y reproducciones; Facebook → reacciones, comentarios y compartidos. Sirve para decidir cuál tiene potencial para promocionar (luego meta_promocionar_publicacion con su publicacion_id). Con imagenes: true adjunta las miniaturas de las primeras 6 para verlas. page_id / instagram_id salen de meta_activos_cuenta. Requiere permiso de Meta por MCP (persona y proyecto).",
       inputSchema: z.object({
         proyecto: z.string(),
         red: z.enum(["instagram", "facebook"]),
@@ -50,8 +50,9 @@ export function registerMetaOrganicTools(server: McpServer) {
       }),
     },
     async (a, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(a.proyecto)
+      await requireMetaAccess(profileId, c, "read")
       const pages = await accountPages(c.account)
       const candidates = a.red === "instagram" ? pages.filter((p) => p.instagram_business_account) : pages
       const page = a.page_id ? candidates.find((p) => p.id === a.page_id) : candidates.length === 1 ? candidates[0] : null
@@ -126,9 +127,9 @@ export function registerMetaOrganicTools(server: McpServer) {
       }),
     },
     async (a, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(a.proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const set = await own(c, a.conjunto_id)
       if (set.kind !== "conjunto") throw new Error("conjunto_id no es un conjunto.")
       const pages = await accountPages(c.account)

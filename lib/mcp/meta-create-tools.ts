@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { client, get, post, own, log, text, requireEditor, requireMetaWrite, confirmHint, applyPlacements, describePlacements, PLACEMENT_KEYS, cleanStoryForCopy, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
+import { client, get, post, own, log, text, requireMetaUser, requireMetaAccess, confirmHint, applyPlacements, describePlacements, PLACEMENT_KEYS, cleanStoryForCopy, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
 
 // Crear desde cero en Meta: campaña → conjunto → anuncio (con un creativo
 // del Creative Tracker). Mismas reglas que meta-tools.ts: solo admin/
@@ -107,8 +107,9 @@ export function registerMetaCreateTools(server: McpServer) {
       inputSchema: z.object({ proyecto: z.string(), ad_ids: z.array(z.string()).min(1).max(10) }),
     },
     async ({ proyecto, ad_ids }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
+      await requireMetaAccess(profileId, c, "read")
       const out: string[] = []
       for (const id of ad_ids) {
         const o = await own(c, id)
@@ -134,9 +135,9 @@ export function registerMetaCreateTools(server: McpServer) {
       }),
     },
     async ({ proyecto, ad_id, saludo, preguntas, confirmar }, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const o = await own(c, ad_id)
       if (o.kind !== "anuncio") throw new Error("ad_id no es un anuncio.")
       if (saludo == null && !preguntas) throw new Error("Indica saludo y/o preguntas.")
@@ -163,8 +164,9 @@ export function registerMetaCreateTools(server: McpServer) {
       inputSchema: z.object({ proyecto: z.string(), adset_ids: z.array(z.string()).min(1).max(20) }),
     },
     async ({ proyecto, adset_ids }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
+      await requireMetaAccess(profileId, c, "read")
       const out: string[] = []
       for (const id of adset_ids) {
         const o = await own(c, id)
@@ -202,9 +204,9 @@ export function registerMetaCreateTools(server: McpServer) {
       }),
     },
     async (a, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(a.proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const o = await own(c, a.adset_id)
       if (o.kind !== "conjunto") throw new Error("adset_id no es un conjunto.")
       const { targeting } = await get<{ targeting: Record<string, any> }>(o.id, { fields: "targeting" })
@@ -270,7 +272,7 @@ export function registerMetaCreateTools(server: McpServer) {
       inputSchema: z.object({ q: z.string().min(2), tipo: z.enum(["ciudad", "estado", "codigo_postal", "pais"]).default("ciudad"), pais: z.string().length(2).optional().describe("Filtrar por país, ej. US, MX") }),
     },
     async ({ q, tipo, pais }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      await requireMetaUser(ctx)
       const lt = { ciudad: "city", estado: "region", codigo_postal: "zip", pais: "country" }[tipo]
       const r = await get<{ data: { key: string; name: string; type: string; region?: string; country_code?: string; country_name?: string }[] }>("search", { type: "adgeolocation", location_types: JSON.stringify([lt]), q, limit: "10" })
       const rows = r.data.filter((x) => !pais || x.country_code === pais.toUpperCase())
@@ -283,12 +285,13 @@ export function registerMetaCreateTools(server: McpServer) {
     "meta_activos_cuenta",
     {
       title: "Meta: páginas, Instagram, pixeles y formularios",
-      description: "Lista lo que se necesita para crear anuncios en la cuenta del proyecto: páginas de Facebook (con su cuenta de Instagram), pixeles y formularios instantáneos. Úsalo antes de meta_crear_conjunto / meta_crear_anuncio. Solo admin/subadmin.",
+      description: "Lista lo que se necesita para crear anuncios en la cuenta del proyecto: páginas de Facebook (con su cuenta de Instagram), pixeles y formularios instantáneos. Úsalo antes de meta_crear_conjunto / meta_crear_anuncio. Requiere permiso de Meta por MCP (persona y proyecto).",
       inputSchema: z.object({ proyecto: z.string() }),
     },
     async ({ proyecto }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
+      await requireMetaAccess(profileId, c, "read")
       const [pages, pixels] = await Promise.all([
         get<{ data: { id: string; name: string; instagram_business_account?: { id: string; username?: string } }[] }>(`act_${c.account}/promote_pages`, { fields: "id,name,instagram_business_account{id,username}", limit: "50" }).catch(() => ({ data: [] })),
         get<{ data: { id: string; name: string }[] }>(`act_${c.account}/adspixels`, { fields: "id,name", limit: "50" }).catch(() => ({ data: [] })),
@@ -313,8 +316,9 @@ export function registerMetaCreateTools(server: McpServer) {
       inputSchema: z.object({ proyecto: z.string(), concepto: z.string().optional() }),
     },
     async ({ proyecto, concepto }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
+      await requireMetaAccess(profileId, c, "read")
       const { data } = await db().from("creative_assets")
         .select("id, file_type, format, client_status, revises_asset_id, created_at, concept:creative_concepts(name), links:creative_asset_meta_ads(meta_ad_id)")
         .eq("project_id", c.projectId).order("created_at", { ascending: false }).limit(200)
@@ -346,9 +350,9 @@ export function registerMetaCreateTools(server: McpServer) {
       }),
     },
     async ({ proyecto, nombre, objetivo, presupuesto_diario, categoria_especial, confirmar }, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const cat = { ninguna: [], vivienda: ["HOUSING"], empleo: ["EMPLOYMENT"], credito: ["CREDIT"] }[categoria_especial]
       const desc = `Campaña "${nombre}" · objetivo ${objetivo} · ${presupuesto_diario ? `CBO ${presupuesto_diario} ${c.currency}/día` : "ABO (presupuesto en conjuntos)"}${cat.length ? ` · categoría especial ${categoria_especial}` : ""} · PAUSADA`
       if (!confirmar) return text(`Crearía en ${c.name}:\n- ${desc}${confirmHint}`)
@@ -385,9 +389,9 @@ export function registerMetaCreateTools(server: McpServer) {
       }),
     },
     async (a, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(a.proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const camp = await own(c, a.campana_id)
       if (camp.kind !== "campaña") throw new Error("campana_id no es una campaña.")
       const { objective } = await get<{ objective: string }>(camp.id, { fields: "objective" })
@@ -467,9 +471,9 @@ export function registerMetaCreateTools(server: McpServer) {
       }),
     },
     async (a, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(a.proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const set = await own(c, a.conjunto_id)
       if (set.kind !== "conjunto") throw new Error("conjunto_id no es un conjunto.")
       const { data: asset } = await db().from("creative_assets").select("id, project_id, file_type, file_path, thumbnail_path, asset_url, concept:creative_concepts(name)").eq("id", a.asset_id).single()

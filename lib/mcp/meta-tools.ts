@@ -2,13 +2,15 @@ import { resolveProject } from "@/lib/mcp/resolve-project"
 import { z } from "zod"
 import type { McpServer, AuthInfo } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { can } from "@/lib/permissions"
+import type { Profile } from "@/lib/types"
 
 // Herramientas MCP para operar Meta Ads de un cliente desde Claude:
 // leer el estado (en vivo de la Meta API) y pausar/activar, cambiar
 // presupuesto, renombrar y duplicar.
 //
 // Reglas (ver docs/agent-guides/mcp-server.md):
-// - Solo admin/subadmin.
+// - Requiere permiso de Meta por MCP (persona y proyecto).
 // - Toda escritura es en DOS pasos: sin `confirmar: true` solo describe lo
 //   que haría (con valores actuales → nuevos). Con `confirmar: true` ejecuta.
 // - Cada objeto se verifica contra la cuenta de Meta del proyecto: nunca se
@@ -35,18 +37,47 @@ export async function requireEditor(ctx: ToolCtx): Promise<string> {
   return profileId
 }
 
-// Interruptor por proyecto (migración 145, lo mueve solo admin en el proyecto →
-// Cuenta publicitaria). Toda herramienta que MODIFICA Meta lo revisa después de
-// resolver el proyecto, antes incluso de la vista previa. Admin siempre pasa.
-// Si la tabla no existe o falla la lectura, cuenta como apagado (falla cerrado).
-export async function requireMetaWrite(profileId: string, c: { projectId: string; name: string }) {
-  const [{ data: me }, { data: perm }] = await Promise.all([
-    db().from("profiles").select("role").eq("id", profileId).single(),
-    db().from("project_ai_permissions").select("meta_write").eq("project_id", c.projectId).maybeSingle(),
+// Permisos de Meta por MCP (dos llaves):
+// - Persona: mcp_meta_read / mcp_meta_write en profiles.permissions (lo cambia
+//   solo admin en /employees/[id]; subadmin trae los dos por defecto, employee
+//   ninguno). Editar exige también ver.
+// - Proyecto: project_ai_permissions.meta_read / meta_write (migraciones
+//   145-146; lo cambia solo admin en el proyecto → Cuenta publicitaria →
+//   Conexión MCP). Sin fila: leer encendido, editar apagado.
+// - Employee: solo en proyectos donde es miembro. Admin siempre pasa.
+// Si falla la lectura del proyecto, editar cuenta como apagado (falla cerrado).
+type MetaMode = "read" | "write"
+
+async function metaProfile(profileId: string) {
+  const { data } = await db().from("profiles").select("role, permissions").eq("id", profileId).single()
+  return data as Pick<Profile, "role" | "permissions"> | null
+}
+
+/** Primera revisión de toda herramienta de Meta: ¿esta persona puede usar Meta por MCP? */
+export async function requireMetaUser(ctx: ToolCtx): Promise<string> {
+  const profileId = ctx.http?.authInfo?.extra?.profileId
+  if (typeof profileId !== "string") throw new Error("No se pudo identificar quién está llamando esta herramienta")
+  const me = await metaProfile(profileId)
+  if (!can(me, "mcp_meta_read")) throw new Error("Tu usuario no tiene permiso para ver campañas de Meta desde el MCP. Lo da un admin en tu perfil → Permisos.")
+  return profileId
+}
+
+/** Segunda revisión, ya con el proyecto resuelto: ¿puede leer/editar Meta en ESTE proyecto? */
+export async function requireMetaAccess(profileId: string, c: { projectId: string; name: string }, mode: MetaMode) {
+  const [me, { data: perm }, { data: member }] = await Promise.all([
+    metaProfile(profileId),
+    db().from("project_ai_permissions").select("meta_read, meta_write").eq("project_id", c.projectId).maybeSingle(),
+    db().from("project_members").select("profile_id").eq("project_id", c.projectId).eq("profile_id", profileId).maybeSingle(),
   ])
   if (me?.role === "admin") return
-  if (!perm?.meta_write) {
-    throw new Error(`La IA no tiene permiso para modificar las campañas de ${c.name}: en este proyecto solo puede leer. Un admin lo enciende en el proyecto → Cuenta publicitaria → "La IA puede editar campañas".`)
+  if (!can(me, "mcp_meta_read")) throw new Error("Tu usuario no tiene permiso para ver campañas de Meta desde el MCP.")
+  if (me?.role !== "subadmin" && !member) throw new Error(`No eres miembro de ${c.name}: tu IA solo puede operar Meta en tus proyectos.`)
+  const projRead = perm ? perm.meta_read !== false : true
+  const projWrite = projRead && perm?.meta_write === true
+  if (!projRead) throw new Error(`En ${c.name} la conexión MCP no puede leer las campañas de Meta. Un admin lo enciende en el proyecto → Cuenta publicitaria → Conexión MCP.`)
+  if (mode === "write") {
+    if (!can(me, "mcp_meta_write")) throw new Error("Tu usuario solo puede ver campañas de Meta desde el MCP, no modificarlas. Lo da un admin en tu perfil → Permisos.")
+    if (!projWrite) throw new Error(`En ${c.name} la conexión MCP solo puede leer las campañas: no puede modificarlas. Un admin lo enciende en el proyecto → Cuenta publicitaria → Conexión MCP.`)
   }
 }
 
@@ -182,7 +213,7 @@ export function registerMetaTools(server: McpServer) {
     "meta_estado_cliente",
     {
       title: "Meta: estado del cliente",
-      description: "Lee EN VIVO la cuenta de Meta de un proyecto: campañas → conjuntos → anuncios con id, estado, presupuesto (y dónde vive: campaña=CBO o conjunto=ABO), gasto, resultados, costo por resultado, impresiones, CPM, CTR (todos: todos los clics, el de Ads Manager por defecto) y CTR enlace (solo clics al destino), clics al sitio, más el embudo (vistas de página → ver contenido → carrito → pago → compras) por campaña y conjunto; con detalle: true también por anuncio, con frecuencia. Periodo: ciclo activo (por defecto), ciclo_anterior, o desde/hasta; en periodos pasados lista solo lo que gastó en ese rango aunque hoy esté pausado. Úsalo antes de cualquier cambio para obtener los ids. Solo admin/subadmin.",
+      description: "Lee EN VIVO la cuenta de Meta de un proyecto: campañas → conjuntos → anuncios con id, estado, presupuesto (y dónde vive: campaña=CBO o conjunto=ABO), gasto, resultados, costo por resultado, impresiones, CPM, CTR (todos: todos los clics, el de Ads Manager por defecto) y CTR enlace (solo clics al destino), clics al sitio, más el embudo (vistas de página → ver contenido → carrito → pago → compras) por campaña y conjunto; con detalle: true también por anuncio, con frecuencia. Periodo: ciclo activo (por defecto), ciclo_anterior, o desde/hasta; en periodos pasados lista solo lo que gastó en ese rango aunque hoy esté pausado. Úsalo antes de cualquier cambio para obtener los ids. Requiere permiso de Meta por MCP (persona y proyecto).",
       inputSchema: z.object({
         proyecto: z.string(),
         incluir_inactivos: z.boolean().default(false).describe("Incluir lo pausado/archivado"),
@@ -193,8 +224,9 @@ export function registerMetaTools(server: McpServer) {
       }),
     },
     async ({ proyecto, incluir_inactivos: inc, periodo, desde, hasta, detalle }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto, { periodo, desde, hasta })
+      await requireMetaAccess(profileId, c, "read")
       // Periodo pasado: lo que corrió entonces suele estar pausado hoy → se
       // listan todos los objetos y se dejan solo los que gastaron en el rango.
       const past = c.label !== "ciclo activo" && c.label !== "últimos 30 días"
@@ -307,9 +339,9 @@ export function registerMetaTools(server: McpServer) {
       }),
     },
     async ({ proyecto, ids, accion, motivo, confirmar }, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const objs = await Promise.all(ids.map((id) => own(c, id)))
       const target = accion === "pausar" ? "PAUSED" : "ACTIVE"
       const list = objs.map((o) => `- ${o.kind} "${o.name}" [${o.id}]: ${o.status} → ${target}`).join("\n")
@@ -339,9 +371,9 @@ export function registerMetaTools(server: McpServer) {
       }),
     },
     async ({ proyecto, id, nuevo_monto, cambio_porcentaje, motivo, permitir_cambio_grande, confirmar }, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const o = await own(c, id)
       if (o.kind === "anuncio") throw new Error("Los anuncios no tienen presupuesto; cámbialo en su conjunto (ABO) o campaña (CBO).")
       const field = o.daily_budget ? "daily_budget" : o.lifetime_budget ? "lifetime_budget" : null
@@ -372,9 +404,9 @@ export function registerMetaTools(server: McpServer) {
       }),
     },
     async ({ proyecto, cambios, confirmar }, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const objs = await Promise.all(cambios.map(async (x) => ({ o: await own(c, x.id), nombre: x.nombre })))
       const list = objs.map(({ o, nombre }) => `- ${o.kind} "${o.name}" → "${nombre}"`).join("\n")
       if (!confirmar) return text(`Renombraría en ${c.name}:\n${list}${confirmHint}`)
@@ -399,9 +431,9 @@ export function registerMetaTools(server: McpServer) {
       }),
     },
     async ({ proyecto, id, destino_id, nuevo_nombre, confirmar }, ctx: ToolCtx) => {
-      const profileId = await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
-      await requireMetaWrite(profileId, c)
+      await requireMetaAccess(profileId, c, "write")
       const o = await own(c, id)
       const dest = destino_id ? await own(c, destino_id) : null
       if (o.kind === "campaña" && dest) throw new Error("Una campaña se duplica en la misma cuenta; no lleva destino_id.")
@@ -430,8 +462,9 @@ export function registerMetaTools(server: McpServer) {
       inputSchema: z.object({ proyecto: z.string(), ad_ids: z.array(z.string()).min(1).max(5) }),
     },
     async ({ proyecto, ad_ids }, ctx: ToolCtx) => {
-      await requireEditor(ctx)
+      const profileId = await requireMetaUser(ctx)
       const c = await client(proyecto)
+      await requireMetaAccess(profileId, c, "read")
       const out: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = []
       for (const id of ad_ids) {
         const o = await own(c, id)
