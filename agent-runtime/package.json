@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Agentes autónomos: gateway de WhatsApp (Baileys) + runner de agentes. Corre en Railway.",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
