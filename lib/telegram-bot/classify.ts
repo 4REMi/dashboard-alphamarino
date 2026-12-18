@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk"
-import { anthropicClient } from "@/lib/api-costs/log"
+import { anthropicClient, type CallContext } from "@/lib/api-costs/log"
 
 export type TipoMovimiento =
   | "ingreso" | "gasto_proyecto" | "gasto_general" | "dominio"
@@ -141,17 +141,18 @@ Mensaje o nota del usuario — puede describir uno o varios movimientos distinto
 // desglosa y — a diferencia del bot — muestra en una vista previa EDITABLE
 // antes de crear nada de verdad (por eso no hace falta un tipo "otro" para
 // pedir aclaración; el usuario corrige directo en la UI).
-const STANDUP_TOOL: Anthropic.Tool = {
-  name: "registrar_pendientes",
-  description: "Interpreta un texto de stand-up en lenguaje natural y lo desglosa en tareas y/o notas de bitácora para uno o varios proyectos distintos.",
-  input_schema: {
+// Esquema de la respuesta (salida estructurada: Sonnet 5.5 ya no acepta forzar
+// una herramienta). Toda propiedad de objeto lleva additionalProperties: false.
+const STANDUP_SCHEMA = {
     type: "object",
+    additionalProperties: false,
     properties: {
       movimientos: {
         type: "array",
         description: "Un elemento por cada tarea o nota distinta mencionada en el texto.",
         items: {
           type: "object",
+          additionalProperties: false,
           properties: {
             tipo: {
               type: "string",
@@ -170,31 +171,33 @@ const STANDUP_TOOL: Anthropic.Tool = {
           },
           required: ["tipo"],
         },
-        minItems: 1,
       },
     },
     required: ["movimientos"],
-  },
 }
 
 export async function classifyStandup(
   text: string,
   context: { projects: string[] },
   today: string,
+  ctx: CallContext,
 ): Promise<Movimiento[]> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = anthropicClient({ feature: "telegram.standup" }, { apiKey })
+  const client = anthropicClient(ctx, { apiKey })
 
+  // Sonnet 5.5: el pensamiento cuenta dentro de max_tokens, por eso el margen;
+  // effort "low" basta para desglosar texto y mantiene bajo el costo.
   const response = await client.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 4096,
-    tools: [STANDUP_TOOL],
-    tool_choice: { type: "tool", name: "registrar_pendientes" },
+    model: "claude-sonnet-5-5",
+    max_tokens: 16000,
+    output_config: { effort: "low", format: { type: "json_schema", schema: STANDUP_SCHEMA } },
     messages: [
       {
         role: "user",
-        content: `Fecha de hoy: ${today}.
+        content: `Interpreta este texto de stand-up y desglósalo en tareas y/o notas de bitácora (un elemento por cada tarea o nota distinta), para uno o varios proyectos.
+
+Fecha de hoy: ${today}.
 Proyectos activos conocidos: ${context.projects.length ? context.projects.join(", ") : "(ninguno)"}.
 
 Texto de stand-up — puede mezclar pendientes y notas de varios proyectos y personas distintas:
@@ -203,9 +206,15 @@ Texto de stand-up — puede mezclar pendientes y notas de varios proyectos y per
     ],
   })
 
-  const toolUse = response.content.find((b) => b.type === "tool_use")
-  if (!toolUse || toolUse.type !== "tool_use") throw new Error("No se pudo interpretar el texto")
-  const movimientos = (toolUse.input as { movimientos?: Movimiento[] }).movimientos
+  if (response.stop_reason === "max_tokens") throw new Error("El texto es demasiado largo para interpretarlo de una vez; pártelo en dos.")
+  const out = response.content.find((b) => b.type === "text")
+  if (!out || out.type !== "text") throw new Error("No se pudo interpretar el texto")
+  let movimientos: Movimiento[] | undefined
+  try {
+    movimientos = (JSON.parse(out.text) as { movimientos?: Movimiento[] }).movimientos
+  } catch {
+    throw new Error("No se pudo interpretar el texto")
+  }
   if (!movimientos || movimientos.length === 0) throw new Error("No se pudo interpretar el texto")
   return movimientos
 }

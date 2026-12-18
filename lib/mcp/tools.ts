@@ -310,7 +310,7 @@ export function registerMcpTools(server: McpServer) {
       const admin = createAdminClient()
       if (!items?.length) {
         if (!texto?.trim()) throw new Error("Manda el texto a capturar.")
-        const parsed = await interpretStandup(admin, texto)
+        const parsed = await interpretStandup(admin, texto, "mcp", actingProfileId)
         if (!parsed.length) return textResult("No encontré tareas ni notas en ese texto.")
         const { data: projects } = await admin.from("projects").select("id, name")
         const { data: people } = await admin.from("profiles").select("id, full_name")

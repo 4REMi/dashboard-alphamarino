@@ -29,7 +29,7 @@ export async function processStandup(text: string): Promise<StandupItem[]> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("No autenticado")
-  return interpretStandup(supabase, text)
+  return interpretStandup(supabase, text, "dashboard", user.id)
 }
 
 // Datos para abrir Captura rápida desde cualquier página (botón global):

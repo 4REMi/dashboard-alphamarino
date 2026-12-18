@@ -6,13 +6,18 @@ import type { StandupItem } from "@/lib/actions/standup"
 // Interpretación de "Captura rápida" (texto libre → tareas y notas), común
 // al dashboard (processStandup) y al MCP (captura_rapida). Solo interpreta y
 // resuelve proyecto/persona por nombre; no crea nada.
-export async function interpretStandup(db: SupabaseClient, text: string): Promise<StandupItem[]> {
+export async function interpretStandup(
+  db: SupabaseClient,
+  text: string,
+  via: "dashboard" | "mcp",
+  profileId?: string | null,
+): Promise<StandupItem[]> {
   const [{ data: projects }, { data: profiles }] = await Promise.all([
     db.from("projects").select("id, name").eq("status", "Active"),
     db.from("profiles").select("id, full_name"),
   ])
   const today = new Date().toISOString().split("T")[0]
-  const movimientos = await classifyStandup(text, { projects: (projects ?? []).map((p) => p.name) }, today)
+  const movimientos = await classifyStandup(text, { projects: (projects ?? []).map((p) => p.name) }, today, { feature: `captura_rapida.${via}`, profileId })
   const projectList = projects ?? []
   const profileList = (profiles ?? []).map((p) => ({ ...p, name: p.full_name }))
   return movimientos.map((m) => {

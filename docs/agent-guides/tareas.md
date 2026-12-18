@@ -2,7 +2,7 @@
 
 **Ruta:** `/tasks`
 **Para quién:** ambos (admin ve más — ver "Quién puede ver/hacer qué")
-**Actualizado:** 2026-11-26
+**Actualizado:** 2026-12-18
 
 ## Qué es y para qué sirve
 
@@ -54,6 +54,12 @@ navegar a cada proyecto uno por uno.
   la descripción sin abrir "Más detalles". También propone el
   **ping** (si pides que te avisen al terminar, con a quién). Mismo motor para el
   dashboard y el MCP (`lib/standup-core.ts`).
+- **Modelo de Captura rápida** (desde 2026-12-18): Claude Sonnet 5.5 con effort
+  `low` y salida estructurada (`output_config.format` con JSON schema; Sonnet 5.5
+  rechaza forzar una herramienta). Antes era Sonnet 4.6. El costo de cada
+  interpretación se ve en `/actividad-ia` → Costos, separado en "Captura rápida ·
+  Dashboard" y "Captura rápida · MCP" (`captura_rapida.dashboard` / `.mcp`). El
+  paso de confirmar no llama a la IA.
 - **"Más detalles" en Captura rápida**: cada tarjeta de tipo tarea trae, colapsado
   por default, un desplegable con descripción, SOP, checklist, y Ping — los mismos
   campos que ya existen en una tarea normal, pero que la IA de clasificación nunca

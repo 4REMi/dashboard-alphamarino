@@ -51,8 +51,11 @@ export const FEATURES = {
   "ofertas.control":        { label: "Control de oferta", area: "Ofertas" },
   "servicios.sugerir":      { label: "Sugerir oferta de servicio", area: "Servicios" },
   "tareas.sugerir":         { label: "Sugerir tarea", area: "Tareas" },
+  "captura_rapida.dashboard": { label: "Captura rápida", area: "Dashboard" },
+  "captura_rapida.mcp":     { label: "Captura rápida", area: "MCP" },
   "telegram.clasificar":    { label: "Clasificar mensaje", area: "Bot de Telegram" },
-  "telegram.standup":       { label: "Clasificar standup", area: "Bot de Telegram" },
+  // Antes del 2026-12-18 la Captura rápida (dashboard y MCP) se registraba así.
+  "telegram.standup":       { label: "Captura rápida (sin separar)", area: "Captura rápida" },
   "telegram.recibos":       { label: "Leer recibo", area: "Bot de Telegram" },
 } satisfies Record<string, FeatureInfo>
 
