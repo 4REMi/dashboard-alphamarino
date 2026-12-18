@@ -20,6 +20,7 @@ import { getBrandBrains, getBrandLines } from "@/lib/actions/brand-brains"
 import { getMetaImportedCreatives } from "@/lib/actions/meta"
 import { getCreativePerformance } from "@/lib/actions/paid-media-performance"
 import { getProjectIntegrations } from "@/lib/actions/integrations"
+import { getProjectAiPermissions } from "@/lib/actions/ai-permissions"
 import { IntegrationsCard } from "@/components/projects/hub/integrations-card"
 import { WhatsappChatsCard } from "@/components/projects/hub/whatsapp-chats-card"
 import { getProjectWhatsappChats } from "@/lib/actions/whatsapp-chats"
@@ -144,6 +145,8 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
         viewCycle ? getCreativePerformance(id, viewCycle.id).catch(() => []) : Promise.resolve([]),
       ])
     : [[], [], [], [], [], [], []]
+
+  const aiPermissions = isPaidMedia && isAdminOrSubadmin ? await getProjectAiPermissions(id).catch(() => null) : null
 
   const totalIncome        = income.reduce((s, i) => s + Number(i.amount), 0)
   const totalExpenses      = expenses.reduce((s, e) => s + Number(e.amount), 0)
@@ -487,7 +490,7 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
                 <WebContextCard projectId={project.id} context={webContext} canEdit={isAdminOrSubadmin} />
               )}
               <PaidMediaContextCard projectId={project.id} context={paidMediaContext} canEdit={isAdminOrSubadmin} />
-              <IntegrationsCard projectId={project.id} integrations={integrations as ProjectIntegration[]} canEdit={isAdminOrSubadmin} />
+              <IntegrationsCard projectId={project.id} integrations={integrations as ProjectIntegration[]} canEdit={isAdminOrSubadmin} ai={aiPermissions} canToggleAi={isAdmin} />
             </div>
             </div>
           </section>

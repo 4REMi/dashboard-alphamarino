@@ -35,6 +35,21 @@ export async function requireEditor(ctx: ToolCtx): Promise<string> {
   return profileId
 }
 
+// Interruptor por proyecto (migración 145, lo mueve solo admin en el proyecto →
+// Cuenta publicitaria). Toda herramienta que MODIFICA Meta lo revisa después de
+// resolver el proyecto, antes incluso de la vista previa. Admin siempre pasa.
+// Si la tabla no existe o falla la lectura, cuenta como apagado (falla cerrado).
+export async function requireMetaWrite(profileId: string, c: { projectId: string; name: string }) {
+  const [{ data: me }, { data: perm }] = await Promise.all([
+    db().from("profiles").select("role").eq("id", profileId).single(),
+    db().from("project_ai_permissions").select("meta_write").eq("project_id", c.projectId).maybeSingle(),
+  ])
+  if (me?.role === "admin") return
+  if (!perm?.meta_write) {
+    throw new Error(`La IA no tiene permiso para modificar las campañas de ${c.name}: en este proyecto solo puede leer. Un admin lo enciende en el proyecto → Cuenta publicitaria → "La IA puede editar campañas".`)
+  }
+}
+
 interface Client { projectId: string; name: string; account: string; currency: string; since: string; until: string }
 
 type Periodo = { periodo?: "ciclo_activo" | "ciclo_anterior"; desde?: string; hasta?: string }
@@ -294,6 +309,7 @@ export function registerMetaTools(server: McpServer) {
     async ({ proyecto, ids, accion, motivo, confirmar }, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(proyecto)
+      await requireMetaWrite(profileId, c)
       const objs = await Promise.all(ids.map((id) => own(c, id)))
       const target = accion === "pausar" ? "PAUSED" : "ACTIVE"
       const list = objs.map((o) => `- ${o.kind} "${o.name}" [${o.id}]: ${o.status} → ${target}`).join("\n")
@@ -325,6 +341,7 @@ export function registerMetaTools(server: McpServer) {
     async ({ proyecto, id, nuevo_monto, cambio_porcentaje, motivo, permitir_cambio_grande, confirmar }, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, id)
       if (o.kind === "anuncio") throw new Error("Los anuncios no tienen presupuesto; cámbialo en su conjunto (ABO) o campaña (CBO).")
       const field = o.daily_budget ? "daily_budget" : o.lifetime_budget ? "lifetime_budget" : null
@@ -357,6 +374,7 @@ export function registerMetaTools(server: McpServer) {
     async ({ proyecto, cambios, confirmar }, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(proyecto)
+      await requireMetaWrite(profileId, c)
       const objs = await Promise.all(cambios.map(async (x) => ({ o: await own(c, x.id), nombre: x.nombre })))
       const list = objs.map(({ o, nombre }) => `- ${o.kind} "${o.name}" → "${nombre}"`).join("\n")
       if (!confirmar) return text(`Renombraría en ${c.name}:\n${list}${confirmHint}`)
@@ -383,6 +401,7 @@ export function registerMetaTools(server: McpServer) {
     async ({ proyecto, id, destino_id, nuevo_nombre, confirmar }, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, id)
       const dest = destino_id ? await own(c, destino_id) : null
       if (o.kind === "campaña" && dest) throw new Error("Una campaña se duplica en la misma cuenta; no lleva destino_id.")

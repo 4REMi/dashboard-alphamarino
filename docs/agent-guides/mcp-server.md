@@ -57,6 +57,20 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   cuenta de Meta del proyecto. Presupuesto con tope ±50% salvo
   `permitir_cambio_grande`. Copias se crean pausadas. Todo cambio queda en la
   bitácora como "Meta (vía Claude)".
+- **Interruptor por proyecto "La IA puede editar campañas"** (2026-12-18,
+  migración 145, tabla `project_ai_permissions`): las 13 herramientas de Meta que
+  MODIFICAN algo (cambiar estado, presupuesto, renombrar, duplicar, bienvenida,
+  segmentación, programación, crear campaña/conjunto/anuncio, editar anuncio,
+  crear anuncio desde otro, promocionar publicación) llaman a `requireMetaWrite`
+  después de resolver el proyecto y antes de la vista previa. **Admin siempre
+  pasa**; un subadmin solo si el proyecto lo tiene encendido. Apagado por defecto
+  (sin fila = apagado); si la tabla no existe o falla la lectura, cuenta como
+  apagado. Las herramientas que solo leen no cambian. Se ve y se mueve en el
+  proyecto → tarjeta "Cuenta publicitaria" (solo paid media con cuenta
+  conectada): subadmin lo ve con candado, solo admin lo cambia
+  (`setProjectMetaWrite` en `lib/actions/ai-permissions.ts`, `requireRole(["admin"])`
+  y RLS de escritura solo `is_admin()`). Va en tabla aparte de
+  `project_integrations` porque esa la puede editar un subadmin.
 - **Crear en Meta** (`lib/mcp/meta-create-tools.ts`): `meta_activos_cuenta`
   (páginas+Instagram, pixeles, formularios), `creativos_listos` (assets del
   Creative Tracker con asset_id), `meta_crear_campana` (CBO/ABO, categoría

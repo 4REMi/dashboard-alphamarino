@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/server"
-import { client, get, post, own, log, text, token, requireEditor, confirmHint, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
+import { client, get, post, own, log, text, token, requireEditor, requireMetaWrite, confirmHint, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
 
 // Publicaciones orgánicas (el "grid") de la página de Facebook y del
 // Instagram del cliente: leerlas con sus métricas para decidir cuál
@@ -128,6 +128,7 @@ export function registerMetaOrganicTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const set = await own(c, a.conjunto_id)
       if (set.kind !== "conjunto") throw new Error("conjunto_id no es un conjunto.")
       const pages = await accountPages(c.account)

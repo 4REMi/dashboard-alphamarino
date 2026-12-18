@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { client, get, post, own, log, text, requireEditor, confirmHint, cleanStoryForCopy, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
+import { client, get, post, own, log, text, requireEditor, requireMetaWrite, confirmHint, cleanStoryForCopy, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
 
 // Modificar lo que ya existe en Meta: contenido de un anuncio (texto,
 // título, CTA, URL/UTMs o el video/imagen), intereses y públicos para la
@@ -55,6 +55,7 @@ export function registerMetaEditTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, a.ad_id)
       if (o.kind !== "anuncio") throw new Error("ad_id no es un anuncio.")
       const ad = await get<{ creative?: { id: string }; adset_id?: string }>(a.ad_id, { fields: "creative{id},adset_id" })
@@ -156,6 +157,7 @@ export function registerMetaEditTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, a.ad_id)
       if (o.kind !== "anuncio") throw new Error("ad_id no es un anuncio.")
       const set = await own(c, a.conjunto_id)
@@ -275,6 +277,7 @@ export function registerMetaEditTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, a.id)
       if (o.kind === "anuncio") throw new Error("La programación y la puja van en la campaña o el conjunto.")
       const cur = await get<Record<string, string>>(o.id, { fields: o.kind === "campaña" ? "start_time,stop_time,lifetime_budget,daily_budget,bid_strategy" : "start_time,end_time,lifetime_budget,daily_budget,bid_strategy,bid_amount" })

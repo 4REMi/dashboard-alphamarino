@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { client, get, post, own, log, text, requireEditor, confirmHint, applyPlacements, describePlacements, PLACEMENT_KEYS, cleanStoryForCopy, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
+import { client, get, post, own, log, text, requireEditor, requireMetaWrite, confirmHint, applyPlacements, describePlacements, PLACEMENT_KEYS, cleanStoryForCopy, ctaForAdset, deliveryCheck, type ToolCtx } from "@/lib/mcp/meta-tools"
 
 // Crear desde cero en Meta: campaña → conjunto → anuncio (con un creativo
 // del Creative Tracker). Mismas reglas que meta-tools.ts: solo admin/
@@ -136,6 +136,7 @@ export function registerMetaCreateTools(server: McpServer) {
     async ({ proyecto, ad_id, saludo, preguntas, confirmar }, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, ad_id)
       if (o.kind !== "anuncio") throw new Error("ad_id no es un anuncio.")
       if (saludo == null && !preguntas) throw new Error("Indica saludo y/o preguntas.")
@@ -203,6 +204,7 @@ export function registerMetaCreateTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const o = await own(c, a.adset_id)
       if (o.kind !== "conjunto") throw new Error("adset_id no es un conjunto.")
       const { targeting } = await get<{ targeting: Record<string, any> }>(o.id, { fields: "targeting" })
@@ -346,6 +348,7 @@ export function registerMetaCreateTools(server: McpServer) {
     async ({ proyecto, nombre, objetivo, presupuesto_diario, categoria_especial, confirmar }, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(proyecto)
+      await requireMetaWrite(profileId, c)
       const cat = { ninguna: [], vivienda: ["HOUSING"], empleo: ["EMPLOYMENT"], credito: ["CREDIT"] }[categoria_especial]
       const desc = `Campaña "${nombre}" · objetivo ${objetivo} · ${presupuesto_diario ? `CBO ${presupuesto_diario} ${c.currency}/día` : "ABO (presupuesto en conjuntos)"}${cat.length ? ` · categoría especial ${categoria_especial}` : ""} · PAUSADA`
       if (!confirmar) return text(`Crearía en ${c.name}:\n- ${desc}${confirmHint}`)
@@ -384,6 +387,7 @@ export function registerMetaCreateTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const camp = await own(c, a.campana_id)
       if (camp.kind !== "campaña") throw new Error("campana_id no es una campaña.")
       const { objective } = await get<{ objective: string }>(camp.id, { fields: "objective" })
@@ -465,6 +469,7 @@ export function registerMetaCreateTools(server: McpServer) {
     async (a, ctx: ToolCtx) => {
       const profileId = await requireEditor(ctx)
       const c = await client(a.proyecto)
+      await requireMetaWrite(profileId, c)
       const set = await own(c, a.conjunto_id)
       if (set.kind !== "conjunto") throw new Error("conjunto_id no es un conjunto.")
       const { data: asset } = await db().from("creative_assets").select("id, project_id, file_type, file_path, thumbnail_path, asset_url, concept:creative_concepts(name)").eq("id", a.asset_id).single()

@@ -4,8 +4,9 @@ import { useState, useTransition, useEffect } from "react"
 import type { ProjectIntegration } from "@/lib/types"
 import { upsertProjectIntegration, deleteProjectIntegration } from "@/lib/actions/integrations"
 import { getMetaAdAccounts } from "@/lib/actions/meta"
+import { setProjectMetaWrite, type ProjectAiPermissions } from "@/lib/actions/ai-permissions"
 import type { MetaAdAccount } from "@/lib/actions/meta"
-import { Loader2, Search, Check, Unplug, ExternalLink } from "lucide-react"
+import { Loader2, Search, Check, Unplug, ExternalLink, Bot, Lock } from "lucide-react"
 import { SiMeta } from "@icons-pack/react-simple-icons"
 import { cn } from "@/lib/utils"
 
@@ -13,9 +14,33 @@ interface Props {
   projectId: string
   integrations: ProjectIntegration[]
   canEdit: boolean
+  /** Interruptor "La IA puede editar campañas"; null = no se muestra (empleados). */
+  ai?: ProjectAiPermissions | null
+  /** Solo admin mueve el interruptor. */
+  canToggleAi?: boolean
 }
 
-export function IntegrationsCard({ projectId, integrations: initial, canEdit }: Props) {
+export function IntegrationsCard({ projectId, integrations: initial, canEdit, ai = null, canToggleAi = false }: Props) {
+  const [aiWrite, setAiWrite] = useState(ai?.metaWrite ?? false)
+  const [aiSaving, setAiSaving] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
+
+  async function toggleAi() {
+    const next = !aiWrite
+    if (next && !confirm("¿Permitir que la IA (conector MCP) modifique las campañas de Meta de este proyecto? Aplica a subadmins; tú como admin siempre puedes.")) return
+    setAiSaving(true)
+    setAiError(null)
+    setAiWrite(next)
+    try {
+      await setProjectMetaWrite(projectId, next)
+    } catch (e) {
+      setAiWrite(!next)
+      setAiError(e instanceof Error ? e.message : "No se pudo guardar")
+    } finally {
+      setAiSaving(false)
+    }
+  }
+
   const [integration, setIntegration] = useState<ProjectIntegration | null>(
     initial.find((i) => i.platform === "meta") ?? null
   )
@@ -132,6 +157,44 @@ export function IntegrationsCard({ projectId, integrations: initial, canEdit }: 
               </div>
             )}
           </div>
+          {ai && (
+            <div className="mt-4 flex items-start gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+              <Bot className={cn("mt-0.5 size-4 shrink-0", aiWrite ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground")} aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground">La IA puede editar campañas</p>
+                <p className="text-xs text-muted-foreground">
+                  {aiWrite
+                    ? "Subadmins pueden pausar, cambiar presupuesto y crear o editar anuncios desde su IA (MCP)."
+                    : "Solo lectura: la IA de un subadmin puede ver las campañas, pero no modificarlas."}
+                  {" "}Admin siempre puede.
+                  {ai.updatedBy && ai.updatedAt && (
+                    <> · Último cambio: {ai.updatedBy}, {new Date(ai.updatedAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "America/Mexico_City" })}</>
+                  )}
+                </p>
+                {aiError && <p className="mt-1 text-xs text-destructive">{aiError}</p>}
+              </div>
+              {canToggleAi ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiWrite}
+                  aria-label="La IA puede editar campañas"
+                  onClick={toggleAi}
+                  disabled={aiSaving}
+                  className={cn(
+                    "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-60",
+                    aiWrite ? "bg-violet-600" : "bg-muted-foreground/30",
+                  )}
+                >
+                  <span className={cn("inline-block size-4 rounded-full bg-white shadow transition-transform", aiWrite ? "translate-x-[18px]" : "translate-x-0.5")} />
+                </button>
+              ) : (
+                <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Solo un admin puede cambiarlo">
+                  <Lock className="size-3" aria-hidden />{aiWrite ? "Encendido" : "Apagado"}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
