@@ -2,13 +2,14 @@
 
 **Estado:** mapeado (Fase 1 construida y desplegada)
 **Área:** Infra / Proyectos / WhatsApp
-**Agregado:** 2026-12-17 · **Actualizado:** 2026-12-18
+**Agregado:** 2026-12-17 · **Actualizado:** 2026-12-18 (los agentes viven en el dashboard; WhatsApp es un canal)
 
 ## Estrella del norte
 
 Un equipo de agentes de IA **100 % autónomos**, cada uno con un rol dentro de los
-proyectos y del negocio, que trabajan solos en los grupos de WhatsApp de cada
-proyecto y dentro del dashboard. La meta es llegar a 10–20 agentes (o más) sin
+proyectos y del negocio, que trabajan solos **dentro del dashboard**. WhatsApp es
+solo uno de sus canales: algunos hablan con el cliente en el grupo del proyecto,
+otros solo lo escuchan como fuente de información, y la mayoría no lo usa. La meta es llegar a 10–20 agentes (o más) sin
 perder de vista dónde está cada cosa: el equipo humano gestiona **por excepción**,
 solo lo que los agentes escalan.
 
@@ -24,6 +25,12 @@ del dueño, que junta lo de los demás).
 - **Un agente es un miembro del equipo:** su profile, sus proyectos, sus tareas,
   las mismas herramientas del MCP que una persona y con sus mismos permisos.
 - **El dashboard es la fuente de verdad** (bitácora, tareas, contexto, historial).
+- **Los agentes viven en el dashboard; WhatsApp es un canal.** Tres modos por
+  agente y grupo: *habla* (PM, Client Success), *escucha* (lee como inteligencia,
+  nunca escribe: Strategist, Media Buyer, Chief of Staff) o *sin WhatsApp*
+  (Reporting, Finanzas, Ops, Competitive Intel, QA).
+- **Detonadores:** mensaje en el grupo, horario, tarea asignada al agente, evento
+  del dashboard (tarea completada, cambio de fase, métrica fuera de rango) y manual.
 - **WhatsApp: solo grupos de proyecto**, con un número dedicado por Baileys. Si lo
   bloquean, se vincula otro y se agrega a los grupos; el historial vive en la base.
 - **La autonomía se gana por acción, con historial**, no se enciende de golpe.
@@ -40,7 +47,21 @@ del dueño, que junta lo de los demás).
 - Prueba de punta a punta: Arturo (PM) respondió en el grupo piloto real
   (0.0546 USD). Quedó **apagado**.
 
-## Fase 2 — Arturo listo para el cliente (piloto)
+## Fase 2 — Motor general + Arturo listo para el cliente
+
+Motor general (para agentes que no viven en WhatsApp):
+- Trabajos ligados a un **proyecto** (no solo a un grupo): `agent_jobs` con
+  `project_id` y `task_id`; el runner deja de exigir un grupo.
+- Contexto por proyecto: estado, bitácora (contexto fijo), tareas, entregables,
+  Brand Brain y, si el agente tiene permiso, los mensajes del grupo como información.
+- Modo por agente y grupo en `agent_chats`: `habla` o `escucha`
+  (`enviar_mensaje_grupo` solo con `habla`; `historial_grupo` con ambos).
+- Detonador por **tarea asignada al agente** (el agente es un miembro del equipo:
+  se le asignan tareas como a una persona) y por **horario** (pg_cron).
+- Salidas fuera de WhatsApp: notas en la bitácora, completar o crear tareas,
+  entregables, escalar por Telegram.
+
+Arturo (PM en el grupo piloto):
 
 - Ajustar el rol PM: presentarse como Arturo, respuestas cortas, hablar del
   avance en términos de cliente (qué está listo, qué sigue) y no en métricas
