@@ -2,7 +2,7 @@
 
 **Ruta:** /bridge (y `/api/bridge/*` para el plugin)
 **Para quién:** solo admin (role = 'admin'; subadmin NO)
-**Actualizado:** 2026-12-11
+**Actualizado:** 2026-12-18
 
 ## Qué es y para qué sirve
 El plugin de WordPress "Alpha Marino Bridge" (repo privado `4REMi/alphamarino-wp-bridge`)
@@ -35,6 +35,10 @@ la cierra al terminar. Nadie edita `wp-config.php`.
   acceso automático (`auto = true`) con su nivel y días. Solo para quien instaló.
 - **Producción**: el plugin solo deja entrar en hosts de staging. `allow_production`
   es la excepción para sitios propios (p. ej. alphamarino.com), nunca de clientes.
+- **Orden firmada** (plugin 2.1+): la forma de entrar SIN contraseña de aplicación.
+  La IA usa `bridge_leer` / `bridge_escribir` del MCP; el Dashboard revisa a la
+  persona, su acceso y su nivel, y manda la llamada firmada al sitio. Cada orden
+  vale para un sitio, una ruta y un contenido exactos, máx. 5 min y una sola vez.
 - **Versión** (`bridge_releases`): zip firmado; los sitios se actualizan solos.
 
 ## Cómo hacer las acciones comunes
@@ -44,6 +48,9 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Entrar con un usuario de WP que ya existe**: al abrir, elegir a UNA persona y
   poner en "Correo del usuario de WordPress" el correo de ese usuario (el de su
   contraseña de aplicación). Vacío = su correo del Dashboard.
+- **Trabajar en un sitio sin contraseña** (plugin 2.1+): instalar el plugin, abrir la
+  compuerta y pedírselo a la IA con el conector del Dashboard. `bridge_leer` para
+  leer, `bridge_escribir` para cambiar. No hay que crear ni guardar nada más.
 - **Cerrar**: "Quitar" por persona, o "Cerrar compuerta" para todos.
 - **Vincular a proyecto**: el selector del sitio. Sirve para ordenar a quién se ofrece primero.
 - **Autoaprobar**: pestaña Autoaprobar → palomear persona, nivel, días → Guardar.
@@ -53,7 +60,15 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Retirar versión**: deja de ofrecerse; los sitios ya actualizados no cambian.
 
 ## Reglas y restricciones
-- El empleado usa la contraseña de aplicación de un usuario admin de WordPress
+- Dos entradas: orden firmada (2.1+, recomendada) o contraseña de aplicación (todas
+  las versiones). Los sitios en 2.0 solo aceptan la segunda: `bridge_leer` y
+  `bridge_escribir` avisan que falta actualizar.
+- Con orden firmada, cerrar la compuerta corta el acceso al instante. Con
+  contraseña de aplicación tarda máximo 5 min.
+- Con orden firmada, WordPress ejecuta el cambio como el administrador del "correo de
+  WordPress", el del correo de la persona, el de quien instaló, o el primer admin, en
+  ese orden. La bitácora siempre guarda a la persona real.
+- Con contraseña: el empleado usa la de un usuario admin de WordPress
   cuyo correo coincida con el de su perfil del Dashboard, o con el "correo de
   WordPress" de su acceso. El plugin identifica por correo; si no coincide, lo
   rechaza (y aparece en la bitácora).
@@ -69,8 +84,9 @@ la cierra al terminar. Nadie edita `wp-config.php`.
   hora en total, 5 por URL al día). El correo de quien instaló lo reporta el
   propio sitio: autoaprobar en el peor caso le da a ese empleado acceso a un
   sitio ajeno, nunca le da a alguien ajeno acceso a un sitio nuestro.
-- La IA (MCP) puede LEER el estado y la bitácora, pero no abrir ni cerrar la
-  compuerta: eso es solo desde la página, a propósito.
+- La IA (MCP) puede leer el estado y la bitácora, y trabajar en los sitios donde SU
+  persona tiene acceso, pero no abrir ni cerrar la compuerta: eso es solo desde la
+  página, a propósito.
 - Bitácora central: solo cambios, rechazos y activar/desactivar/actualizar. Las
   lecturas quedan en la bitácora local del sitio. Detalle 12 meses; después el
   cron diario lo resume por sitio/persona/día (`bridge_daily_summary`) y lo borra.
@@ -81,6 +97,8 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 Solo role = 'admin'. Las tablas tienen RLS sin políticas (solo cliente de servicio);
 la página, las server actions (`requireRole(["admin"])`) y las herramientas MCP
 verifican el rol. Los empleados solo ven el efecto: su IA entra o no entra.
+`bridge_leer` y `bridge_escribir` sirven a admin, subadmin y employee, solo en sitios
+con un acceso vigente a su nombre.
 
 ## Dónde vive esto en el código
 - `supabase/migrations/138_wp_bridge.sql` — tablas y bucket privado `bridge-releases`.
@@ -91,8 +109,14 @@ verifican el rol. Los empleados solo ven el efecto: su IA entra o no entra.
 - `app/api/bridge/{register,access,events,update,public-key}/route.ts` — lo que llama el plugin.
 - `lib/actions/bridge.ts` — server actions de /bridge.
 - `app/(dashboard)/bridge/page.tsx`, `components/bridge/bridge-console.tsx` — la página.
-- `lib/mcp/bridge-tools.ts` — `bridge_estado`, `bridge_bitacora` (solo lectura).
+- `lib/mcp/bridge-tools.ts` — `bridge_estado`, `bridge_bitacora` (solo admin),
+  `bridge_leer`, `bridge_escribir` (con acceso vigente).
+- `lib/bridge/orders.ts` — órdenes firmadas: permiso, firma y envío al sitio.
 - `app/api/cron/check-cycles/route.ts` — llama `runBridgeMaintenance`.
 - Protocolo: el sitio firma cada llamada con `X-AMD-Site`, `X-AMD-Ts`, `X-AMD-Nonce`,
   `X-AMD-Sig` = HMAC-SHA256(secreto, `ts\nnonce\nMÉTODO\nruta\nsha256(cuerpo)`), ±300 s.
   El Dashboard responde accesos y versiones firmados con Ed25519.
+- Órdenes: `X-AMD-Order` = base64(JSON) y `X-AMD-Order-Sig` = Ed25519 de
+  `amd-bridge-order:` + JSON (sitio, método, ruta, parámetros, sha256 del cuerpo,
+  persona, nivel, hora, nonce). Las lecturas van como POST con
+  `X-HTTP-Method-Override: GET` para que ningún caché las guarde.
