@@ -15,9 +15,9 @@ TODOS los proyectos a la vez, más la lista personal, en un solo lugar.
 
 El problema que resuelve: antes de esto, ver "qué tengo pendiente" implicaba entrar
 proyecto por proyecto. Ahora hay una pantalla de overview (un recuadro por proyecto +
-uno para lo personal) con el conteo de pendientes de cada quien, y un flujo de
-"Captura rápida" para dictar/escribir varios pendientes de golpe sin tener que
-navegar a cada proyecto uno por uno.
+uno para lo personal) con el conteo de pendientes de cada quien. Para volcar
+varios pendientes de golpe, cada quien lo hace desde su propio chat de IA con el
+conector MCP del dashboard (`crear_tarea`, `agregar_nota_proyecto`).
 
 ## Conceptos y vocabulario clave
 
@@ -33,43 +33,12 @@ navegar a cada proyecto uno por uno.
   contexto. Úsalo para detalles menores que no le importan al resto del equipo pero
   sí están ligados a un proyecto real. Sin proyecto, una tarea ya es personal por
   definición — el toggle solo es relevante cuando SÍ hay proyecto.
-- **Captura rápida**: un flujo de dictado/texto libre (botón en la esquina superior
-  de `/tasks`) que interpreta un párrafo largo y lo desglosa en varias tareas y/o
-  notas de bitácora de distintos proyectos a la vez. Nada se crea hasta que se
-  confirma cada item en una vista previa editable.
-- **Alcance visible** ("Visible para el equipo" / "Solo yo la veo"): en Captura
-  rápida, cada tarea con proyecto muestra explícitamente su alcance (equivalente al
-  toggle `is_personal`) — nunca es un default silencioso, siempre hay que verlo y
-  confirmarlo.
-- **Captura rápida desde cualquier página**: botón flotante morado abajo a la
-  derecha + atajo Ctrl/⌘+J en todo el dashboard (`components/tasks/global-quick-capture.tsx`,
-  montado en `app/(dashboard)/layout.tsx`). Abre el mismo modal; los datos se
-  cargan al abrirlo (`getQuickCaptureData`, mismos proyectos visibles que /tasks).
-  En /tasks no aparece (ya está el botón de la página).
-- **Pre-rellenado de la IA en Captura rápida**: además de proyecto, responsable y
-  fecha, la IA propone la **descripción** a su criterio: pendiente corto → vacía
-  o una línea; pendiente largo → título corto y accionable + descripción
-  desarrollada (contexto y pasos numerados, sin inventar datos; prompt en
-  `lib/telegram-bot/classify.ts`). La tarjeta muestra un avance de 3 líneas de
-  la descripción sin abrir "Más detalles". También propone el
-  **ping** (si pides que te avisen al terminar, con a quién). Mismo motor para el
-  dashboard y el MCP (`lib/standup-core.ts`).
-- **Modelo de Captura rápida** (desde 2026-12-18): Claude Sonnet 5.5 con effort
-  `low` y salida estructurada (`output_config.format` con JSON schema; Sonnet 5.5
-  rechaza forzar una herramienta). Antes era Sonnet 4.6. El costo de cada
-  interpretación se ve en `/actividad-ia` → Costos, separado en "Captura rápida ·
-  Dashboard" y "Captura rápida · MCP" (`captura_rapida.dashboard` / `.mcp`). El
-  paso de confirmar no llama a la IA.
-- **"Más detalles" en Captura rápida**: cada tarjeta de tipo tarea trae, colapsado
-  por default, un desplegable con descripción, SOP, checklist, y Ping — los mismos
-  campos que ya existen en una tarea normal, pero que la IA de clasificación nunca
-  intenta extraer del dictado (deliberado: la gran mayoría de dictados se resuelven
-  solo con el título, y forzar a la IA a inventar descripción/checklist/ping
-  agregaría costo y ruido para el caso raro). Quedan vacíos/apagados hasta que
-  alguien los abre y los llena a mano. Un punto violeta junto al enlace avisa si una
-  tarjeta colapsada ya tiene algo cargado ahí. El toggle de Ping (y su selector de
-  destinatarios específicos) solo aparece si la tarea tiene proyecto — sin uno no
-  hay a quién avisar.
+- **Captura rápida (retirada 2026-12-18)**: existía un modal de texto libre →
+  tareas y notas (botón en `/tasks`, botón flotante y Ctrl/⌘+J en todo el
+  dashboard, y la herramienta MCP `captura_rapida`). Se quitó: ahora cada persona
+  lo hace en su propio chat de IA con el MCP, que separa el texto y llama
+  `crear_tarea` / `agregar_nota_proyecto` por cada item. En Costos quedan las
+  llamadas viejas como "Captura rápida".
 - **Ping (`is_pinged`)**: reemplaza la antigua bandera "Urgente" (que nadie usaba en la
   práctica ahora que existe el sistema de notificaciones). Ícono de campana, junto al
   checkbox de estado en cada fila. Cuando una tarea pingueada se marca "Hecho", se
@@ -129,17 +98,9 @@ o dentro de un proyecto). Si se crea desde `/tasks`, se puede elegir el proyecto
 dejarla sin proyecto); si se crea desde dentro de un proyecto, ya queda ligada a ese
 proyecto automáticamente.
 
-**Volcar varios pendientes de golpe (Captura rápida)**: botón "Captura rápida" en el
-overview. Escribe/dicta libremente mencionando proyectos, personas, fechas — el
-sistema separa automáticamente tareas vs. notas de bitácora por proyecto. Revisa la
-vista previa (proyecto/responsable/alcance de cada item, todo editable), descarta lo
-que no aplique, y confirma. El panel se puede minimizar (clic afuera, o el botón de
-colapsar) sin perder lo escrito — solo "Cancelar" descarta de verdad.
-
-**Agregar descripción/SOP/checklist a una tarea desde Captura rápida**: clic en "Más
-detalles" dentro de la tarjeta de esa tarea (antes de confirmar) — despliega
-descripción, selector de SOP y un editor simple de checklist (texto + toggle
-bloqueante). Se guarda junto con el resto al confirmar esa tarjeta.
+**Volcar varios pendientes de golpe**: desde el chat de IA de cada quien con el
+conector MCP del dashboard — se le dicta o pega el texto y crea cada tarea/nota
+con `crear_tarea` / `agregar_nota_proyecto` (ver `mcp-server.md`).
 
 **Expandir todo un tablero de golpe**: botón "Expandir todo"/"Colapsar todo" en la
 barra de cada tabla de tareas. En "Mi lista" hay un botón adicional arriba que
@@ -161,8 +122,7 @@ nunca se infiere del contenido.
 - **`is_personal` por voz solo aplica si hay proyecto mencionado.** Sin proyecto, el
   flag no tiene efecto (ya es personal por sí sola).
 - **Una nota de bitácora SIEMPRE necesita proyecto.** No existe "nota personal
-  suelta" — si no se puede resolver el proyecto, Captura rápida bloquea la
-  confirmación hasta que se elija uno o se descarte esa nota.
+  suelta" — `agregar_nota_proyecto` exige uno.
 - **El toggle "Personal" NO aparece dentro del hub de un proyecto** (solo en
   `/tasks`) — es intencional: dentro de un proyecto estandarizado, cualquier tarea
   que un empleado cree ahí se espera que sea del tablero compartido, sin la opción
@@ -191,7 +151,6 @@ nunca se infiere del contenido.
 - `components/tasks/task-table.tsx` — tabla de tareas reusable (agrupación por
   estado/fase, modal de detalle, checklist, toggle Personal).
 - `components/tasks/task-form.tsx` — formulario de creación/edición.
-- `components/tasks/standup-dump.tsx` — Captura rápida.
 - `lib/actions/tasks.ts` — `createTask` (acepta `sop_id` y `checklist_items_json`
   opcionales, además de los campos base), `updateTask`, `deleteTask`,
   `updateTaskPinged`, `getMyPendingTaskCount`, etc. `finalizeTaskDone` es el único
@@ -216,7 +175,6 @@ nunca se infiere del contenido.
 - `lib/actions/projects.ts` — `resolvePingRecipients` (junto a `resolveAssignment`,
   mismo `positionToMembers`) resuelve los puestos de una plantilla contra el equipo
   real al aplicar un task set (`copyTaskSetsToProject`).
-- `lib/actions/standup.ts` — clasificación de Captura rápida (`processStandup`).
 - `lib/telegram-bot/handlers/tareas.ts` — creación/completado de tareas por voz.
 - `lib/telegram-bot/classify.ts` — clasificador de mensajes (incluye el campo
   `personal` para el flag por voz).
@@ -261,11 +219,8 @@ la descripción. En el resumen, el número rojo es solo de **vencidas**.
 Fechas: migración 117 (`tasks.updated_at` automático y `completed_at` al pasar
 a Done; se limpia al reabrir).
 
-**Entregable en Captura rápida (2026-10-20):** la IA marca `requiere_entregable`
-(+ instrucciones) cuando el texto pide que se entregue/suba/adjunte un
-resultado; en "Más detalles" hay un botón "Pide entregable" con campo de qué
-se entrega. Antes siempre se creaban sin entregable. Igual en el MCP
-`captura_rapida` (📎 en la vista previa).
+**Entregable (2026-10-20):** por MCP, `crear_tarea` acepta `requiere_entregable`
+(+ instrucciones). (La Captura rápida, ya retirada, también lo detectaba.)
 
 ## Por MCP: editar y eliminar tareas — 2026-11-17
 

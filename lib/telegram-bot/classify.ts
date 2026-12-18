@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk"
-import { anthropicClient, type CallContext } from "@/lib/api-costs/log"
+import { anthropicClient } from "@/lib/api-costs/log"
 
 export type TipoMovimiento =
   | "ingreso" | "gasto_proyecto" | "gasto_general" | "dominio"
@@ -134,87 +134,3 @@ Mensaje o nota del usuario — puede describir uno o varios movimientos distinto
   return movimientos
 }
 
-// Variante restringida para la "Captura rápida" de /tasks — a diferencia de
-// classifyMessage (Telegram/Vowen, cualquier tipo de movimiento), aquí solo
-// interesan tareas y notas de bitácora: un solo texto puede volcar
-// pendientes de varios proyectos y personas a la vez, que el dashboard
-// desglosa y — a diferencia del bot — muestra en una vista previa EDITABLE
-// antes de crear nada de verdad (por eso no hace falta un tipo "otro" para
-// pedir aclaración; el usuario corrige directo en la UI).
-// Esquema de la respuesta (salida estructurada: Sonnet 5.5 ya no acepta forzar
-// una herramienta). Toda propiedad de objeto lleva additionalProperties: false.
-const STANDUP_SCHEMA = {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      movimientos: {
-        type: "array",
-        description: "Un elemento por cada tarea o nota distinta mencionada en el texto.",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            tipo: {
-              type: "string",
-              enum: ["tarea", "nota_proyecto"],
-              description: "'tarea' = un pendiente o algo por hacer, explícito o implícito. 'nota_proyecto' = un comentario o actualización informativa de un proyecto, no un pendiente.",
-            },
-            titulo: { type: "string", description: "Para 'tarea': título breve y accionable (verbo + objeto, máx. ~70 caracteres). Si el pendiente viene largo, NO copies el texto: resúmelo en el título y deja el detalle en la descripción." },
-            descripcion: { type: "string", description: "Para 'nota_proyecto': el cuerpo de la nota. Para 'tarea', a tu criterio según qué tanto da el texto: (a) pendiente simple o corto (\"mandar factura a X\") → vacío o una línea de contexto; (b) pendiente largo o con varias partes (explica un proceso, objetivos, condiciones, pasos, con quién coordinar) → desarróllalo: 1–2 líneas de contexto (qué y para qué) y luego pasos numerados (\"1. …\"), con lo que hay que validar antes y qué dejar al terminar si aplica. Usa solo hechos del texto; puedes ordenar y explicitar pasos lógicos, pero no inventes cifras, fechas, nombres ni requisitos. Texto plano, sin markdown de negritas. No repitas el título." },
-            pingear: { type: "boolean", description: "Solo 'tarea': true si el usuario pide que le avisen/confirmen cuando se termine, o que se avise a alguien al completarla. Si no lo pide, false." },
-            avisar_a: { type: "array", items: { type: "string" }, description: "Solo 'tarea' con pingear: nombres de quién debe enterarse al completarla. Vacío = todo el equipo del proyecto." },
-            requiere_entregable: { type: "boolean", description: "Solo 'tarea': true si el usuario pide que se entregue/suba/adjunte un resultado al completarla (\"como entregable\", \"que suba el archivo/link/documento\", \"que lo adjunte\"). Si no lo pide, false." },
-            instrucciones_entregable: { type: "string", description: "Solo 'tarea' con requiere_entregable: qué se debe entregar, si el texto lo dice (ej. \"el brief en PDF\", \"link del video\"). Si no, vacío." },
-            proyecto: { type: "string", description: "Nombre del proyecto mencionado (tal cual lo dice el usuario). Puede faltar en una 'tarea' (queda sin proyecto); una 'nota_proyecto' SIEMPRE debe tener proyecto." },
-            asignado: { type: "string", description: "Nombre de la persona a la que se le asigna la tarea, SOLO si se menciona explícitamente un nombre propio. Si no se menciona a nadie, déjalo vacío." },
-            fecha: { type: "string", description: "Fecha límite en formato YYYY-MM-DD, solo si se menciona." },
-          },
-          required: ["tipo"],
-        },
-      },
-    },
-    required: ["movimientos"],
-}
-
-export async function classifyStandup(
-  text: string,
-  context: { projects: string[] },
-  today: string,
-  ctx: CallContext,
-): Promise<Movimiento[]> {
-  const apiKey = process.env.ANTHROPIC_API_KEY
-  if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = anthropicClient(ctx, { apiKey })
-
-  // Sonnet 5.5: el pensamiento cuenta dentro de max_tokens, por eso el margen;
-  // effort "low" basta para desglosar texto y mantiene bajo el costo.
-  const response = await client.messages.create({
-    model: "claude-sonnet-5-5",
-    max_tokens: 16000,
-    output_config: { effort: "low", format: { type: "json_schema", schema: STANDUP_SCHEMA } },
-    messages: [
-      {
-        role: "user",
-        content: `Interpreta este texto de stand-up y desglósalo en tareas y/o notas de bitácora (un elemento por cada tarea o nota distinta), para uno o varios proyectos.
-
-Fecha de hoy: ${today}.
-Proyectos activos conocidos: ${context.projects.length ? context.projects.join(", ") : "(ninguno)"}.
-
-Texto de stand-up — puede mezclar pendientes y notas de varios proyectos y personas distintas:
-"""${text}"""`,
-      },
-    ],
-  })
-
-  if (response.stop_reason === "max_tokens") throw new Error("El texto es demasiado largo para interpretarlo de una vez; pártelo en dos.")
-  const out = response.content.find((b) => b.type === "text")
-  if (!out || out.type !== "text") throw new Error("No se pudo interpretar el texto")
-  let movimientos: Movimiento[] | undefined
-  try {
-    movimientos = (JSON.parse(out.text) as { movimientos?: Movimiento[] }).movimientos
-  } catch {
-    throw new Error("No se pudo interpretar el texto")
-  }
-  if (!movimientos || movimientos.length === 0) throw new Error("No se pudo interpretar el texto")
-  return movimientos
-}

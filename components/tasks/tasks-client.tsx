@@ -1,23 +1,18 @@
 "use client"
 
-import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { TaskTable } from "@/components/tasks/task-table"
 import { TaskForm } from "@/components/tasks/task-form"
-import { StandupDump } from "@/components/tasks/standup-dump"
 import { TeamMemberView } from "@/components/tasks/team-member-view"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
 import { getProjectTypeIcon } from "@/lib/project-type-icons"
-import { ChevronLeft, ClipboardList, FolderKanban, ShieldCheck, Sparkles, HelpCircle, ChevronsUpDown, AlertTriangle, Trash2, Check } from "lucide-react"
+import { ChevronLeft, ClipboardList, FolderKanban, ShieldCheck, ChevronsUpDown, AlertTriangle, Trash2, Check } from "lucide-react"
 import { deleteTask, updateTaskStatus } from "@/lib/actions/tasks"
 import type { Task, Profile, Deliverable, Sop } from "@/lib/types"
 import { useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
 
-// Exported so StandupDump can target the matching tile by the same key when
-// animating a confirmed item flying to its destination.
 export const PERSONAL_KEY = "personal"
 
 interface ProjectOption {
@@ -89,18 +84,15 @@ function ProjectTile({
 export function TasksClient({ tasks, employees, projects, sops, deliverablesByTaskId, isAdmin, currentUserId }: Props) {
   const t = useTranslations("tasks")
   const tStatus = useTranslations("taskStatus")
-  const router = useRouter()
   // Local state, not URL search params — this component already has every
   // task/project/employee it needs in memory, so switching screens should be
   // instant. Driving it through the URL made each click trigger a full
   // server round-trip (the layout is force-dynamic, so any query-param
   // change re-ran every fetch on the page) even though nothing new was
-  // needed. onCreated below still uses router.refresh() on purpose — that's
-  // the one moment new server data genuinely exists.
+  // needed.
   const [selectedProject, setSelectedProject] = useState<string | null>(null) // null = overview screen
   const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null) // admin-only audit view
   const [showOrphans, setShowOrphans] = useState(false) // admin-only safety net, see below
-  const [showStandup, setShowStandup] = useState(false)
   // Admin-deleted rows in the team audit view, hidden immediately without
   // waiting on a full router.refresh() — mistakes dictated over Telegram
   // sometimes land on the wrong person, and admins need to clear those out
@@ -194,40 +186,9 @@ export function TasksClient({ tasks, employees, projects, sops, deliverablesByTa
             <p className="text-muted-foreground text-sm mt-1">Elige un proyecto o tu lista personal.</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => setShowStandup(true)}>
-              <Sparkles className="w-3.5 h-3.5 mr-1.5 text-violet-500" />
-              Captura rápida
-            </Button>
-            <TooltipProvider delayDuration={200}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground transition-colors"
-                    aria-label="¿Cómo funciona Captura rápida?"
-                  >
-                    <HelpCircle className="w-4 h-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  Escribe de corrido varios pendientes o notas de distintos proyectos y personas. El sistema los separa automáticamente y te deja revisar y corregir cada uno antes de crearlos de verdad.
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
             <TaskForm projects={projects} employees={employees} />
           </div>
         </div>
-
-        {showStandup && (
-          <StandupDump
-            projects={projects}
-            employees={employees}
-            sops={sops}
-            currentUserId={currentUserId}
-            onClose={() => setShowStandup(false)}
-            onCreated={() => router.refresh()}
-          />
-        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
           <ProjectTile

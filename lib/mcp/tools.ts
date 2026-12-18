@@ -35,7 +35,6 @@ import { registerAgentTools } from "@/lib/mcp/agent-tools"
 import { registerDriveTools } from "@/lib/mcp/drive-tools"
 import { registerReportTools } from "@/lib/mcp/report-tools"
 import { getProjectContext } from "@/lib/project-context"
-import { interpretStandup } from "@/lib/standup-core"
 
 // Minimal shape of what registerTool's handler actually receives —
 // typed loosely on purpose (see docs/agent-guides/mcp-server.md) instead
@@ -51,7 +50,7 @@ function requireProfileId(ctx: ToolCtx): string {
   return profileId
 }
 
-// Un chat no tiene el <select> de proyecto que sí tiene Captura rápida —
+// Un chat no tiene un <select> de proyecto como el formulario de tareas —
 // se resuelve por nombre, mismo criterio (match parcial, insensible a
 // mayúsculas) que ya usa el bot de Telegram para lo mismo, pero
 // implementado aparte: MCP no debe depender de código interno del bot.
@@ -108,7 +107,7 @@ function todayIso(): string {
 }
 
 // Registrado en app/api/mcp/route.ts. Deliberadamente arranca con solo 3
-// tools — las mismas acciones que ya existen en Captura rápida
+// tools — las mismas acciones de la entonces "Captura rápida" (ya retirada)
 // (crear_tarea, agregar_nota_proyecto) más completar_tarea (útil y de
 // bajo riesgo, y ya la tiene Telegram) — no un intento de replicar TODO
 // lo que hace el bot de un jalón. Se va ampliando de una en una (ver la
@@ -274,114 +273,6 @@ export function registerMcpTools(server: McpServer) {
 
       await addLogEntry(projectId, nota, actingProfileId, { team: wantsTeam, recipientIds: recipientId ? [recipientId] : undefined }, { category: categoria ?? null, eventDate: fecha_evento ?? null, pinned: !!fijar })
       return textResult(`Nota agregada${fijar ? " y fijada como contexto" : ""} a la bitácora del proyecto${wantsTeam ? " — se avisó a todo el equipo." : recipientId ? " — se avisó a la persona indicada." : "."}`)
-    },
-  )
-
-  // Captura rápida: la misma IA que el botón del dashboard separa un texto
-  // libre en tareas y notas. SIEMPRE en dos pasos: con `texto` regresa la
-  // vista previa (y los items en JSON); con `items` + confirmar: true crea.
-  // Entre ambos, Claude puede ajustar los items según lo que diga el usuario.
-  const CaptureItem = z.object({
-    tipo: z.enum(["tarea", "nota"]),
-    texto: z.string().min(1).describe("Título de la tarea o cuerpo de la nota"),
-    proyecto: z.string().optional().describe("Nombre del proyecto (obligatorio en notas)"),
-    responsable: z.string().optional().describe("Solo tareas"),
-    fecha_limite: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Solo tareas"),
-    descripcion: z.string().optional().describe("Solo tareas: contexto para quien la haga"),
-    pingear: z.boolean().optional().describe("Solo tareas con proyecto: avisar por Telegram cuando se complete"),
-    avisar_al_terminar: z.array(z.string()).optional().describe("Solo tareas pingeadas: nombres a avisar (vacío = equipo del proyecto)"),
-    avisar_a: z.string().optional().describe("Solo notas: 'equipo' o un nombre"),
-    requiere_entregable: z.boolean().optional().describe("Solo tareas: pide subir un resultado al completarla"),
-    instrucciones_entregable: z.string().optional(),
-  })
-  server.registerTool(
-    "captura_rapida",
-    {
-      title: "Captura rápida",
-      description: "Las notas de bitácora (tipo nota) solo van si el usuario pidió explícitamente dejar algo en la bitácora; si no, quítalas de items antes de confirmar. Convierte un texto libre (stand-up, resumen de llamada, lista de pendientes de varios proyectos y personas) en tareas y notas de bitácora, con la misma IA que la Captura rápida del dashboard. Paso 1: manda `texto` → regresa la vista previa numerada para mostrarla al usuario y los `items`. Paso 2: manda esos `items` (ajustados si el usuario pidió cambios) con confirmar: true → crea todo. Nunca crea nada en el paso 1.",
-      inputSchema: z.object({
-        texto: z.string().optional(),
-        items: z.array(CaptureItem).max(40).optional(),
-        confirmar: z.boolean().default(false),
-      }),
-    },
-    async ({ texto, items, confirmar }, ctx: ToolCtx) => {
-      const actingProfileId = requireProfileId(ctx)
-      const admin = createAdminClient()
-      if (!items?.length) {
-        if (!texto?.trim()) throw new Error("Manda el texto a capturar.")
-        const parsed = await interpretStandup(admin, texto, "mcp", actingProfileId)
-        if (!parsed.length) return textResult("No encontré tareas ni notas en ese texto.")
-        const { data: projects } = await admin.from("projects").select("id, name")
-        const { data: people } = await admin.from("profiles").select("id, full_name")
-        const pName = (id: string | null) => projects?.find((p) => p.id === id)?.name
-        const uName = (id: string | null) => people?.find((p) => p.id === id)?.full_name
-        const out = parsed.map((it) => ({
-          tipo: it.tipo === "nota_proyecto" ? "nota" as const : "tarea" as const,
-          texto: (it.tipo === "nota_proyecto" ? it.descripcion ?? it.titulo : it.titulo ?? it.descripcion) ?? "",
-          proyecto: pName(it.projectIdGuess) ?? undefined,
-          responsable: it.tipo === "tarea" ? uName(it.assigneeIdGuess) ?? undefined : undefined,
-          fecha_limite: it.tipo === "tarea" ? it.fecha ?? undefined : undefined,
-          descripcion: it.tipo === "tarea" && it.descripcion ? it.descripcion : undefined,
-          pingear: it.pingear && !!it.projectIdGuess ? true : undefined,
-          avisar_al_terminar: it.pingear && it.pingRecipientIdsGuess.length ? it.pingRecipientIdsGuess.map((id) => uName(id)).filter((x): x is string => !!x) : undefined,
-          requiere_entregable: it.requiereEntregable || undefined,
-          instrucciones_entregable: it.instruccionesEntregable ?? undefined,
-          _proyectoMencionado: it.projectNameRaw, _responsableMencionado: it.assigneeNameRaw,
-        }))
-        const lines = out.map((it, i) => {
-          const warn: string[] = []
-          if (it._proyectoMencionado && !it.proyecto) warn.push(`proyecto "${it._proyectoMencionado}" no encontrado`)
-          if (it.tipo === "nota" && !it.proyecto) warn.push("las notas necesitan proyecto")
-          if (it._responsableMencionado && !it.responsable) warn.push(`"${it._responsableMencionado}" no encontrado en el equipo`)
-          const extra = [
-            it.descripcion ? `   Descripción: ${it.descripcion}` : "",
-            it.requiere_entregable ? `   📎 Pide entregable${it.instrucciones_entregable ? `: ${it.instrucciones_entregable}` : ""}` : "",
-            it.pingear ? `   🔔 Ping al completar: ${it.avisar_al_terminar?.length ? it.avisar_al_terminar.join(", ") : "equipo del proyecto"}` : "",
-          ].filter(Boolean).join("\n")
-          return `${i + 1}. ${it.tipo === "tarea" ? "☐ Tarea" : "📝 Nota"}: ${it.texto}\n   ${it.proyecto ?? "sin proyecto"}${it.responsable ? ` · ${it.responsable}` : ""}${it.fecha_limite ? ` · vence ${it.fecha_limite}` : ""}${extra ? `\n${extra}` : ""}${warn.length ? `\n   ⚠️ ${warn.join("; ")}` : ""}`
-        })
-        const clean = out.map(({ _proyectoMencionado, _responsableMencionado, ...rest }) => { void _proyectoMencionado; void _responsableMencionado; return rest })
-        return textResult(`Vista previa (nada creado todavía):\n${lines.join("\n")}\n\nMuestra esto al usuario. Si lo aprueba (o tras aplicar sus ajustes), llama de nuevo con confirmar: true e items:\n${JSON.stringify(clean)}`)
-      }
-
-      if (!confirmar) {
-        return textResult(`Crearía ${items.length} elemento(s):\n${items.map((it, i) => `${i + 1}. ${it.tipo === "tarea" ? "☐" : "📝"} ${it.texto} · ${it.proyecto ?? "sin proyecto"}${it.responsable ? ` · ${it.responsable}` : ""}${it.fecha_limite ? ` · vence ${it.fecha_limite}` : ""}${it.pingear ? " · 🔔 ping" : ""}${it.requiere_entregable ? " · 📎 entregable" : ""}${it.descripcion ? " · con descripción" : ""}`).join("\n")}\n\nNo se creó nada. Si es correcto, vuelve a llamar con confirmar: true.`)
-      }
-      const done: string[] = [], failed: string[] = []
-      for (const [i, it] of items.entries()) {
-        try {
-          const projectId = await resolveProjectId(it.proyecto)
-          if (it.tipo === "nota") {
-            if (!projectId) throw new Error("las notas necesitan proyecto")
-            const wantsTeam = !!it.avisar_a && ["todos", "equipo", "todo el equipo"].includes(it.avisar_a.trim().toLowerCase())
-            const recipientId = !wantsTeam && it.avisar_a ? await resolveAssigneeId(it.avisar_a) : null
-            await addLogEntry(projectId, it.texto, actingProfileId, { team: wantsTeam, recipientIds: recipientId ? [recipientId] : undefined })
-          } else {
-            const fd = new FormData()
-            fd.set("title", it.texto)
-            fd.set("status", "Todo")
-            if (projectId) fd.set("project_id", projectId)
-            const assigneeId = await resolveAssigneeId(it.responsable)
-            if (assigneeId) fd.set("assignee_id", assigneeId)
-            if (it.fecha_limite) fd.set("due_date", it.fecha_limite)
-            if (it.descripcion?.trim()) fd.set("description", it.descripcion.trim())
-            if (it.requiere_entregable) {
-              fd.set("requires_deliverable", "true")
-              if (it.instrucciones_entregable?.trim()) fd.set("deliverable_instructions", it.instrucciones_entregable.trim())
-            }
-            const pinged = !!it.pingear && !!projectId
-            fd.set("is_pinged", String(pinged))
-            if (pinged && it.avisar_al_terminar?.length) {
-              const ids = (await Promise.all(it.avisar_al_terminar.map((n) => resolveAssigneeId(n)))).filter(Boolean)
-              fd.set("ping_recipient_ids_json", JSON.stringify(ids))
-            }
-            await createTask(fd, actingProfileId)
-          }
-          done.push(`${i + 1}. ${it.texto}`)
-        } catch (e) { failed.push(`${i + 1}. ${it.texto} — ${e instanceof Error ? e.message : e}`) }
-      }
-      return textResult(`${done.length ? `✅ Creado (${done.length}):\n${done.join("\n")}` : ""}${failed.length ? `\n\n❌ No se pudo (${failed.length}):\n${failed.join("\n")}` : ""}`)
     },
   )
 

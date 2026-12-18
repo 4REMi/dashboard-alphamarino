@@ -9,11 +9,11 @@
 
 Un servidor MCP (Model Context Protocol) remoto que deja usar un chat de IA
 (Claude, o cualquier cliente compatible con MCP) como un TERCER canal de entrada
-al dashboard — junto a la UI normal y Captura rápida — sin abrir el dashboard ni
+al dashboard — junto a la UI normal y Telegram — sin abrir el dashboard ni
 estar en el grupo de Telegram. Alguien con su key personal configurada le escribe
 en lenguaje natural a Claude ("créame una tarea para revisar el brief de GARMAC
 para el viernes") y Claude llama la tool correspondiente, que ejecuta la MISMA
-lógica que ya usa Captura rápida.
+lógica que ya usa la UI del dashboard.
 
 **Decisión explícita, distinta a como funciona Telegram**: cada tool call corre
 con los MISMOS permisos que ya tiene esa persona en el dashboard
@@ -34,7 +34,7 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   `addLogEntry`) — cuando viene con un valor, la función salta el
   `supabase.auth.getUser()` normal (una llamada de MCP no tiene cookies/sesión de
   navegador) y en su lugar corre el MISMO chequeo de permiso contra ESE profile,
-  vía el cliente admin. Cuando se omite (la UI normal, Captura rápida), la
+  vía el cliente admin. Cuando se omite (la UI normal), la
   función se comporta exactamente igual que antes — es un parámetro aditivo, no
   un cambio de comportamiento para nadie más.
   **Seguridad (2026-11-06)**: toda action exportada de un archivo `"use server"`
@@ -140,15 +140,10 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   la herramienta lo dice. Flujo típico: `meta_activos_cuenta` →
   `meta_publicaciones` → elegir → crear campaña/conjunto →
   `meta_promocionar_publicacion`.
-- **Captura rápida** (`captura_rapida` en `lib/mcp/tools.ts`): misma IA que el
-  botón del dashboard (`interpretStandup` en `lib/standup-core.ts`, que también
-  usa `processStandup`). Siempre dos pasos: con `texto` regresa vista previa
-  numerada + `items` (JSON); con `items` + `confirmar: true` crea tareas
-  (`createTask`) y notas (`addLogEntry`). Claude puede ajustar los items entre
-  pasos. Las tareas llevan también `descripcion` y `pingear`/`avisar_al_terminar`
-  (la IA los propone si el texto lo da). `agregar_nota_proyecto` acepta además `categoria`, `fecha_evento` y
-  `fijar` (contexto fijo). `crear_tarea`/`agregar_nota_proyecto` siguen
-  directas (una sola cosa puntual).
+- **Captura rápida** (`captura_rapida`): **retirada el 2026-12-18**, junto con
+  la del dashboard. El chat separa el texto por su cuenta y llama `crear_tarea`
+  / `agregar_nota_proyecto` por cada item. `agregar_nota_proyecto` acepta
+  además `categoria`, `fecha_evento` y `fijar` (contexto fijo).
 - **Entregables de ofertas**: `crear_oferta` acepta `entregables` (texto de venta,
   control, cadencia, cantidad) y `oferta_entregables` agrega/edita/quita/mueve
   líneas (por número o texto) con vista previa antes → después. Guarda con
@@ -267,7 +262,7 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   de IA del bot para esto (más superficie de error por poca ganancia), y el
   bot es un camino que se dejó intacto a propósito.
 - **Resolución de proyecto/persona por nombre**: un chat no tiene el `<select>`
-  de proyecto que sí tiene Captura rápida — las tools de MCP reciben el NOMBRE
+  de proyecto que sí tiene el formulario del dashboard — las tools de MCP reciben el NOMBRE
   (`proyecto`, `asignado_a`) y lo resuelven con un `ilike` parcial
   (`lib/mcp/tools.ts`). Cero coincidencias o 2+ coincidencias ambiguas se
   regresan como error de texto (para que el chat le pida a la persona ser más
@@ -576,8 +571,8 @@ una línea de tiempo agrupada por día (Hoy/Ayer, hora de CDMX) con buscador.
 
 **Bitácora solo explícita (2026-10-16):** ninguna herramienta MCP escribe en la
 bitácora por su cuenta. Meta y entregables (marcar, ajustar, agregar, quitar)
-van a `ai_activity`. La bitácora solo recibe `agregar_nota_proyecto` y notas de
-`captura_rapida`, y las descripciones indican usarlas únicamente cuando el
+van a `ai_activity`. La bitácora solo recibe `agregar_nota_proyecto` (antes también las notas de
+`captura_rapida`, ya retirada), y las descripciones indican usarlas únicamente cuando el
 usuario lo pide.
 
 **meta_estado_cliente con embudo (2026-10-19):** además de gasto/resultados/CTR,
