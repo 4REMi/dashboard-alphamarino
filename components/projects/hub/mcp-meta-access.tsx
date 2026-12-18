@@ -1,19 +1,22 @@
 "use client"
 
 import { useState } from "react"
-import { Lock, Plug } from "lucide-react"
-import { setProjectMcpMeta, type ProjectAiPermissions, type McpAccessLevel } from "@/lib/actions/ai-permissions"
+import Link from "next/link"
+import { Lock, Plug, Loader2 } from "lucide-react"
+import { setProjectMcpMeta, setProjectMcpMetaPerson, type ProjectAiPermissions, type McpAccessLevel, type McpPersonAccess } from "@/lib/actions/ai-permissions"
 import { cn } from "@/lib/utils"
 
 // Sección "Conexión MCP" de la tarjeta Cuenta publicitaria: qué puede hacer la
 // IA del equipo (vía MCP) con las campañas de Meta de este proyecto, y el
 // desglose por persona. Solo admin cambia los interruptores.
 
-const LEVEL: Record<McpAccessLevel, { label: string; cls: string }> = {
-  edita: { label: "Edita", cls: "bg-violet-100 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300" },
-  lee: { label: "Solo lee", cls: "bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300" },
-  nada: { label: "Sin acceso", cls: "bg-muted text-muted-foreground" },
-}
+const LEVELS: { key: McpAccessLevel; label: string }[] = [
+  { key: "nada", label: "Sin acceso" },
+  { key: "lee", label: "Solo lee" },
+  { key: "edita", label: "Edita" },
+]
+const RANK: Record<McpAccessLevel, number> = { nada: 0, lee: 1, edita: 2 }
+const LABEL: Record<McpAccessLevel, string> = { nada: "Sin acceso", lee: "Solo lee", edita: "Edita" }
 const ROLE = { admin: "Admin", subadmin: "Subadmin", employee: "Empleado" } as const
 
 function Switch({ on, disabled, onClick, label }: { on: boolean; disabled?: boolean; onClick: () => void; label: string }) {
@@ -36,6 +39,23 @@ export function McpMetaAccess({ projectId, initial, canToggle }: { projectId: st
   const [state, setState] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [savingPerson, setSavingPerson] = useState<string | null>(null)
+
+  async function setPerson(person: McpPersonAccess, level: McpAccessLevel) {
+    if (level === person.level) return
+    const prev = state
+    setSavingPerson(person.id)
+    setError(null)
+    setState({ ...state, people: state.people.map((x) => (x.id === person.id ? { ...x, level, setting: level } : x)) })
+    try {
+      setState(await setProjectMcpMetaPerson(projectId, person.id, level))
+    } catch (e) {
+      setState(prev)
+      setError(e instanceof Error ? e.message : "No se pudo guardar")
+    } finally {
+      setSavingPerson(null)
+    }
+  }
 
   async function save(read: boolean, write: boolean) {
     if (write && !state.metaWrite && !confirm("¿Permitir que la IA (MCP) MODIFIQUE las campañas de Meta de este proyecto? Aplica a quienes tengan el permiso personal de editar.")) return
@@ -96,22 +116,67 @@ export function McpMetaAccess({ projectId, initial, canToggle }: { projectId: st
       </div>
       {error && <p className="px-3 pb-2 text-xs text-destructive">{error}</p>}
       <div className="border-t border-border bg-muted/20 px-3 py-2.5">
-        <p className="mb-1.5 text-xs font-medium text-foreground">Quién puede qué en este proyecto</p>
+        <p className="text-xs font-medium text-foreground">Quién puede qué en este proyecto</p>
         {state.people.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Nadie además de ti.</p>
+          <p className="mt-1.5 text-xs text-muted-foreground">Nadie además de ti.</p>
         ) : (
-          <ul className="space-y-1">
+          <ul className="mt-1 divide-y divide-border/50">
             {state.people.map((p) => (
-              <li key={p.id} className="flex items-center gap-2 text-xs">
-                <span className="min-w-0 flex-1 truncate text-foreground">{p.name} <span className="text-muted-foreground">· {ROLE[p.role]}</span></span>
-                <span className="hidden truncate text-muted-foreground sm:inline">{p.reason}</span>
-                <span title={p.reason} className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium", LEVEL[p.level].cls)}>{LEVEL[p.level].label}</span>
+              <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2">
+                <div className="min-w-[12rem] flex-1">
+                  <p className="truncate text-sm text-foreground">{p.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {ROLE[p.role]}
+                    {p.role !== "admin" && p.capReason && (
+                      <>
+                        {" · "}{p.capReason}
+                        {canToggle && p.capReason.startsWith("Su perfil") && (
+                          <> · <Link href={`/employees/${p.id}`} className="underline underline-offset-2 hover:text-foreground">cambiar</Link></>
+                        )}
+                      </>
+                    )}
+                  </p>
+                </div>
+                {p.role === "admin" ? (
+                  <span className="text-xs text-muted-foreground">Acceso total</span>
+                ) : canToggle ? (
+                  <div className="flex items-center gap-2">
+                    {savingPerson === p.id && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />}
+                    <div role="radiogroup" aria-label={`Acceso de ${p.name}`} className="inline-flex rounded-md border border-border bg-background p-0.5">
+                      {LEVELS.map((l) => {
+                        const blocked = RANK[l.key] > RANK[p.cap]
+                        const active = p.level === l.key
+                        return (
+                          <button
+                            key={l.key}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={blocked || savingPerson !== null}
+                            title={blocked ? `No disponible: ${p.capReason.toLowerCase()}` : undefined}
+                            onClick={() => setPerson(p, l.key)}
+                            className={cn(
+                              "rounded px-2 py-1 text-xs font-medium transition-colors",
+                              active
+                                ? l.key === "edita" ? "bg-violet-600 text-white" : l.key === "lee" ? "bg-sky-600 text-white" : "bg-foreground/80 text-background"
+                                : blocked ? "cursor-not-allowed text-muted-foreground/40" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                            )}
+                          >
+                            {l.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-xs text-foreground">{LABEL[p.level]}</span>
+                )}
               </li>
             ))}
           </ul>
         )}
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Se necesitan las dos llaves: el permiso de la persona (su perfil → Permisos) y el del proyecto. Los empleados solo operan en proyectos donde son miembros.
+          Cada persona queda con lo más bajo entre: lo que elijas aquí, su perfil (Permisos) y los interruptores de arriba. Los empleados solo operan en proyectos donde son miembros.
           {state.updatedBy && state.updatedAt && <> Último cambio: {state.updatedBy}, {new Date(state.updatedAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "America/Mexico_City" })}.</>}
         </p>
       </div>

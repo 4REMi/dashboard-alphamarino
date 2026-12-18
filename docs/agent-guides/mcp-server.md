@@ -70,6 +70,14 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
      apagado por defecto; sin leer no hay editar). Sin fila = leer sí, editar no.
   3. **Employee: solo en proyectos donde es miembro** (`project_members`).
      Subadmin, en todos. **Admin siempre pasa** todo.
+  4. **Nivel por persona en el proyecto** (migración 147, tabla
+     `project_mcp_meta_access`): en el desglose "Quién puede qué", admin elige
+     para cada subadmin/empleado "Sin acceso", "Solo lee" o "Edita"
+     (`setProjectMcpMetaPerson`). Sin fila = sin restricción extra. Las
+     opciones por encima de su tope (perfil, interruptores, membresía) salen
+     deshabilitadas con el motivo. Si no se puede leer la tabla, editar cuenta
+     como no permitido.
+  El nivel real de cada persona es el **más bajo** de las cuatro.
   Toda herramienta de Meta llama primero a `requireMetaUser` (permiso personal
   de ver); las que tocan un proyecto llaman `requireMetaAccess(..., "read" |
   "write")` después de resolverlo y antes de la vista previa. Si falla la

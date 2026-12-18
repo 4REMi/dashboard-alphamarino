@@ -44,6 +44,8 @@ export async function requireEditor(ctx: ToolCtx): Promise<string> {
 // - Proyecto: project_ai_permissions.meta_read / meta_write (migraciones
 //   145-146; lo cambia solo admin en el proyecto → Cuenta publicitaria →
 //   Conexión MCP). Sin fila: leer encendido, editar apagado.
+// - Persona en el proyecto: project_mcp_meta_access.level (migración 147),
+//   elegido por admin en el desglose; gana el nivel más bajo de todos.
 // - Employee: solo en proyectos donde es miembro. Admin siempre pasa.
 // Si falla la lectura del proyecto, editar cuenta como apagado (falla cerrado).
 type MetaMode = "read" | "write"
@@ -64,10 +66,11 @@ export async function requireMetaUser(ctx: ToolCtx): Promise<string> {
 
 /** Segunda revisión, ya con el proyecto resuelto: ¿puede leer/editar Meta en ESTE proyecto? */
 export async function requireMetaAccess(profileId: string, c: { projectId: string; name: string }, mode: MetaMode) {
-  const [me, { data: perm }, { data: member }] = await Promise.all([
+  const [me, { data: perm }, { data: member }, { data: person, error: personErr }] = await Promise.all([
     metaProfile(profileId),
     db().from("project_ai_permissions").select("meta_read, meta_write").eq("project_id", c.projectId).maybeSingle(),
     db().from("project_members").select("profile_id").eq("project_id", c.projectId).eq("profile_id", profileId).maybeSingle(),
+    db().from("project_mcp_meta_access").select("level").eq("project_id", c.projectId).eq("profile_id", profileId).maybeSingle(),
   ])
   if (me?.role === "admin") return
   if (!can(me, "mcp_meta_read")) throw new Error("Tu usuario no tiene permiso para ver campañas de Meta desde el MCP.")
@@ -75,9 +78,14 @@ export async function requireMetaAccess(profileId: string, c: { projectId: strin
   const projRead = perm ? perm.meta_read !== false : true
   const projWrite = projRead && perm?.meta_write === true
   if (!projRead) throw new Error(`En ${c.name} la conexión MCP no puede leer las campañas de Meta. Un admin lo enciende en el proyecto → Cuenta publicitaria → Conexión MCP.`)
+  // Nivel por persona en este proyecto (migración 147). Si no se pudo leer,
+  // editar cuenta como no permitido (falla cerrado); leer sigue su curso.
+  const level = person?.level as "nada" | "lee" | "edita" | undefined
+  if (level === "nada") throw new Error(`Un admin te quitó el acceso a Meta por MCP en ${c.name}.`)
   if (mode === "write") {
     if (!can(me, "mcp_meta_write")) throw new Error("Tu usuario solo puede ver campañas de Meta desde el MCP, no modificarlas. Lo da un admin en tu perfil → Permisos.")
     if (!projWrite) throw new Error(`En ${c.name} la conexión MCP solo puede leer las campañas: no puede modificarlas. Un admin lo enciende en el proyecto → Cuenta publicitaria → Conexión MCP.`)
+    if (personErr || level === "lee") throw new Error(`En ${c.name} tu acceso a Meta por MCP es solo de lectura.`)
   }
 }
 
