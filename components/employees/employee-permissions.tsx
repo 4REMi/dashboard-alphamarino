@@ -5,8 +5,10 @@ import { updateUserPermissions } from "@/lib/actions/employees"
 import { can } from "@/lib/permissions"
 import type { UserPermissions } from "@/lib/permissions"
 import type { Profile } from "@/lib/types"
+import type { WatcherAccess } from "@/lib/actions/watcher-access"
+import { WatcherGroupsAccess } from "@/components/employees/watcher-groups-access"
 
-const PERMISSION_LABELS: { key: keyof UserPermissions; label: string; description: string }[] = [
+const PERMISSION_LABELS: { key: keyof UserPermissions; label: string; description: string; onlyFor?: Profile["role"] }[] = [
   {
     key: "view_project_financials",
     label: "Ver finanzas de proyectos",
@@ -77,13 +79,20 @@ const PERMISSION_LABELS: { key: keyof UserPermissions; label: string; descriptio
     label: "MCP · Editar campañas de Meta",
     description: "Su IA puede pausar, cambiar presupuesto y crear o editar anuncios. Requiere \"Ver\" y que el proyecto permita editar.",
   },
+  {
+    key: "mcp_whatsapp",
+    label: "MCP · Watcher de WhatsApp (Arturo)",
+    description: "Su IA puede leer y revisar los grupos que escucha el número de los agentes y aprobar lo que proponga. Los grupos se eligen abajo.",
+    onlyFor: "subadmin",
+  },
 ]
 
 interface Props {
   employee: Profile
+  watcher?: WatcherAccess | null // solo subadmin: grupos del Watcher de WhatsApp
 }
 
-export function EmployeePermissions({ employee }: Props) {
+export function EmployeePermissions({ employee, watcher }: Props) {
   const [permissions, setPermissions] = useState<UserPermissions>(
     (employee.permissions ?? {}) as UserPermissions
   )
@@ -110,13 +119,11 @@ export function EmployeePermissions({ employee }: Props) {
 
   return (
     <div className="space-y-1">
-      {PERMISSION_LABELS.map(({ key, label, description }) => {
+      {PERMISSION_LABELS.filter((p) => !p.onlyFor || p.onlyFor === employee.role).map(({ key, label, description }) => {
         const value = can({ role: employee.role, permissions }, key)
         return (
-          <div
-            key={key}
-            className="flex items-center justify-between py-3 px-1 border-b border-border/50 last:border-0"
-          >
+          <div key={key} className="border-b border-border/50 last:border-0">
+          <div className="flex items-center justify-between py-3 px-1">
             <div className="flex-1 min-w-0 pr-4">
               <p className="text-sm font-medium text-foreground">{label}</p>
               <p className="text-xs text-muted-foreground mt-0.5">{description}</p>
@@ -136,6 +143,8 @@ export function EmployeePermissions({ employee }: Props) {
                 }`}
               />
             </button>
+          </div>
+          {key === "mcp_whatsapp" && value && watcher && <WatcherGroupsAccess profileId={employee.id} initial={watcher} />}
           </div>
         )
       })}

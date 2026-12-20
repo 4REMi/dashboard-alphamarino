@@ -57,10 +57,11 @@ const fmtAt = (iso: string) =>
 // ── Grupos ────────────────────────────────────────────────────────
 
 // Grupos donde está el número de los agentes: los que tienen al menos un
-// mensaje guardado por el gateway.
-export async function listAgentGroups(): Promise<AgentGroup[]> {
+// mensaje guardado por el gateway. allowed = solo esos chats (acceso de un
+// subadmin, ver requireWatcher); null = todos.
+export async function listAgentGroups(allowed: Set<string> | null = null): Promise<AgentGroup[]> {
   const { data: ids } = await db().rpc("agent_wa_chat_ids")
-  const chatIds = ((ids ?? []) as { chat_id: string }[]).map((r) => r.chat_id)
+  const chatIds = ((ids ?? []) as { chat_id: string }[]).map((r) => r.chat_id).filter((id) => !allowed || allowed.has(id))
   if (!chatIds.length) return []
   const { data } = await db().from("whatsapp_chats").select("id, jid, name, kind, project_id, projects(name)").in("id", chatIds).order("name")
   return (data ?? []).map((c) => ({
@@ -74,13 +75,13 @@ export async function listAgentGroups(): Promise<AgentGroup[]> {
 }
 
 // Un grupo por jid exacto o por nombre (exacto antes que parcial).
-export async function resolveAgentGroup(query: string): Promise<AgentGroup> {
-  const groups = await listAgentGroups()
+export async function resolveAgentGroup(query: string, allowed: Set<string> | null = null): Promise<AgentGroup> {
+  const groups = await listAgentGroups(allowed)
   const q = norm(query)
   const hit = groups.filter((g) => g.jid === query.trim())
   const exact = hit.length ? hit : groups.filter((g) => norm(g.name) === q)
   const hits = exact.length ? exact : groups.filter((g) => norm(g.name).includes(q) || norm(g.projectName ?? "").includes(q))
-  if (!hits.length) throw new Error(`No encontré el grupo «${query}» entre los grupos del número de los agentes. Llama grupos_whatsapp sin grupo para ver la lista.`)
+  if (!hits.length) throw new Error(`No encontré el grupo «${query}» entre los grupos del número de los agentes${allowed ? " a los que tienes acceso" : ""}. Llama grupos_whatsapp sin grupo para ver la lista.`)
   if (hits.length > 1) throw new Error(`«${query}» coincide con varios grupos: ${hits.map((h) => `«${h.name}»`).join(", ")}. Sé más específico.`)
   return hits[0]
 }

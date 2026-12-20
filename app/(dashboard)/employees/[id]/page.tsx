@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ArrowLeft, Mail, Phone, Briefcase } from "lucide-react"
 import { EmployeeEditActions } from "@/components/employees/employee-edit-actions"
 import { EmployeePermissions } from "@/components/employees/employee-permissions"
+import { getWatcherAccess } from "@/lib/actions/watcher-access"
 import { TelegramLink } from "@/components/employees/telegram-link"
 import { McpApiKeys } from "@/components/employees/mcp-api-keys"
 import { CompensationCard } from "@/components/employees/compensation-card"
@@ -34,6 +35,8 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
   ])
   const { data: currentProfile } = await supabase.from("profiles").select("role").eq("id", user!.id).single()
   const isAdmin = currentProfile?.role === "admin"
+  // Grupos del Watcher de WhatsApp: solo lo ve admin y solo aplica a subadmin.
+  const watcher = isAdmin && profile.role === "subadmin" ? await getWatcherAccess(profile.id).catch(() => null) : null
 
   const initials = profile.full_name.split(" ").map((n: string) => n[0]).join("").toUpperCase().slice(0, 2)
 
@@ -144,7 +147,7 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
             <CardTitle className="text-sm font-semibold">Permisos</CardTitle>
           </CardHeader>
           <CardContent>
-            <EmployeePermissions employee={profile as Profile} />
+            <EmployeePermissions employee={profile as Profile} watcher={watcher} />
           </CardContent>
         </Card>
       )}

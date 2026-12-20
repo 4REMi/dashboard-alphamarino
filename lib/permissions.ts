@@ -17,6 +17,8 @@ export type UserPermissions = {
   edit_cycle_dates?: boolean         // correct a paid media cycle's start/end date after creation
   mcp_meta_read?: boolean            // su IA (MCP) puede leer campañas de Meta (ver lib/mcp/meta-tools.ts)
   mcp_meta_write?: boolean           // su IA (MCP) puede modificar campañas de Meta (exige también mcp_meta_read)
+  mcp_whatsapp?: boolean             // su IA (MCP) puede usar el Watcher de WhatsApp (Arturo). Solo subadmin; ver lib/mcp/watcher-tools.ts
+  mcp_whatsapp_all_groups?: boolean  // …en todos los grupos (incluidos los nuevos); si no, solo los de whatsapp_chat_access
 }
 
 // Defaults per role (admin always returns true without checking)
@@ -37,6 +39,8 @@ const SUBADMIN_DEFAULTS: Required<UserPermissions> = {
   edit_cycle_dates: true,
   mcp_meta_read: true,
   mcp_meta_write: true,
+  mcp_whatsapp: false,
+  mcp_whatsapp_all_groups: false,
 }
 
 const EMPLOYEE_DEFAULTS: Required<UserPermissions> = {
@@ -56,6 +60,8 @@ const EMPLOYEE_DEFAULTS: Required<UserPermissions> = {
   edit_cycle_dates: false,
   mcp_meta_read: false,
   mcp_meta_write: false,
+  mcp_whatsapp: false,
+  mcp_whatsapp_all_groups: false,
 }
 
 export function can(

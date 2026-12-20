@@ -4,7 +4,7 @@
 tablas `agents*` en Supabase + tools del MCP (`enviar_mensaje_grupo`,
 `historial_grupo` para agentes; `grupos_whatsapp`, `revisar_grupos`,
 `pasos_pendientes`, `resolver_paso`, `ligar_grupo` para el Watcher).
-**Para quién:** admin (alta, asignación y apagado de agentes); admin/subadmin (Watcher)
+**Para quién:** admin (alta, asignación y apagado de agentes); Watcher: admin y los subadmin a los que admin les dé acceso
 **Actualizado:** 2026-12-20
 
 ## Qué es y para qué sirve
@@ -132,8 +132,17 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   persona devuelven error.
 - El agente PM es `employee`: no ve los chats del piloto de la extensión
   (`contexto_cliente`, `mensajes_cliente` son solo admin/subadmin).
-- Las herramientas del Watcher son solo admin/subadmin (la misma regla que el
-  resto de WhatsApp). Un agente `employee` no puede usarlas.
+- **Watcher: admin siempre; subadmin solo si admin se lo da**, en su ficha
+  (Empleados → la persona → Permisos → "MCP · Watcher de WhatsApp (Arturo)").
+  Apagado por defecto. Al encenderlo, admin elige los grupos: "Todos (incluye
+  los nuevos)" (`mcp_whatsapp_all_groups`) o "Solo los que elija"
+  (`whatsapp_chat_access`, migración 149). Un subadmin no ve ni el nombre de
+  los grupos que no tiene; tampoco sus pasos por aprobar. `ligar_grupo` es
+  solo admin. Employee y agentes: nunca. Lo aplica `requireWatcher`
+  (`lib/mcp/watcher-tools.ts`).
+- Las demás herramientas de WhatsApp del piloto (`mensajes_cliente`,
+  `contexto_cliente`, `briefing_cliente`…) siguen siendo admin/subadmin sin
+  este filtro por grupo.
 
 ## Dónde vive esto en el código
 
@@ -149,5 +158,7 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   bucket `agent-wa-media`, `agent_wa_chat_ids()`.
 - `lib/inbox/agent-groups.ts`: grupos, mensajes, transcripción y revisión
   (llama a `processInbox` de `lib/inbox/whatsapp.ts`).
-- `lib/mcp/watcher-tools.ts`: las herramientas del Watcher.
+- `lib/mcp/watcher-tools.ts`: las herramientas del Watcher y `requireWatcher`.
+- `supabase/migrations/149_whatsapp_chat_access.sql`, `lib/actions/watcher-access.ts`,
+  `components/employees/watcher-groups-access.tsx`: acceso por subadmin y grupo.
 - Siguientes fases: `roadmap/agentes-autonomos.md`.

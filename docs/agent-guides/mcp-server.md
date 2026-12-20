@@ -880,7 +880,10 @@ Con la key de una persona devuelven error. Detalle en
 
 ## Watcher de WhatsApp (Arturo on-demand) — 2026-12-20
 
-`lib/mcp/watcher-tools.ts` → `lib/inbox/agent-groups.ts`. Solo admin/subadmin.
+`lib/mcp/watcher-tools.ts` → `lib/inbox/agent-groups.ts`. Admin siempre;
+subadmin solo con el permiso `mcp_whatsapp` y solo en sus grupos
+(`mcp_whatsapp_all_groups` o `whatsapp_chat_access`), lo elige admin en
+Empleados → Permisos. `ligar_grupo`: solo admin.
 Leen lo que escucha el número de los agentes en los grupos de proyecto
 (`agent_wa_messages`, lo guarda `agent-runtime/`) y corren el análisis del
 piloto de la extensión sin Chrome. Nunca escriben en WhatsApp. Detalle en
