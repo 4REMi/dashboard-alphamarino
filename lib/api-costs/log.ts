@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server"
 import { estimateCost, replicateImageCost } from "@/lib/api-costs/pricing"
 import { estimateImageCostUsd, estimateVideoCostUsd } from "@/lib/actions/ad-nodes/providers/pricing"
 import type { FeatureKey } from "@/lib/api-costs/features"
+import { getTrustedProfileId } from "@/lib/trusted-context"
 
 // Registro de costos de APIs externas (tabla api_calls, migración 144).
 //
@@ -65,8 +66,13 @@ async function sessionProfileId(): Promise<string | null> {
   }
 }
 
+// Sin sesión (MCP, Telegram, cron) se usa el perfil autenticado de la
+// petición de confianza, si lo hay: así el gasto del MCP queda a nombre de
+// quien llamó la herramienta.
 function whoFor(ctx: CallContext): Promise<string | null> {
-  return ctx.profileId !== undefined ? Promise.resolve(ctx.profileId) : sessionProfileId()
+  if (ctx.profileId !== undefined) return Promise.resolve(ctx.profileId)
+  const trusted = getTrustedProfileId()
+  return sessionProfileId().then((id) => id ?? trusted)
 }
 
 // after() solo existe dentro de una petición de Next; afuera (scripts) se

@@ -5,8 +5,9 @@
 
 import { ExtensionError } from "@/lib/ad-lab/extension"
 import { trackedFetch } from "@/lib/api-costs/log"
+import type { FeatureKey } from "@/lib/api-costs/features"
 
-const track = trackedFetch({ feature: "whatsapp.transcribir" })
+type Track = typeof fetch
 
 export const MAX_AUDIO_B64 = 4_000_000 // ~3 MB de audio por envío (WhatsApp: ~1 min ≈ 100 KB)
 const str = (v: unknown, max = 4000) => (typeof v === "string" ? v.slice(0, max) : "")
@@ -29,7 +30,7 @@ const GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 const GROQ_MODEL = process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo"
 const EXT: Record<string, string> = { "audio/ogg": "ogg", "audio/opus": "opus", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "m4a", "audio/webm": "webm", "audio/wav": "wav", "audio/x-wav": "wav", "audio/flac": "flac" }
 
-async function transcribeGroq(audio: { base64: string; mime: string }, key: string): Promise<string> {
+async function transcribeGroq(audio: { base64: string; mime: string }, key: string, track: Track): Promise<string> {
   const form = new FormData()
   const bytes = Buffer.from(audio.base64, "base64")
   form.set("file", new Blob([bytes], { type: audio.mime }), `nota.${EXT[audio.mime] ?? "ogg"}`)
@@ -56,16 +57,18 @@ async function transcribeGroq(audio: { base64: string; mime: string }, key: stri
   throw new Error(last || "Groq sin respuesta")
 }
 
-export async function transcribe(audio: { base64: string; mime: string }): Promise<string> {
+// feature: a qué función se carga el costo (Costos en /actividad-ia).
+export async function transcribe(audio: { base64: string; mime: string }, feature: FeatureKey = "whatsapp.transcribir"): Promise<string> {
+  const track = trackedFetch({ feature })
   const groqKey = process.env.GROQ_API_KEY
   if (groqKey) {
     try {
-      return await transcribeGroq(audio, groqKey)
+      return await transcribeGroq(audio, groqKey, track)
     } catch (e) {
       console.warn("[inbox] Groq falló, uso Gemini:", e instanceof Error ? e.message : e)
     }
   }
-  return transcribeGemini(audio)
+  return transcribeGemini(audio, track)
 }
 
 // ── Respaldo: Gemini (audio en línea) ─────────────────────────────
@@ -74,7 +77,7 @@ const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models"
 const GEMINI_MODELS = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview"]
   .filter((m, i, a): m is string => !!m && a.indexOf(m) === i)
 
-async function transcribeGemini(audio: { base64: string; mime: string }): Promise<string> {
+async function transcribeGemini(audio: { base64: string; mime: string }, track: Track): Promise<string> {
   const key = process.env.GEMINI_API_KEY
   if (!key) throw new Error("Falta GROQ_API_KEY o GEMINI_API_KEY en el servidor")
   let lastError = "sin respuesta"

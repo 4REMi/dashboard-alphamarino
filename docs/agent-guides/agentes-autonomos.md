@@ -1,9 +1,11 @@
 # Agentes autónomos — Guía para agentes
 
-**Ruta:** sin página todavía (Fase 1). Servicio en Railway (`agent-runtime/`) +
-tablas `agents*` en Supabase + tools del MCP `enviar_mensaje_grupo` e `historial_grupo`.
-**Para quién:** admin (alta, asignación y apagado de agentes)
-**Actualizado:** 2026-12-17
+**Ruta:** sin página todavía. Servicio en Railway (`agent-runtime/`) +
+tablas `agents*` en Supabase + tools del MCP (`enviar_mensaje_grupo`,
+`historial_grupo` para agentes; `grupos_whatsapp`, `revisar_grupos`,
+`pasos_pendientes`, `resolver_paso`, `ligar_grupo` para el Watcher).
+**Para quién:** admin (alta, asignación y apagado de agentes); admin/subadmin (Watcher)
+**Actualizado:** 2026-12-20
 
 ## Qué es y para qué sirve
 
@@ -12,6 +14,15 @@ de WhatsApp de cada proyecto, leen lo que dice el cliente, consultan y
 actualizan el dashboard (tareas, bitácora, entregables) y responden en el
 grupo. La meta es la autonomía total; la Fase 1 es la infraestructura mínima
 para que un agente (Project Manager) funcione de punta a punta.
+
+**Watcher (Arturo on-demand), desde 2026-12-20:** el número de los agentes
+escucha todos los grupos a los que se agrega, aunque no haya agentes
+encendidos. Desde cualquier IA conectada al MCP (Claude en el celular, una
+sesión de Claude Code, ChatGPT) se puede leer lo que pasó en esos grupos
+(con notas de voz transcritas) y correr el mismo análisis del piloto de la
+extensión de Chrome, sin Chrome abierto: propone tareas nuevas,
+actualizaciones, tareas resueltas y notas de bitácora, y todo queda por
+aprobar. El Watcher nunca escribe en WhatsApp por su cuenta.
 
 Un agente se comporta como un empleado más: tiene su profile, es miembro de
 sus proyectos y usa las mismas herramientas del MCP que una persona, con los
@@ -39,6 +50,14 @@ mismos permisos. Todo lo que hace queda en `mcp_tool_calls` con su profile_id.
   su nota final (`summary`), tokens y costo estimado.
 - **Bandeja de salida** (`agent_wa_outbox`): mensajes que el agente pidió
   enviar; el gateway los envía.
+- **Watcher:** no es una fila de `agents` ni corre en el runner: son las
+  herramientas del MCP de `lib/mcp/watcher-tools.ts` sobre lo que guardó el
+  gateway. "Arturo" es el nombre con que se le pide.
+- **Revisado:** un mensaje que ya entró a una revisión del Watcher. Se marca
+  en `whatsapp_messages` (la memoria del piloto) con `msg_id = wa_msg_id`; en
+  la siguiente revisión solo cuenta como contexto.
+- **Paso por aprobar** (`whatsapp_items`, `status = pending`): lo que propone
+  la revisión. Es la misma bandeja que la de la extensión.
 
 ## Cómo hacer las acciones comunes
 
@@ -57,6 +76,19 @@ Todo se hace con `agent-runtime/scripts/agente.mjs` (ver `agent-runtime/README.m
 - **Pedirle algo a mano:** insertar en `agent_jobs` un trabajo `manual` con
   `agent_id` y `chat_id`.
 
+Watcher (por el MCP, con la key de un admin/subadmin):
+
+- **Ver qué grupos escucha y qué hay nuevo:** `grupos_whatsapp` sin grupo.
+- **Leer un grupo:** `grupos_whatsapp(grupo, dias?, buscar?)`. Transcribe las
+  notas de voz pendientes (20 por llamada).
+- **Ligar un grupo nuevo a su proyecto:** `ligar_grupo(grupo, proyecto, tipo?)`.
+  Sin proyecto, la revisión no conoce tareas ni bitácora.
+- **Sacar pendientes de lo nuevo:** `revisar_grupos(grupo?)`. Sin grupo, los 4
+  más activos con mensajes sin revisar; volver a llamar para el resto.
+- **Aprobar o descartar:** `pasos_pendientes` → `resolver_paso(id, aprobar |
+  descartar, …)`, con correcciones opcionales (título, detalle, fecha,
+  responsable, proyecto).
+
 ## Reglas y restricciones
 
 - **El agente solo habla con `enviar_mensaje_grupo`.** Su texto final es una
@@ -68,7 +100,20 @@ Todo se hace con `agent-runtime/scripts/agente.mjs` (ver `agent-runtime/README.m
 - **Solo despiertan los mensajes nuevos de otros.** El historial que llega al
   reconectar y lo que envía el propio número se guarda, pero no crea trabajos.
 - **Grupo sin proyecto:** el agente no crea tareas; deja que el equipo atienda.
-- **Notas de voz:** se guardan como `[nota_de_voz]` sin transcribir (pendiente).
+- **Notas de voz:** el gateway las descarga al bucket privado
+  `agent-wa-media` (`media_path`, máx. ~8 MB). Se transcriben cuando el
+  Watcher lee o revisa el grupo, no al llegar, y la transcripción queda en
+  `agent_wa_messages.transcript` para no pagarla dos veces. Las notas de
+  antes del 2026-12-20 no se descargaron: salen como «no se descargó».
+- **El Watcher nunca crea nada solo:** `revisar_grupos` corre con
+  `autoCreate: false`, aunque el chat tenga el Autopiloto encendido. Solo
+  `resolver_paso` ejecuta, y solo cuando alguien lo pide.
+- **Costos:** cada revisión y transcripción del Watcher queda en
+  `api_calls` con las funciones `watcher.interpretar` y `watcher.transcribir`,
+  a nombre de quien llamó la herramienta (Costos en /actividad-ia). Las
+  corridas del runner entran por la vista `api_call_costs` (`agentes.corrida`).
+- **Solo existe lo que llegó después de que el número entró al grupo.**
+  WhatsApp no le da al número el historial anterior.
 - **Secretos:** `agent_secrets` guarda la API key del agente en texto plano y
   no tiene políticas de RLS: solo la lee la service role (el runtime).
   Revocar la key en `mcp_api_keys` deja al agente sin herramientas.
@@ -87,6 +132,8 @@ Todo se hace con `agent-runtime/scripts/agente.mjs` (ver `agent-runtime/README.m
   persona devuelven error.
 - El agente PM es `employee`: no ve los chats del piloto de la extensión
   (`contexto_cliente`, `mensajes_cliente` son solo admin/subadmin).
+- Las herramientas del Watcher son solo admin/subadmin (la misma regla que el
+  resto de WhatsApp). Un agente `employee` no puede usarlas.
 
 ## Dónde vive esto en el código
 
@@ -98,4 +145,9 @@ Todo se hace con `agent-runtime/scripts/agente.mjs` (ver `agent-runtime/README.m
   conector MCP, registro de corridas y costo.
 - `agent-runtime/src/roles.ts`: reglas base y plantillas de rol.
 - `agent-runtime/scripts/agente.mjs`: alta, asignación, encendido.
+- `supabase/migrations/148_watcher_whatsapp.sql`: `media_path`, `transcript`,
+  bucket `agent-wa-media`, `agent_wa_chat_ids()`.
+- `lib/inbox/agent-groups.ts`: grupos, mensajes, transcripción y revisión
+  (llama a `processInbox` de `lib/inbox/whatsapp.ts`).
+- `lib/mcp/watcher-tools.ts`: las herramientas del Watcher.
 - Siguientes fases: `roadmap/agentes-autonomos.md`.

@@ -65,6 +65,9 @@ export interface InboxRunOptions {
   isGroup: boolean
   review: InboxReview | null
   autoCreate: boolean | null // null = lo que diga el chat
+  // Quién corre el análisis: la extensión (por defecto) o el Watcher del
+  // número de agentes (MCP). Solo cambia a qué función se cargan los costos.
+  source?: "extension" | "watcher"
 }
 
 export interface InboxItem {
@@ -337,10 +340,11 @@ async function decideSteps(input: {
   people: string[]
   contextLines: string[]
   transcriptLines: string[]
+  watcher: boolean
 }): Promise<{ resumen: string; respuesta: string | null; pasos: RawStep[] }> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY no configurado")
-  const client = anthropicClient({ feature: "whatsapp.interpretar" }, { apiKey })
+  const client = anthropicClient({ feature: input.watcher ? "watcher.interpretar" : "whatsapp.interpretar" }, { apiKey })
   const today = new Date().toISOString().slice(0, 10)
 
   const prompt = [
@@ -535,7 +539,7 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   await Promise.all(messages.map(async (m) => {
     if (!m.audio) return
     try {
-      transcripts.push({ id: m.id, text: await transcribe(m.audio) })
+      transcripts.push({ id: m.id, text: await transcribe(m.audio, opts.source === "watcher" ? "watcher.transcribir" : "whatsapp.transcribir") })
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e))
     }
@@ -562,7 +566,7 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
     decided = await decideSteps({
       chat, isGroup: opts.isGroup || chat.isGroup, review: opts.review, mode, rules: kindRules(chat, mode, leadLabel), meName: me.name,
       projectName: project?.name ?? null, projectContext: ctx, tasks,
-      defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), contextLines, transcriptLines: lines,
+      defaultAssigneeName: defaultAssignee?.name ?? null, people: people.map((p) => p.name), contextLines, transcriptLines: lines, watcher: opts.source === "watcher",
     })
   } catch (e) {
     await logRun(lines.join("\n"), [], e instanceof Error ? e.message : "Error al interpretar")

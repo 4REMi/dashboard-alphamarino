@@ -2,7 +2,7 @@
 
 **Estado:** mapeado (Fase 1 construida y desplegada)
 **Área:** Infra / Proyectos / WhatsApp
-**Agregado:** 2026-12-17 · **Actualizado:** 2026-12-18 (los agentes viven en el dashboard; WhatsApp es un canal)
+**Agregado:** 2026-12-17 · **Actualizado:** 2026-12-20 (Arturo pasa a ser el Watcher y puente; Watcher on-demand construido)
 
 ## Estrella del norte
 
@@ -47,6 +47,42 @@ del dueño, que junta lo de los demás).
 - Prueba de punta a punta: Arturo (PM) respondió en el grupo piloto real
   (0.0546 USD). Quedó **apagado**.
 
+## Arturo: Watcher y puente (decidido 2026-12-20)
+
+Arturo deja de ser el PM. Es el **Watcher** de los grupos de WhatsApp y el
+**puente** entre las sesiones de IA (Claude Code, Claude en el celular,
+ChatGPT) y las personas:
+- **La mayor parte del tiempo escucha:** reconoce contexto, detecta tareas
+  nuevas, cuáles se actualizan y cuáles se resolvieron. Es el piloto de la
+  extensión de Chrome, pero sin que nadie tenga Chrome abierto.
+- **Sí podrá mandar mensajes,** como puente: cuando una sesión o una persona
+  se lo encarga (p. ej. "pregúntale a Organic si ya mandó los textos"). No es
+  un PM que conteste solo.
+- **Autonomía hoy: on-demand.** Se le pide desde el MCP; todo lo que propone
+  queda por aprobar.
+- El rol PM (que contesta en el grupo) queda para después como otro agente.
+
+### Watcher on-demand ✅ (2026-12-20)
+
+- Migración 148: notas de voz al bucket `agent-wa-media`, transcripción
+  guardada, `agent_wa_chat_ids()`.
+- Gateway: descarga las notas de voz de todos los grupos.
+- Tools del MCP (admin/subadmin): `grupos_whatsapp`, `revisar_grupos`,
+  `pasos_pendientes`, `resolver_paso`, `ligar_grupo`. Reusan `processInbox`
+  del piloto; los costos van a `watcher.*` en Costos.
+
+### Siguiente para Arturo
+
+1. **Puente de salida:** una tool para admin/subadmin, p. ej.
+   `mensaje_por_arturo(grupo, texto)`, que deja el mensaje en
+   `agent_wa_outbox` con confirmación previa de la persona.
+2. **Seguimientos persistentes:** una sesión le encarga a Arturo vigilar algo
+   ("que Organic mande los textos"): `crear_seguimiento` / `seguimientos` /
+   `cerrar_seguimiento`, revisados por horario en el runtime. Escalera:
+   avisar al dueño → recordar al responsable o Telegram → (más adelante, con
+   aprobación) escribirle al cliente.
+3. Revisión automática por horario cuando lo que propone sea confiable.
+
 ## Fase 2 — Motor general + Arturo listo para el cliente
 
 Motor general (para agentes que no viven en WhatsApp):
@@ -61,7 +97,7 @@ Motor general (para agentes que no viven en WhatsApp):
 - Salidas fuera de WhatsApp: notas en la bitácora, completar o crear tareas,
   entregables, escalar por Telegram.
 
-Arturo (PM en el grupo piloto):
+PM que contesta en el grupo (antes era Arturo; ahora será otro agente):
 
 - Ajustar el rol PM: presentarse como Arturo, respuestas cortas, hablar del
   avance en términos de cliente (qué está listo, qué sigue) y no en métricas
@@ -73,7 +109,7 @@ Arturo (PM en el grupo piloto):
 - Revisiones programadas (pg_cron → trabajos `horario`): standup diario en la
   bitácora y seguimiento de pendientes del cliente.
 - Escalar a humanos por Telegram (además de la bitácora).
-- Transcribir notas de voz (reusar `lib/inbox/transcribe.ts`).
+- ~~Transcribir notas de voz~~ (hecho con el Watcher).
 - Activar el plan Hobby de Railway.
 - **Sale de la fase cuando:** varias semanas en los pilotos sin incidentes y con
   respuestas que el equipo no tuvo que corregir.

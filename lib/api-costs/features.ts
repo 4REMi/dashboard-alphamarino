@@ -13,6 +13,10 @@ export const FEATURES = {
   "whatsapp.aviso":         { label: "Redactar aviso al cliente", area: "Piloto WhatsApp" },
   "whatsapp.transcribir":   { label: "Transcribir notas de voz", area: "Piloto WhatsApp" },
 
+  // Watcher de WhatsApp (Arturo on-demand: el número de los agentes, por MCP)
+  "watcher.interpretar":    { label: "Revisar grupos (Watcher)", area: "Watcher WhatsApp" },
+  "watcher.transcribir":    { label: "Transcribir notas de voz (Watcher)", area: "Watcher WhatsApp" },
+
   // Agentes autónomos (agent-runtime, vía agent_runs)
   "agentes.corrida":        { label: "Corrida de agente", area: "Agentes" },
 

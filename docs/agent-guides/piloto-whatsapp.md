@@ -2,7 +2,7 @@
 
 **Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora, tarjeta «Chats de WhatsApp» del proyecto y hub de cotizaciones (`/cotizaciones`)
 **Para quién:** admin y subadmin
-**Actualizado:** 2026-12-18
+**Actualizado:** 2026-12-20
 
 ## Qué es y para qué sirve
 
@@ -34,6 +34,11 @@ prospectos no vienen de campañas y no están en el pipeline de GHL).
 
 También puede **revisar el historial** de una conversación ya empezada (últimos N
 días) y sacar bitácora y/o tareas de lo que ya pasó.
+
+**Sin Chrome (Watcher, 2026-12-20):** el mismo análisis (`processInbox`)
+también corre sobre los grupos donde está el número de los agentes, pedido
+desde el MCP (`revisar_grupos`). Sus pasos llegan a esta misma bandeja y se
+pueden aprobar aquí o con `resolver_paso`. Ver `docs/agent-guides/agentes-autonomos.md`.
 
 ## Conceptos y vocabulario clave
 

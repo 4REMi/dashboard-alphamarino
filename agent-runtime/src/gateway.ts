@@ -1,6 +1,7 @@
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   getContentType,
   isJidGroup,
@@ -19,6 +20,8 @@ import { log } from "./log.js"
 // tiene agentes encendidos, les encola trabajo (con debounce: varios mensajes
 // seguidos → una sola corrida).
 // Salida: vacía agent_wa_outbox (la llena la tool enviar_mensaje_grupo).
+// Notas de voz: se descargan al bucket privado agent-wa-media (media_path);
+// el dashboard las transcribe cuando alguien revisa el grupo (Watcher).
 //
 // Solo grupos: los chats individuales se ignoran a propósito.
 
@@ -111,7 +114,7 @@ async function onMessages(messages: WAMessage[], type: string): Promise<void> {
     try {
       const chat = await chatFor(jid)
       const fromMe = !!msg.key.fromMe
-      await must(
+      const inserted = await must(
         db.from("agent_wa_messages").upsert(
           {
             chat_id: chat.id,
@@ -124,14 +127,45 @@ async function onMessages(messages: WAMessage[], type: string): Promise<void> {
             sent_at: new Date(Number(msg.messageTimestamp ?? Date.now() / 1000) * 1000).toISOString(),
           },
           { onConflict: "chat_id,wa_msg_id", ignoreDuplicates: true },
-        ),
+        ).select("id"),
       )
+      // Con ignoreDuplicates solo regresa la fila si es nueva: así una nota de
+      // voz se descarga una sola vez aunque el mensaje llegue repetido.
+      const newId = inserted?.[0]?.id as string | undefined
+      if (newId && content.mediaKind === "nota_de_voz") await saveVoiceNote(msg, chat.id, newId)
       // Solo los mensajes nuevos de otros despiertan a los agentes (no el
       // historial que llega al reconectar, ni lo que envía el propio bot).
       if (type === "notify" && !fromMe) await enqueueForChat(chat.id)
     } catch (err) {
       log.error({ err, jid }, "no se pudo guardar un mensaje entrante")
     }
+  }
+}
+
+// ── Notas de voz ──────────────────────────────────────────────────
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024 // ~8 MB: más de una hora de nota de voz
+const BUCKET = "agent-wa-media"
+
+async function saveVoiceNote(msg: WAMessage, chatId: string, rowId: string): Promise<void> {
+  try {
+    const audio = normalizeMessageContent(msg.message)?.audioMessage
+    if (!audio || !sock) return
+    if (Number(audio.fileLength ?? 0) > MAX_AUDIO_BYTES) {
+      log.warn({ chatId, rowId }, "nota de voz demasiado grande, no se descarga")
+      return
+    }
+    const s = sock
+    const buf = await downloadMediaMessage(msg, "buffer", {}, {
+      logger: log.child({ mod: "media" }) as never,
+      reuploadRequest: (m) => s.updateMediaMessage(m),
+    })
+    const mime = (audio.mimetype ?? "audio/ogg").split(";")[0]
+    const path = `${chatId}/${rowId}.${mime === "audio/mp4" ? "m4a" : mime === "audio/mpeg" ? "mp3" : "ogg"}`
+    const { error } = await db.storage.from(BUCKET).upload(path, buf, { contentType: mime, upsert: true })
+    if (error) throw error
+    await must(db.from("agent_wa_messages").update({ media_path: path, media_mime: mime }).eq("id", rowId))
+  } catch (err) {
+    log.error({ err, chatId, rowId }, "no se pudo descargar una nota de voz")
   }
 }
 

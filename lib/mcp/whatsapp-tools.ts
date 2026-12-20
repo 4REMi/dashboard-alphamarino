@@ -27,7 +27,7 @@ import { KIND_NAME, LEAD_LABEL, stageLabel, type ChatKind, type SalesStage } fro
 //
 // SIN "use server" a propósito: nada de esto debe ser un endpoint.
 
-interface ToolCtx { http?: { authInfo?: AuthInfo } }
+export interface ToolCtx { http?: { authInfo?: AuthInfo } }
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] })
 const db = () => createAdminClient()
 
@@ -44,7 +44,7 @@ const fmtDay = (iso: string | null | undefined) =>
 const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "America/Mexico_City" })
 
-async function requireManager(ctx: ToolCtx): Promise<string> {
+export async function requireManager(ctx: ToolCtx): Promise<string> {
   const id = ctx.http?.authInfo?.extra?.profileId
   if (typeof id !== "string") throw new Error("No se pudo identificar quién está llamando esta herramienta")
   const { data } = await db().from("profiles").select("role").eq("id", id).single()

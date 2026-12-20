@@ -878,6 +878,26 @@ Con la key de una persona devuelven error. Detalle en
 - `historial_grupo(chat?, dias?, buscar?)`: mensajes guardados del grupo
   (`agent_wa_messages`), más viejos primero, marcados como información.
 
+## Watcher de WhatsApp (Arturo on-demand) — 2026-12-20
+
+`lib/mcp/watcher-tools.ts` → `lib/inbox/agent-groups.ts`. Solo admin/subadmin.
+Leen lo que escucha el número de los agentes en los grupos de proyecto
+(`agent_wa_messages`, lo guarda `agent-runtime/`) y corren el análisis del
+piloto de la extensión sin Chrome. Nunca escriben en WhatsApp. Detalle en
+`docs/agent-guides/agentes-autonomos.md`.
+
+- `grupos_whatsapp(grupo?, dias?, buscar?)`: sin grupo, la lista de grupos con
+  proyecto, mensajes del periodo, sin revisar y el último; con grupo, los
+  mensajes (transcribe hasta 20 notas de voz por llamada). Solo lectura.
+- `revisar_grupos(grupo?)`: `processInbox` sobre lo no revisado (máx. 4 grupos
+  por llamada). Todo queda por aprobar. Costo en `watcher.*`.
+- `pasos_pendientes(grupo?)`: lo que está por aprobar en `whatsapp_items`
+  (Watcher y extensión).
+- `resolver_paso(id, accion, titulo?, detalle?, fecha?, asignado?, proyecto?)`:
+  aprueba (ejecuta) o descarta, con `resolveItem`.
+- `ligar_grupo(grupo, proyecto?, tipo?)`: liga el grupo a su proyecto o cambia
+  su tipo en `whatsapp_chats`.
+
 ## Tropicalizar videos en briefs — 2026-12-16
 
 `lib/mcp/tropicalize-tools.ts`. Mismo resultado que adjuntar un video de referencia a un brief en el Creative Tracker (`generateBriefContent` / `generateReferenceScript`): el video queda en `attached_ad_ids` y su guion bajo la clave = id del video (la página compartida muestra la referencia junto al guion).
