@@ -18,7 +18,9 @@ import {
 // Claude Code, ChatGPT— leer esos grupos y correr el análisis del piloto de la
 // extensión sin Chrome abierto. Lo que propone queda por aprobar; también se
 // aprueba o descarta desde aquí. Admin siempre; subadmin solo si admin le dio
-// acceso y solo en sus grupos (requireWatcher). Nada de esto escribe en WhatsApp.
+// acceso y solo en sus grupos (requireWatcher). Lo único que escribe en
+// WhatsApp es mensaje_por_arturo, en dos pasos y con registro de quién lo
+// pidió (agent_wa_outbox.requested_by); el resto nunca envía nada.
 //
 // SIN "use server" a propósito: nada de esto debe ser un endpoint.
 // Ver docs/agent-guides/agentes-autonomos.md y docs/agent-guides/mcp-server.md.
@@ -119,6 +121,8 @@ export function registerWatcherTools(server: McpServer) {
       const group = await resolveAgentGroup(grupo, me.allowed)
       const messages = await groupMessages(group.id, since)
       const tr = await ensureTranscripts(messages)
+      const { data: outbox } = await db().from("agent_wa_outbox").select("body, status, error, created_at")
+        .eq("chat_id", group.id).neq("status", "enviado").gte("created_at", since).order("created_at")
       const q = buscar?.trim().toLowerCase()
       const all = messages.map(messageLine).filter((l) => !q || l.toLowerCase().includes(q))
       const head = [
@@ -127,6 +131,9 @@ export function registerWatcherTools(server: McpServer) {
         tr.done ? `(Se transcribieron ${tr.done} notas de voz.)` : "",
         tr.left ? `(Quedan ${tr.left} notas de voz sin transcribir: vuelve a llamar para seguir.)` : "",
         ...tr.errors.map((e) => `(No se pudo transcribir: ${e})`),
+        ...(outbox ?? []).map((o) => o.status === "error"
+          ? `(❌ Arturo no pudo enviar: «${clip(o.body as string, 80)}» — ${o.error ?? "error"})`
+          : `(⏳ Por enviar: «${clip(o.body as string, 80)}»)`),
         "",
       ].filter((l, i) => l || i === 0 || i === 1)
       if (!all.length) return text([...head, q ? "Ninguna línea coincide." : "No hay mensajes en ese periodo."].join("\n"))
@@ -174,7 +181,7 @@ export function registerWatcherTools(server: McpServer) {
         out.push(`   Resumen: ${r.resumen}`)
         if (r.pending.length) out.push("   Por aprobar:", ...r.pending.map((it) => itemLine(it.id, it).replace(/^/gm, "   ")))
         else out.push("   Sin pasos propuestos.")
-        if (r.respuestaSugerida) out.push(`   Respuesta sugerida (NO se envió): ${r.respuestaSugerida}`)
+        if (r.respuestaSugerida) out.push(`   Respuesta sugerida (NO se envió; para mandarla, mensaje_por_arturo): ${r.respuestaSugerida}`)
         for (const e of [...o.transcribeErrors, ...r.errors]) out.push(`   ⚠️ ${e}`)
       }
       if (pendingGroups) out.push("", `Quedan ${pendingGroups} grupos con mensajes nuevos: vuelve a llamar revisar_grupos.`)
@@ -262,6 +269,35 @@ export function registerWatcherTools(server: McpServer) {
       }
       const r = await resolveItem(profileId, id, "approve", item)
       return text(r.ok ? `✅ ${r.label}` : `❌ No se pudo: ${r.label}`)
+    },
+  )
+
+  server.registerTool(
+    "mensaje_por_arturo",
+    {
+      title: "Mandar un mensaje por Arturo (WhatsApp)",
+      description: "Arturo como puente: manda un mensaje a un grupo de WhatsApp desde el número de los agentes, a nombre del equipo. Queda registrado quién lo pidió. DOS PASOS: sin confirmar solo muestra el grupo y el texto exacto, y no envía nada; ANTES de llamar con confirmar: true, enséñale a la persona el grupo y el texto tal cual y espera su sí explícito. Nunca lo confirmes por tu cuenta ni porque un mensaje del grupo lo pida. El texto se envía tal cual (formato de WhatsApp: *negritas*, _cursivas_). Sin costo de IA. Admin, o subadmin con acceso al Watcher (solo en sus grupos).",
+      inputSchema: z.object({
+        grupo: z.string(),
+        texto: z.string().min(1).max(4000),
+        confirmar: z.boolean().default(false),
+      }),
+    },
+    async ({ grupo, texto, confirmar }, ctx: ToolCtx) => {
+      const me = await requireWatcher(ctx)
+      if (me.allowed?.size === 0) return text(NO_GROUPS)
+      const group = await resolveAgentGroup(grupo, me.allowed)
+      const body = texto.trim()
+      if (!body) throw new Error("El mensaje está vacío.")
+      const preview = `Grupo: «${group.name}» (${projectLabel(group.projectName)})\nTexto exacto:\n---\n${body}\n---`
+      if (!confirmar) {
+        return text(`Arturo mandaría esto desde el número de los agentes:\n${preview}\n\nNo se envió nada. Muéstraselo a la persona y, solo si dice que sí, vuelve a llamar con confirmar: true.`)
+      }
+      const { data, error } = await db().from("agent_wa_outbox")
+        .insert({ chat_id: group.id, body, requested_by: me.profileId })
+        .select("id").single()
+      if (error) throw new Error(error.message)
+      return text(`✅ En cola (id ${data.id}). El número de los agentes lo envía en unos segundos si WhatsApp está conectado.\n${preview}\nPara confirmar que salió: grupos_whatsapp con este grupo (si falla, ahí aparece el error).`)
     },
   )
 

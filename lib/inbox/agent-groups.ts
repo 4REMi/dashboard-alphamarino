@@ -96,11 +96,24 @@ export async function groupMessages(chatId: string, sinceIso: string, limit = 10
     .gte("sent_at", sinceIso)
     .order("sent_at", { ascending: false })
     .limit(limit)
+  // Quién pidió cada mensaje que Arturo mandó por encargo (mensaje_por_arturo).
+  const outIds = (data ?? []).filter((m) => m.direction === "out").map((m) => m.wa_msg_id as string)
+  const requestedBy = new Map<string, string>()
+  if (outIds.length) {
+    const { data: sent } = await db().from("agent_wa_outbox").select("wa_msg_id, requester:profiles!requested_by(full_name)")
+      .eq("chat_id", chatId).not("requested_by", "is", null).in("wa_msg_id", outIds.slice(0, 300))
+    for (const r of sent ?? []) {
+      const name = (r.requester as unknown as { full_name: string | null } | null)?.full_name
+      if (r.wa_msg_id && name) requestedBy.set(r.wa_msg_id as string, name)
+    }
+  }
   return (data ?? []).reverse().map((m) => {
     const agent = (m.agent as unknown as { name: string } | null)?.name
     const phone = typeof m.sender_jid === "string" ? m.sender_jid.split("@")[0].split(":")[0] : ""
+    const asked = requestedBy.get(m.wa_msg_id as string)
+    // Lo que sale del número sin agente es Arturo (el Watcher/puente).
     const sender = m.direction === "out"
-      ? `${agent ?? "Número de agentes"} (agente)`
+      ? `${agent ?? "Arturo"} (agente${asked ? `, a pedido de ${asked}` : ""})`
       : (m.sender_name as string | null) || (phone ? `+${phone}` : "Contacto")
     return {
       id: m.id as string,

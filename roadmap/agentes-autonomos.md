@@ -73,9 +73,8 @@ ChatGPT) y las personas:
 
 ### Siguiente para Arturo
 
-1. **Puente de salida:** una tool para admin/subadmin, p. ej.
-   `mensaje_por_arturo(grupo, texto)`, que deja el mensaje en
-   `agent_wa_outbox` con confirmación previa de la persona.
+1. ~~**Puente de salida**~~ ✅ (2026-12-20): `mensaje_por_arturo(grupo, texto)`
+   en dos pasos, con registro de quién lo pidió y sin límite por hora.
 2. **Seguimientos persistentes:** una sesión le encarga a Arturo vigilar algo
    ("que Organic mande los textos"): `crear_seguimiento` / `seguimientos` /
    `cerrar_seguimiento`, revisados por horario en el runtime. Escalera:

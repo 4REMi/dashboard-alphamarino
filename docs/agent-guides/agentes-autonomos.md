@@ -3,7 +3,8 @@
 **Ruta:** sin página todavía. Servicio en Railway (`agent-runtime/`) +
 tablas `agents*` en Supabase + tools del MCP (`enviar_mensaje_grupo`,
 `historial_grupo` para agentes; `grupos_whatsapp`, `revisar_grupos`,
-`pasos_pendientes`, `resolver_paso`, `ligar_grupo` para el Watcher).
+`pasos_pendientes`, `resolver_paso`, `ligar_grupo`, `mensaje_por_arturo` para
+el Watcher).
 **Para quién:** admin (alta, asignación y apagado de agentes); Watcher: admin y los subadmin a los que admin les dé acceso
 **Actualizado:** 2026-12-20
 
@@ -22,7 +23,8 @@ sesión de Claude Code, ChatGPT) se puede leer lo que pasó en esos grupos
 (con notas de voz transcritas) y correr el mismo análisis del piloto de la
 extensión de Chrome, sin Chrome abierto: propone tareas nuevas,
 actualizaciones, tareas resueltas y notas de bitácora, y todo queda por
-aprobar. El Watcher nunca escribe en WhatsApp por su cuenta.
+aprobar. El Watcher nunca escribe en WhatsApp por su cuenta: solo cuando
+alguien se lo encarga con `mensaje_por_arturo` (Arturo como puente).
 
 Un agente se comporta como un empleado más: tiene su profile, es miembro de
 sus proyectos y usa las mismas herramientas del MCP que una persona, con los
@@ -88,6 +90,12 @@ Watcher (por el MCP, con la key de un admin/subadmin):
 - **Aprobar o descartar:** `pasos_pendientes` → `resolver_paso(id, aprobar |
   descartar, …)`, con correcciones opcionales (título, detalle, fecha,
   responsable, proyecto).
+- **Mandar un mensaje por Arturo:** `mensaje_por_arturo(grupo, texto)` muestra
+  el grupo y el texto exacto sin enviar; con `confirmar: true` lo deja en
+  `agent_wa_outbox` con `requested_by` = quien lo pidió, y el gateway lo envía
+  desde el número de los agentes. `grupos_whatsapp` muestra los mensajes de
+  Arturo como "Arturo (agente, a pedido de …)" y los envíos pendientes o
+  fallidos.
 
 ## Reglas y restricciones
 
@@ -112,6 +120,11 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   `api_calls` con las funciones `watcher.interpretar` y `watcher.transcribir`,
   a nombre de quien llamó la herramienta (Costos en /actividad-ia). Las
   corridas del runner entran por la vista `api_call_costs` (`agentes.corrida`).
+- **`mensaje_por_arturo` no tiene límite de mensajes por hora** (decisión
+  del dueño, 2026-12-20). El límite `max_msgs_per_hour` solo aplica a
+  `enviar_mensaje_grupo`, la tool de los agentes autónomos. Lo que sí es
+  obligatorio: los dos pasos (la IA debe enseñar el texto y esperar el sí de
+  la persona) y el registro de quién lo pidió.
 - **Solo existe lo que llegó después de que el número entró al grupo.**
   WhatsApp no le da al número el historial anterior.
 - **Secretos:** `agent_secrets` guarda la API key del agente en texto plano y
@@ -159,6 +172,7 @@ Watcher (por el MCP, con la key de un admin/subadmin):
 - `lib/inbox/agent-groups.ts`: grupos, mensajes, transcripción y revisión
   (llama a `processInbox` de `lib/inbox/whatsapp.ts`).
 - `lib/mcp/watcher-tools.ts`: las herramientas del Watcher y `requireWatcher`.
+- `supabase/migrations/150_arturo_mensajes.sql`: `agent_wa_outbox.requested_by`.
 - `supabase/migrations/149_whatsapp_chat_access.sql`, `lib/actions/watcher-access.ts`,
   `components/employees/watcher-groups-access.tsx`: acceso por subadmin y grupo.
 - Siguientes fases: `roadmap/agentes-autonomos.md`.

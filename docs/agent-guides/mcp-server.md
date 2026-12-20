@@ -886,7 +886,8 @@ subadmin solo con el permiso `mcp_whatsapp` y solo en sus grupos
 Empleados → Permisos. `ligar_grupo`: solo admin.
 Leen lo que escucha el número de los agentes en los grupos de proyecto
 (`agent_wa_messages`, lo guarda `agent-runtime/`) y corren el análisis del
-piloto de la extensión sin Chrome. Nunca escriben en WhatsApp. Detalle en
+piloto de la extensión sin Chrome. Solo `mensaje_por_arturo` escribe en
+WhatsApp, en dos pasos. Detalle en
 `docs/agent-guides/agentes-autonomos.md`.
 
 - `grupos_whatsapp(grupo?, dias?, buscar?)`: sin grupo, la lista de grupos con
@@ -900,6 +901,10 @@ piloto de la extensión sin Chrome. Nunca escriben en WhatsApp. Detalle en
   aprueba (ejecuta) o descarta, con `resolveItem`.
 - `ligar_grupo(grupo, proyecto?, tipo?)`: liga el grupo a su proyecto o cambia
   su tipo en `whatsapp_chats`.
+- `mensaje_por_arturo(grupo, texto, confirmar?)`: Arturo como puente. Sin
+  confirmar solo muestra el texto; con `confirmar: true` lo pone en
+  `agent_wa_outbox` (`requested_by` = quien llama) y el gateway lo envía. Sin
+  límite por hora. Mismos permisos que el resto del Watcher.
 
 ## Tropicalizar videos en briefs — 2026-12-16
 
