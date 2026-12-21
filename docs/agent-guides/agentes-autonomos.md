@@ -6,7 +6,7 @@ tablas `agents*` en Supabase + tools del MCP (`enviar_mensaje_grupo`,
 `pasos_pendientes`, `resolver_paso`, `ligar_grupo`, `mensaje_por_arturo` para
 el Watcher).
 **Para quién:** admin (alta, asignación y apagado de agentes); Watcher: admin y los subadmin a los que admin les dé acceso
-**Actualizado:** 2026-12-20
+**Actualizado:** 2026-12-21
 
 ## Qué es y para qué sirve
 
@@ -97,6 +97,23 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   Arturo como "Arturo (agente, a pedido de …)" y los envíos pendientes o
   fallidos.
 
+Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
+
+- **Despliegue normal (automático):** Railway despliega solo desde GitHub
+  (`4REMi/dashboard-alphamarino`, rama de producción `claude/gracious-meitner-yaoz82`,
+  root directory `agent-runtime`) cada vez que llega un commit que cambia
+  `agent-runtime/**`. Los cambios al dashboard no lo redespliegan. Para publicar
+  un cambio del runtime basta con que llegue a esa rama; después, revisar que
+  `/health` diga `"ok":true` y `"whatsapp":"conectado"`.
+- **Configuración del servicio** (fuente, rama, watch paths, build, start, health
+  check, reinicio, volumen): vive en `agent-runtime/.railway/railway.ts`. Para
+  cambiarla: `npm ci` dentro de `.railway/`, `railway config plan`, revisar que
+  no borre nada (en especial el volumen de `/data`) y `railway config apply`,
+  que redespliega. Las variables no se manejan ahí; las réplicas van fijas en 1.
+- **`railway up`** desde `agent-runtime/`: solo para emergencias (GitHub caído o
+  un arreglo urgente que aún no llega a la rama). Sube la carpeta local tal cual;
+  el siguiente commit a la rama de producción lo reemplaza.
+
 ## Reglas y restricciones
 
 - **El agente solo habla con `enviar_mensaje_grupo`.** Su texto final es una
@@ -175,6 +192,7 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   conector MCP, registro de corridas y costo.
 - `agent-runtime/src/roles.ts`: reglas base y plantillas de rol.
 - `agent-runtime/scripts/agente.mjs`: alta, asignación, encendido.
+- `agent-runtime/.railway/railway.ts`: configuración del servicio en Railway (fuente GitHub, watch paths, build, health check, volumen).
 - `supabase/migrations/148_watcher_whatsapp.sql`: `media_path`, `transcript`,
   bucket `agent-wa-media`, `agent_wa_chat_ids()`.
 - `lib/inbox/agent-groups.ts`: grupos, mensajes, transcripción y revisión
