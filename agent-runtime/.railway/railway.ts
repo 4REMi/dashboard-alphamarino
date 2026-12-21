@@ -11,7 +11,7 @@ export default defineRailway(() => {
   const agentRuntime = service("agent-runtime", {
     source: github("4REMi/dashboard-alphamarino", { branch: "claude/gracious-meitner-yaoz82", rootDirectory: "agent-runtime" }),
     build: { buildCommand: "npm ci && npm run build", buildEnvironment: "V3", builder: "RAILPACK", watchPatterns: ["/agent-runtime/**"] },
-    start: "npm start",
+    start: "node dist/index.js", // sin npm: npm convierte el SIGTERM de cada deploy en error
     healthcheck: "/health",
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 10 },
     replicas: { "ams": 1 },

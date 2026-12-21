@@ -113,6 +113,16 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
 - **`railway up`** desde `agent-runtime/`: solo para emergencias (GitHub caído o
   un arreglo urgente que aún no llega a la rama). Sube la carpeta local tal cual;
   el siguiente commit a la rama de producción lo reemplaza.
+- **Apagado limpio:** en cada deploy Railway apaga la versión vieja con SIGTERM.
+  El servicio arranca con `node dist/index.js` (no `npm start`, que convertía
+  esa señal en error) y `src/index.ts` cierra WhatsApp sin desvincular y sale
+  con 0. Antes de esto cada deploy mandaba un correo falso de «Deployment
+  crashed» (2026-12-19 a 21). Un «crashed» de ahora en adelante sí es real:
+  revisar logs.
+- **Requisito del despliegue automático:** la app de GitHub de Railway debe
+  tener acceso al repo (GitHub → Settings → Applications → Railway → Repository
+  access). Sin eso, los pushes no disparan nada y solo despliega `config apply`
+  o `railway up`.
 
 ## Reglas y restricciones
 

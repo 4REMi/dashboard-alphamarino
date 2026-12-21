@@ -37,6 +37,7 @@ export const wa = {
 }
 
 let sock: Socket | null = null
+let stopping = false // al apagar (SIGTERM) no se reconecta
 
 const MEDIA_KIND: Record<string, string> = {
   imageMessage: "imagen",
@@ -256,6 +257,7 @@ async function connect(): Promise<void> {
         log.error({ code }, "WhatsApp desvinculado: borra la carpeta de sesión (AUTH_DIR) y vuelve a vincular con /qr. Ver README: «Cambiar de número».")
         return
       }
+      if (stopping) return
       wa.status = "reconectando"
       log.warn({ code }, "WhatsApp se desconectó, reconectando en 5 s")
       setTimeout(() => { connect().catch((err) => log.error({ err }, "falló la reconexión")) }, 5_000)
@@ -265,6 +267,13 @@ async function connect(): Promise<void> {
   sock.ev.on("messages.upsert", ({ messages, type }) => {
     onMessages(messages, type).catch((err) => log.error({ err }, "error procesando mensajes"))
   })
+}
+
+// Cierra la conexión sin cerrar la sesión (NO es logout: la sesión del
+// volumen sigue vinculada y la versión nueva entra sin QR).
+export function stopGateway(): void {
+  stopping = true
+  try { sock?.end(undefined) } catch { /* ya estaba cerrada */ }
 }
 
 export async function startGateway(): Promise<void> {

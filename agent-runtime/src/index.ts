@@ -2,7 +2,7 @@ import http from "node:http"
 import { timingSafeEqual } from "node:crypto"
 import QRCode from "qrcode"
 import { config } from "./config.js"
-import { startGateway, wa } from "./gateway.js"
+import { startGateway, stopGateway, wa } from "./gateway.js"
 import { log } from "./log.js"
 import { runnerState, startRunner } from "./runner.js"
 
@@ -39,3 +39,19 @@ const server = http.createServer(async (req, res) => {
 server.listen(config.port, () => log.info({ port: config.port }, "agent-runtime escuchando"))
 await startGateway()
 startRunner()
+
+// Railway apaga la versión vieja con SIGTERM en cada deploy. Sin esto, el
+// proceso moría con error y Railway mandaba un correo de «Deployment
+// crashed» aunque todo estuviera bien. Se cierra WhatsApp (sin desvincular)
+// y el servidor, y se sale con 0.
+let shuttingDown = false
+function shutdown(signal: string): void {
+  if (shuttingDown) return
+  shuttingDown = true
+  log.info({ signal }, "apagando agent-runtime")
+  stopGateway()
+  server.close()
+  setTimeout(() => process.exit(0), 1_500).unref()
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"))
+process.on("SIGINT", () => shutdown("SIGINT"))
