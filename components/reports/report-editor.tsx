@@ -1,10 +1,10 @@
 "use client"
 
-import { useRef, useState, useTransition } from "react"
+import { useRef, useState, useTransition, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Download, Printer, RefreshCw, Sparkles, Check, Plus, X, Loader2, Trash2, Eye, EyeOff, RotateCcw } from "lucide-react"
-import { saveReportSections, regenerateReport, setReportDelivered, deleteReport } from "@/lib/actions/reports"
+import { saveReportSections, regenerateReport, refreshReportDeliverables, setReportDelivered, deleteReport } from "@/lib/actions/reports"
 import { campaignKey, deliverableKey, REPORT_SECTIONS, sectionHasData, type PaidMediaReport, type ReportSections, type ReportTableConfig } from "@/lib/reports/types"
 import { ReportDocument } from "@/components/reports/report-document"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
@@ -71,6 +71,17 @@ export function ReportEditor({ initial }: { initial: PaidMediaReport }) {
       setReport(r); setSections(r.sections); setDirty(false)
     })
   }
+  // Solo los entregables: no toca la narrativa ni las ediciones sin guardar.
+  const [deliverablesNote, setDeliverablesNote] = useState<string | null>(null)
+  const refreshDeliverables = () => run("Actualizando entregables…", async () => {
+    const before = report.data.entregables
+    const r = await refreshReportDeliverables(report.id)
+    setReport((cur) => ({ ...cur, data: { ...cur.data, entregables: r.data.entregables } }))
+    const changed = JSON.stringify(before) !== JSON.stringify(r.data.entregables)
+    setDeliverablesNote(changed
+      ? "Entregables actualizados. Si la narrativa los menciona (p. ej. en Contexto), revisa ese texto."
+      : "Sin cambios: el dashboard tiene el mismo estado.")
+  })
   const toggleDelivered = () => {
     const delivering = report.status !== "delivered"
     const msg = delivering
@@ -190,12 +201,19 @@ export function ReportEditor({ initial }: { initial: PaidMediaReport }) {
               rows={report.data.campanas.map((c) => ({ key: campaignKey(c), original: c.nombre, extra: c.canal !== "Meta Ads" ? c.canal : null }))}
               cfg={sections.tablas?.campanas ?? {}} onChange={(campanas) => set({ tablas: { ...sections.tablas, campanas } })} />
           )}
-          {report.data.entregables.length > 0 && (
+          {report.data.entregables.length > 0 ? (
             <TableEditor label="Entregables del período" field="tabla_entregables" onFocus={() => focusField("tabla_entregables")}
               rows={report.data.entregables.map((e) => ({ key: deliverableKey(e), original: e.texto, extra: `${e.hecho}/${e.esperado}` }))}
-              cfg={sections.tablas?.entregables ?? {}} onChange={(entregables) => set({ tablas: { ...sections.tablas, entregables } })} />
+              cfg={sections.tablas?.entregables ?? {}} onChange={(entregables) => set({ tablas: { ...sections.tablas, entregables } })}
+              action={<RefreshDeliverablesButton onClick={refreshDeliverables} disabled={!!busy} />} note={deliverablesNote} />
+          ) : (
+            <section className="flex items-center gap-2">
+              <p className="text-xs text-muted-foreground flex-1">Este reporte no tiene entregables del período.</p>
+              <RefreshDeliverablesButton onClick={refreshDeliverables} disabled={!!busy} />
+            </section>
           )}
-          <p className="text-[11px] text-muted-foreground">Los números de las tablas salen del dashboard: aquí solo cambias cómo se llaman o qué se muestra. Para corregir un número, corrígelo en su origen y usa &quot;Actualizar datos&quot;.</p>
+          {report.data.entregables.length === 0 && deliverablesNote && <p className="text-[11px] text-muted-foreground">{deliverablesNote}</p>}
+          <p className="text-[11px] text-muted-foreground">Los números de las tablas salen del dashboard: aquí solo cambias cómo se llaman o qué se muestra. Para corregir un número, corrígelo en su origen y usa &quot;Actualizar datos&quot;. Si solo cambiaron los entregables (p. ej. los marcaste como cumplidos después), usa &quot;Traer estado actual&quot;: no reescribe la narrativa.</p>
         </aside>
 
         <div ref={previewRef} className="overflow-y-auto bg-neutral-200 dark:bg-neutral-800 py-6">
@@ -209,10 +227,20 @@ export function ReportEditor({ initial }: { initial: PaidMediaReport }) {
   )
 }
 
+function RefreshDeliverablesButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled}
+      title="Vuelve a leer del dashboard cuánto se cumplió de cada entregable. No toca la narrativa."
+      className="text-[11px] inline-flex items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-50">
+      <RefreshCw className="w-3.5 h-3.5" />Traer estado actual
+    </button>
+  )
+}
+
 // Tabla que viene del dashboard: nombre más claro por fila, ocultar filas u
 // ocultar la tabla completa. Los números no se tocan.
-function TableEditor({ label, field, rows, cfg, onChange, onFocus }: {
-  label: string; field: string
+function TableEditor({ label, field, rows, cfg, onChange, onFocus, action, note }: {
+  label: string; field: string; action?: ReactNode; note?: string | null
   rows: { key: string; original: string; extra: string | null }[]
   cfg: ReportTableConfig; onChange: (c: ReportTableConfig) => void; onFocus: () => void
 }) {
@@ -223,11 +251,13 @@ function TableEditor({ label, field, rows, cfg, onChange, onFocus }: {
     <section data-field={field}>
       <div className="flex items-center mb-1.5">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex-1">{label}</p>
+        {action && <span className="mr-3">{action}</span>}
         <button type="button" onClick={() => { onChange({ ...cfg, ocultar: !cfg.ocultar }); onFocus() }}
           className="text-[11px] inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
           {cfg.ocultar ? <><EyeOff className="w-3.5 h-3.5" />Oculta en el reporte</> : <><Eye className="w-3.5 h-3.5" />Visible</>}
         </button>
       </div>
+      {note && <p className="mb-1.5 text-[11px] text-primary">{note}</p>}
       {!cfg.ocultar && (
         <div className="space-y-1.5">
           {rows.map((r) => {

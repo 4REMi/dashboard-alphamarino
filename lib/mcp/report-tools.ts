@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { resolveProject } from "@/lib/mcp/resolve-project"
 import { text, type ToolCtx } from "@/lib/mcp/meta-tools"
-import { createReport, getReports, getReport, saveReportSections, regenerateReport, setReportDelivered } from "@/lib/actions/reports"
+import { createReport, getReports, getReport, saveReportSections, regenerateReport, refreshReportDeliverables, setReportDelivered } from "@/lib/actions/reports"
 import { REPORT_SECTIONS, campaignKey, deliverableKey, sectionHasData, sectionOn, type PaidMediaReport, type ReportSectionKey, type ReportSections, type ReportTableConfig } from "@/lib/reports/types"
 import { formatCycleRange } from "@/lib/utils"
 
@@ -277,7 +277,7 @@ export function registerReportTools(server: McpServer) {
     "editar_reporte",
     {
       title: "Editar reporte de paid media",
-      description: "Ajusta un reporte del creador de reportes. Los números no se editan (salen del dashboard). Se puede: reescribir secciones de la narrativa (solo las que mandes; las listas se reemplazan completas), volver a redactar con la IA (regenerar_con_ia, opcionalmente con notas nuevas y números actualizados), incluir o quitar secciones visuales, renombrar u ocultar filas de las tablas de campañas y entregables, y entregarlo al cliente (lo publica en su portal: pide confirmar: true) o regresarlo a borrador.",
+      description: "Ajusta un reporte del creador de reportes. Los números no se editan (salen del dashboard). Se puede: reescribir secciones de la narrativa (solo las que mandes; las listas se reemplazan completas), volver a redactar con la IA (regenerar_con_ia, opcionalmente con notas nuevas y números actualizados), traer el estado actual de los entregables sin tocar la narrativa (actualizar_entregables), incluir o quitar secciones visuales, renombrar u ocultar filas de las tablas de campañas y entregables, y entregarlo al cliente (lo publica en su portal: pide confirmar: true) o regresarlo a borrador.",
       inputSchema: z.object({
         reporte_id: z.string().optional(),
         proyecto: z.string().optional().describe("Si no hay reporte_id: se edita el reporte más reciente de este proyecto"),
@@ -285,6 +285,7 @@ export function registerReportTools(server: McpServer) {
         regenerar_con_ia: z.boolean().optional().describe("Reescribe TODA la narrativa con la IA del dashboard (se aplica antes que las secciones que mandes)"),
         notas: z.string().optional().describe("Notas del equipo nuevas (se guardan; con regenerar_con_ia la IA las usa)"),
         actualizar_numeros: z.boolean().optional().describe("Con regenerar_con_ia: vuelve a tomar los números del dashboard para el mismo periodo"),
+        actualizar_entregables: z.boolean().optional().describe("Vuelve a leer SOLO los entregables del período desde el dashboard (p. ej. se marcaron cumplidos después de generar el reporte). No toca la narrativa ni los demás números"),
         secciones: z.partialRecord(z.enum(SECTION_KEYS), z.boolean()).optional().describe(`Incluir (true) o quitar (false) secciones visuales: ${REPORT_SECTIONS.map((x) => `${x.key} = ${x.label}`).join("; ")}`),
         tabla_campanas: tableSchema,
         tabla_entregables: tableSchema,
@@ -304,6 +305,11 @@ export function registerReportTools(server: McpServer) {
       if (a.regenerar_con_ia) {
         r = await regenerateReport(r.id, a.notas ?? r.notes ?? "", !!a.actualizar_numeros, profileId)
         done.push(`narrativa reescrita por la IA${a.actualizar_numeros ? " con números actualizados" : ""}`)
+      }
+
+      if (a.actualizar_entregables && !(a.regenerar_con_ia && a.actualizar_numeros)) {
+        r = await refreshReportDeliverables(r.id, profileId)
+        done.push(`entregables actualizados (${r.data.entregables.map((e) => `${e.texto} ${e.hecho}/${e.esperado}`).join("; ") || "ninguno en el período"})`)
       }
 
       const narrative = pickNarrative(a)

@@ -53,6 +53,17 @@ const isoAdd = (iso: string, n: number) => {
 }
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000) + 1
 
+// Entregables del alcance del servicio que caen en el rango (estado actual
+// en el dashboard). Lo usan buildReportData y refreshReportDeliverables.
+async function deliverablesInRange(supabase: SupabaseClient, projectId: string, start: string, end: string): Promise<ReportData["entregables"]> {
+  const { data: periods } = await supabase.from("project_deliverable_periods")
+    .select("deliverable_text, period_start, period_end, period_label, expected_quantity, fulfilled_quantity")
+    .eq("project_id", projectId).neq("period_label", "Único").lte("period_start", end)
+  return ((periods ?? []) as { deliverable_text: string; period_start: string; period_end: string | null; expected_quantity: number; fulfilled_quantity: number }[])
+    .filter((r) => (r.period_end ?? r.period_start) >= start)
+    .map((r) => ({ texto: r.deliverable_text, hecho: r.fulfilled_quantity, esperado: r.expected_quantity }))
+}
+
 type StatRow = { ad_id: string; date: string; spend: number | null; impressions: number | null; link_clicks: number | null; results: number | null; results_type: string | null; purchase_value?: number | null }
 
 async function statsInRange(supabase: SupabaseClient, projectId: string, start: string, end: string) {
@@ -224,13 +235,7 @@ export async function buildReportData(projectId: string, start: string, end: str
   const creativos = creativosAll.slice(0, 6)
   if (creativos[0]?.resultados) creativos[0].ganador = true
 
-  // Entregables del alcance del servicio que caen en el rango.
-  const { data: periods } = await supabase.from("project_deliverable_periods")
-    .select("deliverable_text, period_start, period_end, period_label, expected_quantity, fulfilled_quantity")
-    .eq("project_id", projectId).neq("period_label", "Único").lte("period_start", end)
-  const entregables = ((periods ?? []) as { deliverable_text: string; period_start: string; period_end: string | null; expected_quantity: number; fulfilled_quantity: number }[])
-    .filter((r) => (r.period_end ?? r.period_start) >= start)
-    .map((r) => ({ texto: r.deliverable_text, hecho: r.fulfilled_quantity, esperado: r.expected_quantity }))
+  const entregables = await deliverablesInRange(supabase, projectId, start, end)
 
   // ── Visual: números clave, tendencia, embudo, audiencia, ubicaciones, saturación ──
   const visual = await buildVisual({
@@ -463,6 +468,22 @@ export async function regenerateReport(id: string, notes: string, refreshData: b
   if (current.sections?.secciones) sections.secciones = current.sections.secciones
   const { data: row, error } = await supabase.from("paid_media_reports")
     .update({ data, sections, notes: notes.trim() || null, updated_at: new Date().toISOString() }).eq("id", id).select("*").single()
+  if (error) throw new Error(error.message)
+  return row as PaidMediaReport
+}
+
+// Vuelve a leer SOLO los entregables del dashboard (p. ej. se marcaron como
+// cumplidos después de generar el reporte). No toca la narrativa, los demás
+// números ni los ajustes de tablas (renombres y filas ocultas van por texto).
+export async function refreshReportDeliverables(id: string, actingProfileId?: string): Promise<PaidMediaReport> {
+  const a = await auth(actingProfileId)
+  const current = await getReport(id, actingProfileId)
+  if (!current) throw new Error("Reporte no encontrado")
+  await requireProjectAccess(a, current.project_id)
+  const entregables = await deliverablesInRange(a.supabase, current.project_id, current.start_date, current.end_date)
+  const data: ReportData = { ...current.data, entregables }
+  const { data: row, error } = await a.supabase.from("paid_media_reports")
+    .update({ data, updated_at: new Date().toISOString() }).eq("id", id).select("*").single()
   if (error) throw new Error(error.message)
   return row as PaidMediaReport
 }

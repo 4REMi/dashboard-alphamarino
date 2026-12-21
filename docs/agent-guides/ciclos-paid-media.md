@@ -343,6 +343,15 @@ claves `canal|nombre` y texto del entregable); `visibleCampaigns` /
 `visibleDeliverables` lo aplican en la vista, el PDF y el DOCX, y
 `regenerateReport` lo conserva al reescribir o actualizar datos.
 
+**Reportes: "Traer estado actual" de entregables (2026-12-21):** el snapshot del
+reporte congela cuánto se había cumplido de cada entregable al generarlo. Si después
+se marcan entregables como cumplidos, el botón "Traer estado actual" (en el bloque
+"Entregables del período" del editor) vuelve a leer SOLO `data.entregables` del
+dashboard (`refreshReportDeliverables` en `lib/actions/reports.ts`) sin reescribir la
+narrativa ni tocar los demás números; renombres y filas ocultas se conservan (la
+clave es el texto). Si la narrativa menciona los entregables (Contexto), se corrige a
+mano. Por MCP: `editar_reporte` con `actualizar_entregables: true`.
+
 ## Historial de ciclos arriba y «Ver este ciclo» (2026-12-02)
 
 El **Historial de Ciclos** se movió al inicio del proyecto (antes de «Alcance del
