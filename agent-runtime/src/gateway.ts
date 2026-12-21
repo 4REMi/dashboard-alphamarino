@@ -20,8 +20,9 @@ import { log } from "./log.js"
 // tiene agentes encendidos, les encola trabajo (con debounce: varios mensajes
 // seguidos → una sola corrida).
 // Salida: vacía agent_wa_outbox (la llena la tool enviar_mensaje_grupo).
-// Notas de voz: se descargan al bucket privado agent-wa-media (media_path);
-// el dashboard las transcribe cuando alguien revisa el grupo (Watcher).
+// Notas de voz e imágenes: se descargan al bucket privado agent-wa-media
+// (media_path); el dashboard las transcribe o describe cuando alguien lee o
+// revisa el grupo (Watcher).
 //
 // Solo grupos: los chats individuales se ignoran a propósito.
 
@@ -129,10 +130,10 @@ async function onMessages(messages: WAMessage[], type: string): Promise<void> {
           { onConflict: "chat_id,wa_msg_id", ignoreDuplicates: true },
         ).select("id"),
       )
-      // Con ignoreDuplicates solo regresa la fila si es nueva: así una nota de
-      // voz se descarga una sola vez aunque el mensaje llegue repetido.
+      // Con ignoreDuplicates solo regresa la fila si es nueva: así un archivo
+      // se descarga una sola vez aunque el mensaje llegue repetido.
       const newId = inserted?.[0]?.id as string | undefined
-      if (newId && content.mediaKind === "nota_de_voz") await saveVoiceNote(msg, chat.id, newId)
+      if (newId && (content.mediaKind === "nota_de_voz" || content.mediaKind === "imagen")) await saveMedia(msg, chat.id, newId)
       // Solo los mensajes nuevos de otros despiertan a los agentes (no el
       // historial que llega al reconectar, ni lo que envía el propio bot).
       if (type === "notify" && !fromMe) await enqueueForChat(chat.id)
@@ -142,16 +143,22 @@ async function onMessages(messages: WAMessage[], type: string): Promise<void> {
   }
 }
 
-// ── Notas de voz ──────────────────────────────────────────────────
+// ── Notas de voz e imágenes ───────────────────────────────────────
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024 // ~8 MB: más de una hora de nota de voz
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // el límite por imagen de la API que las describe
 const BUCKET = "agent-wa-media"
+const AUDIO_EXT: Record<string, string> = { "audio/mp4": "m4a", "audio/mpeg": "mp3" }
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/webp": "webp", "image/gif": "gif" }
 
-async function saveVoiceNote(msg: WAMessage, chatId: string, rowId: string): Promise<void> {
+async function saveMedia(msg: WAMessage, chatId: string, rowId: string): Promise<void> {
   try {
-    const audio = normalizeMessageContent(msg.message)?.audioMessage
-    if (!audio || !sock) return
-    if (Number(audio.fileLength ?? 0) > MAX_AUDIO_BYTES) {
-      log.warn({ chatId, rowId }, "nota de voz demasiado grande, no se descarga")
+    const content = normalizeMessageContent(msg.message)
+    const audio = content?.audioMessage
+    const image = content?.imageMessage
+    const media = audio ?? image
+    if (!media || !sock) return
+    if (Number(media.fileLength ?? 0) > (audio ? MAX_AUDIO_BYTES : MAX_IMAGE_BYTES)) {
+      log.warn({ chatId, rowId }, "archivo demasiado grande, no se descarga")
       return
     }
     const s = sock
@@ -159,13 +166,18 @@ async function saveVoiceNote(msg: WAMessage, chatId: string, rowId: string): Pro
       logger: log.child({ mod: "media" }) as never,
       reuploadRequest: (m) => s.updateMediaMessage(m),
     })
-    const mime = (audio.mimetype ?? "audio/ogg").split(";")[0]
-    const path = `${chatId}/${rowId}.${mime === "audio/mp4" ? "m4a" : mime === "audio/mpeg" ? "mp3" : "ogg"}`
+    if (!audio && buf.length > MAX_IMAGE_BYTES) {
+      log.warn({ chatId, rowId }, "imagen demasiado grande, no se guarda")
+      return
+    }
+    const mime = (media.mimetype ?? (audio ? "audio/ogg" : "image/jpeg")).split(";")[0]
+    const ext = audio ? (AUDIO_EXT[mime] ?? "ogg") : (IMAGE_EXT[mime] ?? "jpg")
+    const path = `${chatId}/${rowId}.${ext}`
     const { error } = await db.storage.from(BUCKET).upload(path, buf, { contentType: mime, upsert: true })
     if (error) throw error
     await must(db.from("agent_wa_messages").update({ media_path: path, media_mime: mime }).eq("id", rowId))
   } catch (err) {
-    log.error({ err, chatId, rowId }, "no se pudo descargar una nota de voz")
+    log.error({ err, chatId, rowId }, "no se pudo descargar un archivo (nota de voz o imagen)")
   }
 }
 

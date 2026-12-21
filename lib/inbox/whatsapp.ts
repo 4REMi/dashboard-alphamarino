@@ -382,7 +382,7 @@ async function decideSteps(input: {
     input.contextLines.length
       ? ["CONVERSACIÓN PREVIA (ya se procesó antes; solo para entender de qué hablan; NO saques pasos de estos mensajes):", ', ...input.contextLines, ', ""].join("\n")
       : "",
-    input.review ? `Historial de los últimos ${input.review.days} días (las notas de voz vienen transcritas):` : "Mensajes nuevos (las notas de voz vienen transcritas):",
+    `${input.review ? `Historial de los últimos ${input.review.days} días` : "Mensajes nuevos"} (las notas de voz vienen transcritas${input.watcher ? "; las imágenes vienen descritas entre corchetes, «[imagen: …]»" : ""}):`,
     '"""',
     ...input.transcriptLines,
     '"""',

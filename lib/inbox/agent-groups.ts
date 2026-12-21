@@ -7,6 +7,10 @@
 // - Notas de voz: el gateway las deja en el bucket privado agent-wa-media; se
 //   transcriben aquí al leer o revisar y la transcripción se guarda en
 //   agent_wa_messages.transcript (una sola vez; costo → watcher.transcribir).
+// - Imágenes: igual, pero se describen en texto (capturas, fotos,
+//   comprobantes) y la descripción va a la misma columna transcript
+//   (costo → watcher.ver_imagen). Lo que llegó antes de que el gateway las
+//   descargara (dic 2026) queda como «[imagen: no se descargó]».
 // - Qué ya se revisó: whatsapp_messages (la memoria del piloto), con
 //   msg_id = wa_msg_id. Lo revisado entra a la siguiente revisión solo como
 //   contexto.
@@ -17,11 +21,12 @@
 
 import { createAdminClient } from "@/lib/supabase/admin"
 import { transcribe } from "@/lib/inbox/transcribe"
+import { describeImage } from "@/lib/inbox/describe-image"
 import { processInbox, type InboxMessage, type InboxResult } from "@/lib/inbox/whatsapp"
 import type { ChatKind } from "@/lib/inbox/chats"
 
 const BUCKET = "agent-wa-media"
-const MAX_TRANSCRIBE = 20        // notas de voz por llamada (el MCP corta a los 300 s)
+const MAX_TRANSCRIBE = 20        // notas de voz + imágenes por llamada (el MCP corta a los 300 s)
 const MAX_NEW_PER_REVIEW = 300   // mensajes nuevos por revisión; el resto queda para la siguiente
 const CONTEXT_MESSAGES = 15      // ya revisados que se mandan como contexto
 const LOOKBACK_DAYS = 30         // la revisión solo mira este periodo
@@ -130,33 +135,45 @@ export async function groupMessages(chatId: string, sinceIso: string, limit = 10
   })
 }
 
-// Transcribe las notas de voz que aún no tienen texto (máximo MAX_TRANSCRIBE
-// por llamada, las más recientes primero) y guarda el resultado.
+// Notas de voz e imágenes: las que tienen archivo y aún no tienen texto.
+const READABLE = new Set(["nota_de_voz", "imagen"])
+export const needsText = (m: GroupMessage) => READABLE.has(m.mediaKind ?? "") && !!m.mediaPath && !m.transcript
+
+// Transcribe las notas de voz y describe las imágenes que aún no tienen texto
+// (máximo MAX_TRANSCRIBE por llamada, las más recientes primero) y guarda el
+// resultado.
 export async function ensureTranscripts(messages: GroupMessage[]): Promise<{ done: number; left: number; errors: string[] }> {
-  const pending = messages.filter((m) => m.mediaKind === "nota_de_voz" && m.mediaPath && !m.transcript)
+  const pending = messages.filter(needsText)
   const batch = pending.slice(-MAX_TRANSCRIBE)
   const errors: string[] = []
   let done = 0
   await Promise.all(batch.map(async (m) => {
+    const isImage = m.mediaKind === "imagen"
     try {
       const { data, error } = await db().storage.from(BUCKET).download(m.mediaPath!)
-      if (error || !data) throw new Error(error?.message ?? "no se pudo descargar el audio")
+      if (error || !data) throw new Error(error?.message ?? "no se pudo descargar el archivo")
       const base64 = Buffer.from(await data.arrayBuffer()).toString("base64")
-      const text = await transcribe({ base64, mime: m.mediaMime ?? "audio/ogg" }, "watcher.transcribir")
+      const text = isImage
+        ? await describeImage({ base64, mime: m.mediaMime ?? "image/jpeg" })
+        : await transcribe({ base64, mime: m.mediaMime ?? "audio/ogg" }, "watcher.transcribir")
       m.transcript = text.slice(0, 8000)
       await db().from("agent_wa_messages").update({ transcript: m.transcript }).eq("id", m.id)
       done++
     } catch (e) {
-      errors.push(`Nota de voz de ${m.sender} (${fmtAt(m.sentAt)}): ${e instanceof Error ? e.message : String(e)}`)
+      errors.push(`${isImage ? "Imagen" : "Nota de voz"} de ${m.sender} (${fmtAt(m.sentAt)}): ${e instanceof Error ? e.message : String(e)}`)
     }
   }))
   return { done, left: pending.length - batch.length, errors }
 }
 
-// Cuerpo legible de un mensaje (texto, tipo de archivo, transcripción).
+// Cuerpo legible de un mensaje (texto, tipo de archivo, transcripción o
+// descripción de la imagen).
 export function messageBody(m: GroupMessage): string {
-  const media = m.mediaKind === "nota_de_voz"
-    ? m.transcript ? `[nota de voz] ${m.transcript}` : m.mediaPath ? "[nota de voz sin transcribir]" : "[nota de voz: no se descargó]"
+  const label = m.mediaKind === "nota_de_voz" ? "nota de voz" : m.mediaKind
+  const media = m.mediaKind && READABLE.has(m.mediaKind)
+    ? m.transcript
+      ? m.mediaKind === "imagen" ? `[imagen: ${m.transcript}]` : `[nota de voz] ${m.transcript}`
+      : m.mediaPath ? `[${label} sin ${m.mediaKind === "imagen" ? "describir" : "transcribir"}]` : `[${label}: no se descargó]`
     : m.mediaKind ? `[${m.mediaKind}]` : null
   return [media, m.body].filter(Boolean).join(" ") || "[mensaje sin texto]"
 }
@@ -192,7 +209,7 @@ export async function groupStatus(group: AgentGroup, sinceIso: string): Promise<
     group,
     total: messages.length,
     unreviewed: messages.filter((m) => !reviewed.has(m.waMsgId)).length,
-    voicePending: messages.filter((m) => m.mediaKind === "nota_de_voz" && m.mediaPath && !m.transcript).length,
+    voicePending: messages.filter(needsText).length,
     last: messages.at(-1) ?? null,
   }
 }

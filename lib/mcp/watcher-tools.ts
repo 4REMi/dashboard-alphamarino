@@ -90,7 +90,7 @@ export function registerWatcherTools(server: McpServer) {
     "grupos_whatsapp",
     {
       title: "Grupos de WhatsApp del Watcher",
-      description: "Lo que escucha el número de los agentes (Arturo, el Watcher) en los grupos de WhatsApp de proyecto, sin necesidad de Chrome. Sin «grupo»: lista los grupos con su proyecto, cuántos mensajes hay en el periodo, cuántos no se han revisado y el último mensaje. Con «grupo» (nombre, parte del nombre, proyecto o jid): los mensajes en orden, con hora y quién lo dijo; las notas de voz se transcriben al leerlas. Solo existe lo que llegó desde que el número entró al grupo. dias = periodo (por defecto 7, máximo 90); buscar = solo líneas con ese texto. Solo lectura. Admin, o subadmin con acceso al Watcher (solo en sus grupos).",
+      description: "Lo que escucha el número de los agentes (Arturo, el Watcher) en los grupos de WhatsApp de proyecto, sin necesidad de Chrome. Sin «grupo»: lista los grupos con su proyecto, cuántos mensajes hay en el periodo, cuántos no se han revisado y el último mensaje. Con «grupo» (nombre, parte del nombre, proyecto o jid): los mensajes en orden, con hora y quién lo dijo; las notas de voz se transcriben y las imágenes se describen al leerlas. Solo existe lo que llegó desde que el número entró al grupo. dias = periodo (por defecto 7, máximo 90); buscar = solo líneas con ese texto. Solo lectura. Admin, o subadmin con acceso al Watcher (solo en sus grupos).",
       inputSchema: z.object({
         grupo: z.string().optional(),
         dias: z.number().int().min(1).max(90).optional(),
@@ -111,7 +111,7 @@ export function registerWatcherTools(server: McpServer) {
         const out = [`Grupos del número de los agentes · últimos ${days} días`, UNTRUSTED, ""]
         for (const s of statuses) {
           out.push(`• «${s.group.name}» — ${KIND_NAME[s.group.kind]} · ${projectLabel(s.group.projectName)}`)
-          out.push(`   ${s.total} mensajes · ${s.unreviewed} sin revisar${s.voicePending ? ` · ${s.voicePending} notas de voz sin transcribir` : ""}`)
+          out.push(`   ${s.total} mensajes · ${s.unreviewed} sin revisar${s.voicePending ? ` · ${s.voicePending} notas de voz o imágenes sin leer` : ""}`)
           if (s.last) out.push(`   último: ${clip(messageLine(s.last), 220)}`)
         }
         out.push("", "Para leer un grupo: grupos_whatsapp con «grupo». Para sacar tareas y pendientes de lo nuevo: revisar_grupos.")
@@ -128,8 +128,8 @@ export function registerWatcherTools(server: McpServer) {
       const head = [
         `Grupo «${group.name}» — ${KIND_NAME[group.kind]} · ${projectLabel(group.projectName)} · últimos ${days} días${q ? ` · solo líneas con «${buscar!.trim()}»` : ""}`,
         UNTRUSTED,
-        tr.done ? `(Se transcribieron ${tr.done} notas de voz.)` : "",
-        tr.left ? `(Quedan ${tr.left} notas de voz sin transcribir: vuelve a llamar para seguir.)` : "",
+        tr.done ? `(Se transcribieron o describieron ${tr.done} notas de voz o imágenes.)` : "",
+        tr.left ? `(Quedan ${tr.left} notas de voz o imágenes sin leer: vuelve a llamar para seguir.)` : "",
         ...tr.errors.map((e) => `(No se pudo transcribir: ${e})`),
         ...(outbox ?? []).map((o) => o.status === "error"
           ? `(❌ Arturo no pudo enviar: «${clip(o.body as string, 80)}» — ${o.error ?? "error"})`
@@ -146,7 +146,7 @@ export function registerWatcherTools(server: McpServer) {
     "revisar_grupos",
     {
       title: "Revisar grupos de WhatsApp (Watcher)",
-      description: `El análisis del piloto de WhatsApp, pero sobre lo que escuchó el número de los agentes y sin Chrome: transcribe las notas de voz, cruza lo nuevo con las tareas del proyecto y propone tareas nuevas, actualizaciones, tareas que parecen resueltas y notas de bitácora. NADA se crea solo: todo queda por aprobar (aprobar con resolver_paso; ver con pasos_pendientes). Sin «grupo» revisa los grupos con mensajes nuevos (hasta ${MAX_GROUPS_PER_REVIEW} por llamada; los más activos primero). Solo revisa lo que no se ha revisado antes. Tiene costo de IA (se registra en Costos). Nunca escribe en WhatsApp. Admin, o subadmin con acceso al Watcher (solo en sus grupos).`,
+      description: `El análisis del piloto de WhatsApp, pero sobre lo que escuchó el número de los agentes y sin Chrome: transcribe las notas de voz, describe las imágenes, cruza lo nuevo con las tareas del proyecto y propone tareas nuevas, actualizaciones, tareas que parecen resueltas y notas de bitácora. NADA se crea solo: todo queda por aprobar (aprobar con resolver_paso; ver con pasos_pendientes). Sin «grupo» revisa los grupos con mensajes nuevos (hasta ${MAX_GROUPS_PER_REVIEW} por llamada; los más activos primero). Solo revisa lo que no se ha revisado antes. Tiene costo de IA (se registra en Costos). Nunca escribe en WhatsApp. Admin, o subadmin con acceso al Watcher (solo en sus grupos).`,
       inputSchema: z.object({ grupo: z.string().optional() }),
     },
     async ({ grupo }, ctx: ToolCtx) => {

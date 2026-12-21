@@ -113,11 +113,19 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   Watcher lee o revisa el grupo, no al llegar, y la transcripción queda en
   `agent_wa_messages.transcript` para no pagarla dos veces. Las notas de
   antes del 2026-12-20 no se descargaron: salen como «no se descargó».
+- **Imágenes** (desde el 2026-12-21): igual que las notas de voz (máx. 5 MB),
+  pero en vez de transcribirse se describen en texto con un modelo barato
+  (`lib/inbox/describe-image.ts`), incluido el texto que se ve en capturas.
+  La descripción va a la misma columna `transcript` y sale como
+  «[imagen: …]». Las imágenes anteriores salen como «[imagen: no se
+  descargó]»: WhatsApp no deja bajarlas después. Stickers, videos y
+  documentos solo se anotan por tipo.
 - **El Watcher nunca crea nada solo:** `revisar_grupos` corre con
   `autoCreate: false`, aunque el chat tenga el Autopiloto encendido. Solo
   `resolver_paso` ejecuta, y solo cuando alguien lo pide.
 - **Costos:** cada revisión y transcripción del Watcher queda en
-  `api_calls` con las funciones `watcher.interpretar` y `watcher.transcribir`,
+  `api_calls` con las funciones `watcher.interpretar`, `watcher.transcribir`
+  y `watcher.ver_imagen`,
   a nombre de quien llamó la herramienta (Costos en /actividad-ia). Las
   corridas del runner entran por la vista `api_call_costs` (`agentes.corrida`).
 - **`mensaje_por_arturo` no tiene límite de mensajes por hora** (decisión

@@ -892,7 +892,7 @@ WhatsApp, en dos pasos. Detalle en
 
 - `grupos_whatsapp(grupo?, dias?, buscar?)`: sin grupo, la lista de grupos con
   proyecto, mensajes del periodo, sin revisar y el último; con grupo, los
-  mensajes (transcribe hasta 20 notas de voz por llamada). Solo lectura.
+  mensajes (transcribe notas de voz y describe imágenes, hasta 20 por llamada). Solo lectura.
 - `revisar_grupos(grupo?)`: `processInbox` sobre lo no revisado (máx. 4 grupos
   por llamada). Todo queda por aprobar. Costo en `watcher.*`.
 - `pasos_pendientes(grupo?)`: lo que está por aprobar en `whatsapp_items`

@@ -16,6 +16,7 @@ export const FEATURES = {
   // Watcher de WhatsApp (Arturo on-demand: el número de los agentes, por MCP)
   "watcher.interpretar":    { label: "Revisar grupos (Watcher)", area: "Watcher WhatsApp" },
   "watcher.transcribir":    { label: "Transcribir notas de voz (Watcher)", area: "Watcher WhatsApp" },
+  "watcher.ver_imagen":     { label: "Describir imágenes (Watcher)", area: "Watcher WhatsApp" },
 
   // Agentes autónomos (agent-runtime, vía agent_runs)
   "agentes.corrida":        { label: "Corrida de agente", area: "Agentes" },
