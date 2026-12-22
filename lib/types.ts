@@ -48,6 +48,7 @@ export interface Profile {
   telegram_linked_at: string | null
   telegram_unlinked_at: string | null
   notification_preferences: Record<string, boolean> | null
+  arturo_whatsapp?: boolean
   created_at: string
 }
 

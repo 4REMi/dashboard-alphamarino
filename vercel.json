@@ -7,6 +7,10 @@
     {
       "path": "/api/cron/sync-meta",
       "schedule": "0 1,13,19 * * *"
+    },
+    {
+      "path": "/api/cron/watcher-digest",
+      "schedule": "30 14 * * *"
     }
   ]
 }

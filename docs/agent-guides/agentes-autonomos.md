@@ -160,6 +160,19 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   `enviar_mensaje_grupo`, la tool de los agentes autónomos. Lo que sí es
   obligatorio: los dos pasos (la IA debe enseñar el texto y esperar el sí de
   la persona) y el registro de quién lo pidió.
+- **Arturo por WhatsApp directo (2026-12-22):** el número también puede
+  escribirle a una persona, pero solo a un **admin** que lo activó él mismo en
+  su ficha (Equipo → su perfil → "Arturo por WhatsApp"; `profiles.arturo_whatsapp`,
+  migración 151) y solo al teléfono de esa ficha. Nadie lo activa por otro. El
+  gateway vuelve a revisar rol y permiso antes de enviar. Lo que la persona le
+  conteste a Arturo se ignora (la entrada sigue siendo solo de grupos).
+- **Resumen de la mañana:** cron `/api/cron/watcher-digest` a las 8:30 CDMX
+  (`vercel.json`). Revisa los grupos con mensajes nuevos (hasta 8, el mismo
+  análisis que `revisar_grupos`: todo queda por aprobar y lo revisado ya no
+  vuelve a salir) y manda a cada admin con el interruptor activo: lo nuevo por
+  proyecto, cuántos pasos esperan aprobación y si alguien espera respuesta.
+  Si no hay nada nuevo, igual manda una línea. Costo: ~1 peso por grupo
+  revisado, a nombre del primer destinatario; el texto no usa IA extra.
 - **Solo existe lo que llegó después de que el número entró al grupo.**
   WhatsApp no le da al número el historial anterior.
 - **Secretos:** `agent_secrets` guarda la API key del agente en texto plano y
@@ -211,4 +224,8 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
 - `supabase/migrations/150_arturo_mensajes.sql`: `agent_wa_outbox.requested_by`.
 - `supabase/migrations/149_whatsapp_chat_access.sql`, `lib/actions/watcher-access.ts`,
   `components/employees/watcher-groups-access.tsx`: acceso por subadmin y grupo.
+- `supabase/migrations/151_arturo_directo.sql`, `lib/inbox/watcher-digest.ts`,
+  `app/api/cron/watcher-digest/route.ts`, `lib/actions/arturo-directo.ts`,
+  `components/employees/arturo-whatsapp.tsx`: Arturo por WhatsApp directo y el
+  resumen de la mañana.
 - Siguientes fases: `roadmap/agentes-autonomos.md`.

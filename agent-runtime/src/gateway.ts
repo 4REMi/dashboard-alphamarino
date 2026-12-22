@@ -19,12 +19,15 @@ import { log } from "./log.js"
 // Entrada: guarda cada mensaje de grupo en agent_wa_messages y, si el grupo
 // tiene agentes encendidos, les encola trabajo (con debounce: varios mensajes
 // seguidos → una sola corrida).
-// Salida: vacía agent_wa_outbox (la llena la tool enviar_mensaje_grupo).
+// Salida: vacía agent_wa_outbox: a grupos (enviar_mensaje_grupo,
+// mensaje_por_arturo) o directo a un admin que lo activó en su ficha
+// (to_profile_id; p. ej. el resumen de la mañana).
 // Notas de voz e imágenes: se descargan al bucket privado agent-wa-media
 // (media_path); el dashboard las transcribe o describe cuando alguien lee o
 // revisa el grupo (Watcher).
 //
-// Solo grupos: los chats individuales se ignoran a propósito.
+// Entrada solo de grupos: los chats individuales se ignoran a propósito (lo
+// directo es solo de salida, ver drainOutbox).
 
 type Socket = ReturnType<typeof makeWASocket>
 
@@ -185,25 +188,43 @@ async function saveMedia(msg: WAMessage, chatId: string, rowId: string): Promise
 // ── Bandeja de salida ─────────────────────────────────────────────
 let draining = false
 
+// Teléfono de profiles.phone → jid de WhatsApp. 10 dígitos = México (+52).
+// onWhatsApp confirma que el número existe y da el jid exacto.
+async function directJid(phone: string | null): Promise<string> {
+  let digits = (phone ?? "").replace(/\D/g, "")
+  if (digits.length === 10) digits = `52${digits}`
+  if (digits.length < 11) throw new Error("la persona no tiene un teléfono válido en su ficha")
+  const [hit] = (await sock?.onWhatsApp(digits)) ?? []
+  if (!hit?.exists) throw new Error(`el número +${digits} no tiene WhatsApp`)
+  return hit.jid
+}
+
 async function drainOutbox(): Promise<void> {
   if (draining || !sock || wa.status !== "conectado") return
   draining = true
   try {
     const pending = await must(
       db.from("agent_wa_outbox")
-        .select("id, body, agent_id, chat:whatsapp_chats(id, jid)")
+        .select("id, body, agent_id, chat:whatsapp_chats(id, jid), person:profiles!to_profile_id(phone, role, arturo_whatsapp)")
         .eq("status", "pendiente")
         .order("created_at")
         .limit(10),
     )
     for (const item of pending ?? []) {
       const chat = item.chat as unknown as { id: string; jid: string } | null
-      if (!chat) continue
+      const person = item.person as unknown as { phone: string | null; role: string; arturo_whatsapp: boolean } | null
       try {
-        const sent = await sock.sendMessage(chat.jid, { text: item.body })
+        if (!chat && !person) throw new Error("el mensaje no tiene grupo ni persona destino")
+        // Directo: solo a admin que lo activó en su ficha (se revisa aquí
+        // también, no solo al encolar).
+        if (person && (person.role !== "admin" || !person.arturo_whatsapp)) {
+          throw new Error("la persona no tiene activado «Arturo por WhatsApp» en su ficha")
+        }
+        const jid = chat ? chat.jid : await directJid(person!.phone)
+        const sent = await sock.sendMessage(jid, { text: item.body })
         const waId = sent?.key.id ?? null
         await must(db.from("agent_wa_outbox").update({ status: "enviado", sent_at: new Date().toISOString(), wa_msg_id: waId }).eq("id", item.id))
-        if (waId) {
+        if (waId && chat) {
           await must(
             db.from("agent_wa_messages").upsert(
               { chat_id: chat.id, wa_msg_id: waId, direction: "out", sender_jid: wa.me, body: item.body, agent_id: item.agent_id, sent_at: new Date().toISOString() },
@@ -213,7 +234,7 @@ async function drainOutbox(): Promise<void> {
         }
       } catch (err) {
         log.error({ err, outboxId: item.id }, "no se pudo enviar un mensaje")
-        await db.from("agent_wa_outbox").update({ status: "error", error: String(err).slice(0, 500) }).eq("id", item.id)
+        await db.from("agent_wa_outbox").update({ status: "error", error: (err instanceof Error ? err.message : String(err)).slice(0, 500) }).eq("id", item.id)
       }
     }
   } catch (err) {

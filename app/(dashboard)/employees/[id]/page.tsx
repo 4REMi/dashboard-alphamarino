@@ -12,6 +12,7 @@ import { EmployeeEditActions } from "@/components/employees/employee-edit-action
 import { EmployeePermissions } from "@/components/employees/employee-permissions"
 import { getWatcherAccess } from "@/lib/actions/watcher-access"
 import { TelegramLink } from "@/components/employees/telegram-link"
+import { ArturoWhatsapp } from "@/components/employees/arturo-whatsapp"
 import { McpApiKeys } from "@/components/employees/mcp-api-keys"
 import { CompensationCard } from "@/components/employees/compensation-card"
 import type { Profile, Position } from "@/lib/types"
@@ -111,6 +112,19 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
               linkedAt={profile.telegram_linked_at}
               notificationPreferences={profile.notification_preferences}
             />
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Arturo por WhatsApp — self only y solo admin: nadie activa que Arturo
+          le escriba a otro. */}
+      {user!.id === profile.id && isAdmin && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold">Arturo por WhatsApp</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ArturoWhatsapp enabled={!!profile.arturo_whatsapp} phone={profile.phone ?? null} />
           </CardContent>
         </Card>
       )}

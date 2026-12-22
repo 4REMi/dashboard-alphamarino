@@ -905,6 +905,11 @@ WhatsApp, en dos pasos. Detalle en
   confirmar solo muestra el texto; con `confirmar: true` lo pone en
   `agent_wa_outbox` (`requested_by` = quien llama) y el gateway lo envía. Sin
   límite por hora. Mismos permisos que el resto del Watcher.
+- `resumen_matutino(enviar?)`: el resumen de la mañana de Arturo
+  (`lib/inbox/watcher-digest.ts`; el cron lo manda a las 8:30 CDMX). Revisa los
+  grupos con mensajes nuevos y arma el texto; `enviar: true` además se lo manda
+  a quien llama por WhatsApp directo (necesita "Arturo por WhatsApp" activo y
+  teléfono en su ficha). Solo admin. Tiene costo por grupo revisado.
 
 ## Tropicalizar videos en briefs — 2026-12-16
 

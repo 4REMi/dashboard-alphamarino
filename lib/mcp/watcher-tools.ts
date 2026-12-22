@@ -8,6 +8,7 @@ import type { Profile } from "@/lib/types"
 import { findByName } from "@/lib/telegram-bot/match"
 import { KIND_NAME, type ChatKind } from "@/lib/inbox/chats"
 import { resolveItem, type InboxItem } from "@/lib/inbox/whatsapp"
+import { buildDigest, digestText, queueDirect } from "@/lib/inbox/watcher-digest"
 import {
   ensureTranscripts, groupMessages, groupStatus, listAgentGroups, messageLine, resolveAgentGroup, reviewAgentGroup,
 } from "@/lib/inbox/agent-groups"
@@ -328,6 +329,35 @@ export function registerWatcherTools(server: McpServer) {
       const { error } = await db().from("whatsapp_chats").update(patch).eq("id", group.id)
       if (error) throw new Error(error.message)
       return text(`Listo: «${group.name}» — ${KIND_NAME[(tipo ?? group.kind) as ChatKind]} · ${projectLabel(projectName)}.`)
+    },
+  )
+
+  server.registerTool(
+    "resumen_matutino",
+    {
+      title: "Resumen de la mañana de Arturo (WhatsApp directo)",
+      description: "El resumen que Arturo manda cada mañana (8:30 CDMX) por WhatsApp directo a los admins que activaron «Arturo por WhatsApp» en su ficha: revisa los grupos con mensajes nuevos (igual que revisar_grupos: todo queda por aprobar y lo revisado ya no vuelve a salir) y arma el mensaje. enviar=false (por defecto) solo muestra el texto; enviar=true además se lo manda a quien llama por WhatsApp directo (necesita «Arturo por WhatsApp» activado y teléfono en su ficha). Tiene costo de IA por grupo revisado (se registra en Costos). Solo admin.",
+      inputSchema: z.object({ enviar: z.boolean().default(false) }),
+    },
+    async ({ enviar }, ctx: ToolCtx) => {
+      const me = await requireWatcher(ctx)
+      if (!me.isAdmin) throw new Error("Solo admin puede usar el resumen de la mañana.")
+      const { data: p } = await db().from("profiles").select("full_name, phone, arturo_whatsapp").eq("id", me.profileId).single()
+      if (enviar && (!p?.arturo_whatsapp || !String(p?.phone ?? "").trim())) {
+        throw new Error("Para recibirlo por WhatsApp, activa «Arturo por WhatsApp» en tu ficha (Equipo → tu perfil) y revisa que tenga tu teléfono.")
+      }
+      const body = digestText(await buildDigest(me.profileId), String(p?.full_name ?? "").split(" ")[0] ?? "")
+      if (!enviar) return text(`${UNTRUSTED}
+
+Así se vería el resumen (no se envió):
+---
+${body}
+---`)
+      const id = await queueDirect(me.profileId, body)
+      return text(`✅ En cola (id ${id}): Arturo te lo manda por WhatsApp en unos segundos.
+---
+${body}
+---`)
     },
   )
 }

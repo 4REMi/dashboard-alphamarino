@@ -2,7 +2,7 @@
 
 **Estado:** mapeado (Fase 1 construida y desplegada)
 **Área:** Infra / Proyectos / WhatsApp
-**Agregado:** 2026-12-17 · **Actualizado:** 2026-12-20 (Arturo pasa a ser el Watcher y puente; Watcher on-demand construido)
+**Agregado:** 2026-12-17 · **Actualizado:** 2026-12-22 (Arturo por WhatsApp directo: resumen de la mañana)
 
 ## Estrella del norte
 
@@ -80,7 +80,13 @@ ChatGPT) y las personas:
    `cerrar_seguimiento`, revisados por horario en el runtime. Escalera:
    avisar al dueño → recordar al responsable o Telegram → (más adelante, con
    aprobación) escribirle al cliente.
-3. Revisión automática por horario cuando lo que propone sea confiable.
+3. ~~Revisión automática por horario~~ ✅ (2026-12-22): resumen de la mañana
+   (8:30 CDMX) por WhatsApp directo al admin que lo activó en su ficha. Sigue
+   sin crear nada solo: lo propuesto queda por aprobar.
+4. **Contestarle a Arturo por WhatsApp directo** (siguiente natural): que el
+   admin pueda responderle ("aprueba el 2", "dile a Calixto que sí") y Arturo
+   lo ejecute con confirmación. Hoy lo directo es solo de salida.
+5. Avisos además del resumen: cliente sin respuesta después de X horas.
 
 ## Fase 2 — Motor general + Arturo listo para el cliente
 
