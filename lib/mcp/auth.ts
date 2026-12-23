@@ -1,6 +1,7 @@
 import type { AuthInfo } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { ACCESS_TOKEN_PREFIX, sha256 } from "@/lib/mcp/oauth"
+import { isProfileSuspended } from "@/lib/suspension"
 import { setTrustedProfile } from "@/lib/trusted-context"
 
 // Access token OAuth (ChatGPT y cualquier cliente que se conecte por
@@ -17,6 +18,7 @@ async function verifyOAuthAccessToken(bearerToken: string): Promise<AuthInfo | u
   if (!grant) return undefined
   const expiresAt = Math.floor(new Date(grant.access_expires_at).getTime() / 1000)
   if (expiresAt < Date.now() / 1000) return undefined
+  if (await isProfileSuspended(grant.profile_id)) return undefined
 
   admin.from("mcp_oauth_grants").update({ last_used_at: new Date().toISOString() }).eq("id", grant.id).then(
     () => {},
@@ -62,6 +64,7 @@ export async function verifyMcpToken(_req: Request, bearerToken?: string): Promi
     .is("revoked_at", null)
     .maybeSingle()
   if (!key) return undefined
+  if (await isProfileSuspended(key.profile_id)) return undefined
 
   // Fire-and-forget — a failed "last used" stamp shouldn't fail the
   // actual tool call.

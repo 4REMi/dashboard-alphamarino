@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin"
+import { isProfileSuspended } from "@/lib/suspension"
 import { sendMessage } from "@/lib/telegram-bot/telegram"
 
 const CODE_PATTERN = /^[A-Z2-9]{6}$/
@@ -20,7 +21,7 @@ export async function tryLinkTelegramAccount(chatId: number, text: string): Prom
     .eq("telegram_link_code", code)
     .maybeSingle()
 
-  if (!profile || !profile.telegram_link_code_expires_at || new Date(profile.telegram_link_code_expires_at) < new Date()) {
+  if (!profile || !profile.telegram_link_code_expires_at || new Date(profile.telegram_link_code_expires_at) < new Date() || await isProfileSuspended(profile.id)) {
     await sendMessage(chatId, "Ese código no es válido o ya venció. Genera uno nuevo desde tu ficha en Equipo.")
     return true
   }

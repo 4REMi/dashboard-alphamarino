@@ -292,6 +292,7 @@
     "deleteConfirm": "Delete this domain?"
   },
   "team": {
+    "suspended": "Suspended",
     "title": "Team",
     "new": "New Member",
     "edit": "Edit Member",

@@ -2,7 +2,7 @@
 
 **Ruta:** `/employees/nomina` (vista del mes) y `/employees/[id]` → tarjeta "Compensación"
 **Para quién:** admin edita todo; cada empleado ve SOLO la suya en `/mi-compensacion` (RLS, migración 108)
-**Actualizado:** 2026-10-01
+**Actualizado:** 2026-12-23
 
 ## Qué es
 Control de salarios base, bonos y comisiones del equipo, ligado a Finanzas.
@@ -19,6 +19,7 @@ Control de salarios base, bonos y comisiones del equipo, ligado a Finanzas.
   pago, proyecto opcional y estado `pending` | `paid` | `skipped`.
 
 ## Reglas
+- **Suspender** a alguien en Equipo no pausa su salario: se desactiva aquí a mano. Eliminarlo borra su nómina (ver [equipo.md](./equipo.md)).
 - Salarios se generan solos al abrir Nómina (mes actual y hasta 6 meses atrás desde
   `starts_on`), uno por persona por mes. Bonos y **comisiones son discrecionales**:
   se agregan a mano (monto, moneda, motivo, proyecto opcional).

@@ -33,6 +33,8 @@ import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
 import { registerWhatsappTools } from "@/lib/mcp/whatsapp-tools"
 import { registerAgentTools } from "@/lib/mcp/agent-tools"
 import { registerWatcherTools } from "@/lib/mcp/watcher-tools"
+import { registerTeamTools } from "@/lib/mcp/team-tools"
+import { isProfileSuspended } from "@/lib/suspension"
 import { registerDriveTools } from "@/lib/mcp/drive-tools"
 import { registerReportTools } from "@/lib/mcp/report-tools"
 import { getProjectContext } from "@/lib/project-context"
@@ -155,6 +157,8 @@ export function registerMcpTools(server: McpServer) {
   // Solo agentes autónomos: hablar en sus grupos de WhatsApp — lib/mcp/agent-tools.ts
   registerAgentTools(server)
   registerWatcherTools(server)
+  // Suspender / reactivar personas (solo admin) — lib/mcp/team-tools.ts
+  registerTeamTools(server)
 
   server.registerTool(
     "crear_tarea",
@@ -510,7 +514,7 @@ export function registerMcpTools(server: McpServer) {
       const { count } = await admin.from("tasks").select("*", { count: "exact", head: true }).eq("assignee_id", person.id).neq("status", "Done")
 
       const lines = [
-        `${person.full_name} — ${person.role}${position ? `, ${position}` : ""}`,
+        `${person.full_name} — ${person.role}${position ? `, ${position}` : ""}${await isProfileSuspended(person.id) ? " · SUSPENDIDA (sin acceso)" : ""}`,
         person.email ? `Email: ${person.email}` : null,
         person.phone ? `Teléfono: ${person.phone}` : null,
         `Telegram: ${person.telegram_chat_id ? "vinculado" : "no vinculado"}`,

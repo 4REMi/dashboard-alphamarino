@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { handleMessage } from "@/lib/telegram-bot/router"
 import { sendMessage } from "@/lib/telegram-bot/telegram"
 import { tryLinkTelegramAccount } from "@/lib/notifications/link"
+import { isTelegramUserSuspended } from "@/lib/suspension"
 import { runTrusted } from "@/lib/trusted-context"
 
 export async function POST(req: NextRequest) {
@@ -33,6 +34,11 @@ export async function POST(req: NextRequest) {
   if (String(chatId) !== process.env.TELEGRAM_ALLOWED_CHAT_ID) {
     return NextResponse.json({ ok: true })
   }
+
+  // En un chat privado o en un grupo, message.from.id es la persona que
+  // escribe (el mismo número que su telegram_chat_id vinculado).
+  const senderId = message.from?.id as number | undefined
+  if (senderId && await isTelegramUserSuspended(senderId)) return NextResponse.json({ ok: true })
 
   try {
     // Contexto de confianza (lib/trusted-context.ts): solo aquí, ya validado

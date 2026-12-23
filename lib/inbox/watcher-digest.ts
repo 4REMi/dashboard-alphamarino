@@ -17,6 +17,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin"
 import { setTrustedProfile } from "@/lib/trusted-context"
+import { suspendedProfileIds } from "@/lib/suspension"
 import { groupStatus, listAgentGroups, reviewAgentGroup, type ReviewOutcome } from "@/lib/inbox/agent-groups"
 
 const db = () => createAdminClient()
@@ -30,7 +31,8 @@ export interface DigestRecipient { id: string; name: string }
 export async function digestRecipients(): Promise<DigestRecipient[]> {
   const { data } = await db().from("profiles").select("id, full_name, phone")
     .eq("role", "admin").eq("arturo_whatsapp", true).not("phone", "is", null)
-  return (data ?? []).filter((p) => String(p.phone ?? "").trim()).map((p) => ({ id: p.id as string, name: (p.full_name as string | null) ?? "" }))
+  const suspended = await suspendedProfileIds()
+  return (data ?? []).filter((p) => !suspended.has(p.id) && String(p.phone ?? "").trim()).map((p) => ({ id: p.id as string, name: (p.full_name as string | null) ?? "" }))
 }
 
 export interface Digest {

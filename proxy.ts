@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createServerClient } from "@supabase/ssr"
+import { isSuspendedUser } from "@/lib/suspension"
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
@@ -54,6 +55,14 @@ export async function proxy(request: NextRequest) {
       url.searchParams.set("next", `${pathname}${request.nextUrl.search}`)
     }
     return NextResponse.redirect(url)
+  }
+
+  // Cuenta suspendida con la sesión todavía abierta — ver lib/suspension.ts
+  if (isSuspendedUser(user)) {
+    const url = request.nextUrl.clone()
+    url.pathname = "/login"
+    url.search = "?error=suspended"
+    return NextResponse.redirect(url, 303)
   }
 
   return supabaseResponse

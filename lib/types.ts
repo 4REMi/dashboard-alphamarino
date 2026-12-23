@@ -49,6 +49,10 @@ export interface Profile {
   telegram_unlinked_at: string | null
   notification_preferences: Record<string, boolean> | null
   arturo_whatsapp?: boolean
+  // Migración 152 — ver lib/suspension.ts
+  suspended_at?: string | null
+  suspended_reason?: string | null
+  suspended_by?: string | null
   created_at: string
 }
 

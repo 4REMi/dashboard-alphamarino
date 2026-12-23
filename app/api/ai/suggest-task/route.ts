@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import Anthropic from "@anthropic-ai/sdk"
+import { requireSessionOrTrusted } from "@/lib/auth/guards"
 import { anthropicClient } from "@/lib/api-costs/log"
 
 const SUGGEST_TASK_TOOL: Anthropic.Tool = {
@@ -46,6 +47,13 @@ const SUGGEST_TASK_TOOL: Anthropic.Tool = {
 }
 
 export async function POST(req: NextRequest) {
+  // API de pago: solo con sesión (una cuenta suspendida cuenta como sin sesión).
+  try {
+    await requireSessionOrTrusted()
+  } catch {
+    return NextResponse.json({ error: "No autenticado" }, { status: 401 })
+  }
+
   try {
     const body = await req.json()
     const {

@@ -2,7 +2,7 @@
 
 **Ruta:** /bridge (y `/api/bridge/*` para el plugin)
 **Para quién:** solo admin (role = 'admin'; subadmin NO)
-**Actualizado:** 2026-12-18
+**Actualizado:** 2026-12-23
 
 ## Qué es y para qué sirve
 El plugin de WordPress "Alpha Marino Bridge" (repo privado `4REMi/alphamarino-wp-bridge`)
@@ -60,6 +60,7 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Retirar versión**: deja de ofrecerse; los sitios ya actualizados no cambian.
 
 ## Reglas y restricciones
+- Una persona **suspendida** en Equipo no aparece en los accesos de ningún sitio, aunque su acceso siga vigente (ver [equipo.md](./equipo.md)).
 - Dos entradas: orden firmada (2.1+, recomendada) o contraseña de aplicación (todas
   las versiones). Los sitios en 2.0 solo aceptan la segunda: `bridge_leer` y
   `bridge_escribir` avisan que falta actualizar.

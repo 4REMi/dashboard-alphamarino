@@ -23,6 +23,9 @@ export default async function EmployeesPage() {
     getPositions() as Promise<Position[]>,
   ])
 
+  // Suspendidos al final (el orden por nombre se conserva).
+  employees.sort((a, b) => Number(!!a.suspended_at) - Number(!!b.suspended_at))
+
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
@@ -49,7 +52,7 @@ export default async function EmployeesPage() {
 
           return (
             <Link key={employee.id} href={`/employees/${employee.id}`}>
-              <Card className="hover:shadow-md transition-shadow cursor-pointer">
+              <Card className={`hover:shadow-md transition-shadow cursor-pointer ${employee.suspended_at ? "opacity-60" : ""}`}>
                 <CardContent className="p-5">
                   <div className="flex items-start gap-4">
                     <Avatar className="h-12 w-12">
@@ -68,6 +71,7 @@ export default async function EmployeesPage() {
                         >
                           {tRoles(employee.role as "admin" | "subadmin" | "employee")}
                         </Badge>
+                        {employee.suspended_at && <Badge variant="destructive" className="flex-shrink-0 text-xs">{t("suspended")}</Badge>}
                       </div>
                       {(employee.position_obj?.name ?? employee.position) && (
                         <p className="flex items-center gap-1 text-xs text-muted-foreground mt-1">

@@ -13,6 +13,7 @@ import { can } from "@/lib/permissions"
 import { attachServiceOfferToProject, addCustomDeliverable } from "@/lib/actions/service-deliverables"
 import type { ProjectStatus, PhaseStatus, CampaignStatus, Profile, ProjectLogCategory, CycleChannelRow, DeliverableCadence } from "@/lib/types"
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { suspendedProfileIds } from "@/lib/suspension"
 
 const feeCurrencyFrom = (fd: FormData): FeeCurrency => (fd.get("monthly_fee_currency") === "MXN" ? "MXN" : "USD")
 
@@ -23,9 +24,11 @@ async function buildPositionToMembers(supabase: SupabaseClient, projectId: strin
     .from("project_members")
     .select("profile_id, profile:profiles(position_id)")
     .eq("project_id", projectId)
+  const suspended = await suspendedProfileIds()
 
   const positionToMembers = new Map<string, string[]>()
   for (const m of data ?? []) {
+    if (suspended.has(m.profile_id)) continue // nada nuevo para quien no puede entrar
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const posId = (m.profile as any)?.position_id as string | null
     if (posId) {

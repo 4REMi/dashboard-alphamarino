@@ -1,3 +1,4 @@
+import { suspendedProfileIds } from "@/lib/suspension"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { notify } from "@/lib/notifications/notify"
 import { MAX_CLOCK_SKEW_S, canonicalRequest, hmacHex, safeEqualHex, signedPayload } from "@/lib/bridge/crypto"
@@ -145,14 +146,16 @@ export async function accessFor(site: BridgeSite, nonce: string, versions: { wp?
     // bridge_grants tiene dos FK a profiles (profile_id y created_by): hay que
     // nombrar cuál, o PostgREST responde error y nadie tendría acceso.
     const { data, error } = await db().from("bridge_grants")
-      .select("level, expires_at, wp_email, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
+      .select("profile_id, level, expires_at, wp_email, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
       .eq("site_id", site.id).is("revoked_at", null).gt("expires_at", now.toISOString())
     if (error) throw new Error(`bridge accessFor: ${error.message}`)
+    const suspended = await suspendedProfileIds()
     // wp_email (opcional): el correo del usuario de WordPress con el que entra
     // esa persona, si no es el de su perfil. Un correo, una fila: si dos accesos
     // caen en el mismo correo, gana el nivel más alto.
     const byEmail = new Map<string, (typeof users)[number]>()
     for (const g of data ?? []) {
+      if (suspended.has(g.profile_id)) continue
       const p = g.profile as unknown as { email?: string; role?: string } | null
       const email = String(g.wp_email || p?.email || "").toLowerCase()
       if (!email) continue

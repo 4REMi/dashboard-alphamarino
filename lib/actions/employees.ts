@@ -4,6 +4,7 @@ import { requireSessionOrTrusted, requireRole } from "@/lib/auth/guards"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { isProfileSuspended, reactivateProfile, suspendProfile } from "@/lib/suspension"
 import type { Role } from "@/lib/types"
 import type { UserPermissions } from "@/lib/permissions"
 
@@ -264,8 +265,24 @@ export async function uploadOwnAvatar(formData: FormData) {
   return uploadAvatar(user.id, formData)
 }
 
+// Paso intermedio y reversible antes de eliminar — ver lib/suspension.ts
+export async function suspendEmployee(id: string, reason: string) {
+  const actorId = await requireRole(["admin"])
+  await suspendProfile(actorId, id, reason)
+  revalidatePath("/employees")
+  revalidatePath(`/employees/${id}`)
+}
+
+export async function reactivateEmployee(id: string) {
+  await requireRole(["admin"])
+  await reactivateProfile(id)
+  revalidatePath("/employees")
+  revalidatePath(`/employees/${id}`)
+}
+
 export async function deleteEmployee(id: string) {
   await requireRole(["admin"])
+  if (!(await isProfileSuspended(id))) throw new Error("Primero suspende a esta persona; después la puedes eliminar.")
   // Delete from auth.users via admin client (profiles will cascade)
   const adminClient = createAdminClient()
   const { error } = await adminClient.auth.admin.deleteUser(id)

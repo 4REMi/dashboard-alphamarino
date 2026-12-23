@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-18
+**Actualizado:** 2026-12-23
 
 ## Qué es y para qué sirve
 
@@ -921,3 +921,11 @@ WhatsApp, en dos pasos. Detalle en
 - Videos sin voz → error; para guiones solo visuales, `crear_guion`.
 - No disponible: tropicalizar un video que no está en la biblioteca (link de TikTok/IG/Meta suelto). Primero hay que guardarlo en Ad Lab (extensión de Chrome o buscador).
 - Flujo típico: `crear_concepto` (si es nuevo) → `buscar_videos_biblioteca` → `tropicalizar_video` → `editar_guion` (agregar 🎬 visual / 📝 texto en pantalla) → `aprobar_guiones` si aplica.
+
+## Suspender y reactivar empleados (solo admin) — 2026-12-23
+
+`suspender_empleado` y `reactivar_empleado` (`lib/mcp/team-tools.ts`). Dos pasos:
+sin `confirmar: true` solo muestran a quién y qué queda pendiente. Eliminar no
+existe en el MCP a propósito. Las keys y conexiones OAuth de una persona
+suspendida responden 401 y vuelven a servir al reactivarla. `buscar_empleado`
+indica si está suspendida. Detalle en [equipo.md](./equipo.md).

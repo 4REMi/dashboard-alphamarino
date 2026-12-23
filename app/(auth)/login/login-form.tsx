@@ -9,16 +9,19 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Anchor } from "lucide-react"
 
+const SUSPENDED_MESSAGE = "Tu cuenta está suspendida. Habla con un administrador."
+
 interface Props {
   logoUrl: string | null
   next?: string
+  suspended?: boolean
 }
 
-export function LoginForm({ logoUrl, next = "/" }: Props) {
+export function LoginForm({ logoUrl, next = "/", suspended = false }: Props) {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(suspended ? SUSPENDED_MESSAGE : null)
   const router = useRouter()
   const supabase = createClient()
 
@@ -28,7 +31,7 @@ export function LoginForm({ logoUrl, next = "/" }: Props) {
     setError(null)
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) {
-      setError(error.message)
+      setError(error.code === "user_banned" ? SUSPENDED_MESSAGE : error.message)
       setLoading(false)
       return
     }

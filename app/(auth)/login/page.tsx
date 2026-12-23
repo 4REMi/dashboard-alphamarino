@@ -21,5 +21,5 @@ export default async function LoginPage({
   const settings = await getWorkspaceSettings().catch(() => ({ logo_url: null }))
   // Solo rutas internas ("/algo", nunca "//host" ni URLs absolutas).
   const next = params.next && /^\/(?![/\\])/.test(params.next) ? params.next : "/"
-  return <LoginForm logoUrl={settings.logo_url} next={next} />
+  return <LoginForm logoUrl={settings.logo_url} next={next} suspended={params.error === "suspended"} />
 }

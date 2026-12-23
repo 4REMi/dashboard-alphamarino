@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { sendMessage } from "@/lib/telegram-bot/telegram"
+import { isProfileSuspended } from "@/lib/suspension"
 import { NOTIFICATION_EVENTS, type NotificationEventKey, type NotificationPayload } from "@/lib/notifications/events"
 
 // Internal helper, not a server action — call it from wherever an event
@@ -28,7 +29,8 @@ export async function notify<K extends NotificationEventKey>(
   const preferences = (profile?.notification_preferences ?? {}) as Record<string, boolean>
   // Opt-out model, same as profiles.permissions: absent or true = enabled,
   // explicit false = this person turned this event off for themselves.
-  const enabled = preferences[eventKey] !== false
+  // Suspendida → no recibe nada (si la revisión falla, tampoco se manda).
+  const enabled = preferences[eventKey] !== false && !(await isProfileSuspended(profileId).catch(() => true))
 
   let status: "sent" | "failed" | "skipped_no_channel" | "skipped_disabled"
   if (!chatId) {

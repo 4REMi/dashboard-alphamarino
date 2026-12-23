@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Image from "next/image"
-import { updateEmployee, deleteEmployee, resendPasswordLink, uploadAvatar } from "@/lib/actions/employees"
+import { updateEmployee, deleteEmployee, suspendEmployee, reactivateEmployee, resendPasswordLink, uploadAvatar } from "@/lib/actions/employees"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Camera } from "lucide-react"
@@ -21,6 +21,8 @@ type LinkState = "idle" | "sending" | "sent" | "error"
 export function EmployeeEditActions({ profile, isAdmin, isSelf, positions = [] }: Props) {
   const router = useRouter()
   const [editOpen, setEditOpen] = useState(false)
+  const [suspendOpen, setSuspendOpen] = useState(false)
+  const suspended = !!profile.suspended_at
   const [error, setError] = useState<string | null>(null)
   const [linkState, setLinkState] = useState<LinkState>("idle")
   const [avatarPreview, setAvatarPreview] = useState<string | null>(profile.avatar_url)
@@ -81,7 +83,7 @@ export function EmployeeEditActions({ profile, isAdmin, isSelf, positions = [] }
   }
 
   function handleDelete() {
-    if (!confirm(`¿Eliminar a ${profile.full_name} permanentemente? Esto revocará su acceso.`)) return
+    if (!confirm(`¿Eliminar a ${profile.full_name} permanentemente? También se borran su nómina, reportes de bono y membresías en proyectos. No se puede deshacer.`)) return
     startTransition(async () => {
       try {
         await deleteEmployee(profile.id)
@@ -92,10 +94,38 @@ export function EmployeeEditActions({ profile, isAdmin, isSelf, positions = [] }
     })
   }
 
+  function handleSuspend(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const reason = String(new FormData(e.currentTarget).get("reason") ?? "")
+    setError(null)
+    startTransition(async () => {
+      try {
+        await suspendEmployee(profile.id, reason)
+        setSuspendOpen(false)
+        router.refresh()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error al suspender")
+      }
+    })
+  }
+
+  function handleReactivate() {
+    if (!confirm(`¿Reactivar a ${profile.full_name}? Recupera el acceso que tenía.`)) return
+    setError(null)
+    startTransition(async () => {
+      try {
+        await reactivateEmployee(profile.id)
+        router.refresh()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error al reactivar")
+      }
+    })
+  }
+
   if (!isAdmin && !isSelf) return null
 
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap justify-end gap-2">
       {/* Edit */}
       <Dialog open={editOpen} onOpenChange={(v) => { setEditOpen(v); setError(null) }}>
         <DialogTrigger asChild>
@@ -191,7 +221,7 @@ export function EmployeeEditActions({ profile, isAdmin, isSelf, positions = [] }
               </div>
             )}
             {/* Resend password link */}
-            {isAdmin && profile.email && (
+            {isAdmin && !suspended && profile.email && (
               <div className="border-t pt-3">
                 <p className="text-xs text-muted-foreground mb-2">
                   ¿El empleado no recibió o perdió su link de acceso?
@@ -227,8 +257,49 @@ export function EmployeeEditActions({ profile, isAdmin, isSelf, positions = [] }
         </DialogContent>
       </Dialog>
 
-      {/* Delete — admin only, can't delete self */}
-      {isAdmin && !isSelf && (
+      {/* Suspender — paso intermedio y reversible antes de eliminar */}
+      {isAdmin && !isSelf && !suspended && (
+        <Dialog open={suspendOpen} onOpenChange={(v) => { setSuspendOpen(v); setError(null) }}>
+          <DialogTrigger asChild>
+            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30">
+              Suspender
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Suspender a {profile.full_name}</DialogTitle>
+            </DialogHeader>
+            <form onSubmit={handleSuspend} className="space-y-4 mt-2">
+              <p className="text-sm text-muted-foreground">
+                Pierde todo el acceso: dashboard, conexiones de IA, extensión, Telegram y WP Bridge.
+                No se borra nada y puedes reactivar la cuenta cuando quieras.
+              </p>
+              <div className="space-y-1.5">
+                <label htmlFor="suspend-reason" className="text-sm font-medium">Motivo (opcional)</label>
+                <textarea
+                  id="suspend-reason"
+                  name="reason"
+                  rows={3}
+                  maxLength={500}
+                  className="w-full text-sm border rounded-md px-3 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+                />
+              </div>
+              {error && <p className="text-sm text-destructive bg-destructive/10 px-3 py-2 rounded-md">{error}</p>}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setSuspendOpen(false)} disabled={isPending}>Cancelar</Button>
+                <Button type="submit" variant="destructive" disabled={isPending}>{isPending ? "Suspendiendo..." : "Suspender"}</Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {isAdmin && suspended && (
+        <Button size="sm" onClick={handleReactivate} disabled={isPending}>Reactivar</Button>
+      )}
+
+      {/* Delete — admin only, y solo a quien ya está suspendido */}
+      {isAdmin && !isSelf && suspended && (
         <Button
           variant="outline"
           size="sm"
@@ -239,6 +310,7 @@ export function EmployeeEditActions({ profile, isAdmin, isSelf, positions = [] }
           Eliminar
         </Button>
       )}
+      {error && !editOpen && !suspendOpen && <p className="w-full text-right text-sm text-destructive">{error}</p>}
     </div>
   )
 }

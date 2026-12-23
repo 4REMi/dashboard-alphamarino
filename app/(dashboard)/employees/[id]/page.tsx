@@ -15,6 +15,7 @@ import { TelegramLink } from "@/components/employees/telegram-link"
 import { ArturoWhatsapp } from "@/components/employees/arturo-whatsapp"
 import { McpApiKeys } from "@/components/employees/mcp-api-keys"
 import { CompensationCard } from "@/components/employees/compensation-card"
+import { SuspensionNotice } from "@/components/employees/suspension-notice"
 import type { Profile, Position } from "@/lib/types"
 
 export default async function EmployeeDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -68,6 +69,7 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
               <Badge variant={profile.role === "admin" ? "default" : profile.role === "subadmin" ? "info" : "secondary"}>
                 {profile.role === "admin" ? "Administrador" : profile.role === "subadmin" ? "Subadmin" : "Empleado"}
               </Badge>
+              {profile.suspended_at && <Badge variant="destructive">Suspendido</Badge>}
             </div>
             <EmployeeEditActions
               profile={profile as Profile}
@@ -98,6 +100,8 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
           </div>
         </div>
       </div>
+
+      {isAdmin && profile.suspended_at && <SuspensionNotice profile={profile as Profile} />}
 
       {/* Telegram — self only (an admin can't link someone else's chat for them) */}
       {user!.id === profile.id && (
