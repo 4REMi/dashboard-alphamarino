@@ -19,8 +19,9 @@ export async function SuspensionNotice({ profile }: { profile: Profile }) {
       <div>
         <p className="font-semibold">Suspendido desde el {since}{by ? ` por ${by}` : ""}</p>
         <p className="text-muted-foreground">
-          {profile.suspended_reason ? `Motivo: ${profile.suspended_reason}` : "Sin motivo registrado."} No tiene acceso a nada; sus datos siguen aquí.
+          {profile.suspended_reason ? `Motivo: ${profile.suspended_reason}` : "Sin motivo registrado."}
         </p>
+        <p className="text-muted-foreground">No tiene acceso a nada; sus datos siguen aquí.</p>
       </div>
       {!impact && <p className="text-destructive">No se pudieron cargar sus tareas y salario.</p>}
       {impact?.salaryActive && (
