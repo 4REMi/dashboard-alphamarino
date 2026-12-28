@@ -13,7 +13,7 @@ interface ToolCtx { http?: { authInfo?: AuthInfo } }
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] })
 const db = () => createAdminClient()
 
-async function requireAdmin(ctx: ToolCtx) {
+export async function requireAdmin(ctx: ToolCtx) {
   const id = ctx.http?.authInfo?.extra?.profileId
   if (typeof id !== "string") throw new Error("No se pudo identificar quién está llamando esta herramienta")
   const { data } = await db().from("profiles").select("role").eq("id", id).single()
@@ -21,7 +21,7 @@ async function requireAdmin(ctx: ToolCtx) {
 }
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim()
-async function findLead(q: string): Promise<QuoteLead> {
+export async function findLead(q: string): Promise<QuoteLead> {
   const all = await listLeads(db())
   const s = norm(q)
   const exact = all.filter((l) => norm(l.company ?? "") === s || norm(l.name) === s)
@@ -147,7 +147,7 @@ export function registerQuoteTools(server: McpServer) {
     if (!Object.keys(patch).length) throw new Error("No indicaste nada que cambiar.")
     const desc = Object.entries(patch).map(([k, v]) => `${k}: ${String((l as unknown as Record<string, unknown>)[k] ?? "—").slice(0, 60)} → ${String(v).slice(0, 80)}`).join("\n")
     if (!a.confirmar) return text(`${l.company || l.name}\n${desc}\n\nNo se cambió nada. Si es correcto, vuelve a llamar con confirmar: true.`)
-    await updateLead(db(), l.id, patch)
+    await updateLead(db(), l.id, patch, "mcp")
     revalidatePath("/cotizaciones")
     return text(`✅ ${l.company || l.name} actualizada.\n${desc}`)
   })

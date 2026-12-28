@@ -31,6 +31,7 @@ export interface QuoteLead {
   proposal_pdf_url: string | null; proposal_slides_url: string | null; proposal_generated_at: string | null
   sent_at: string | null; closed_at: string | null
   last_error: string | null
+  deal_id?: string | null // la venta a la que pertenece (migración 153)
 }
 
 // Sugerencia de plantilla según lo que contestó en GHL.
@@ -92,6 +93,15 @@ export function mapGhlPayload(body: unknown) {
     form_answers: pick(f, "respuestas del formulario"),
     proposal_type: suggestType(site_type, offer),
   }
+}
+
+// GHL vuelve a mandar una oportunidad que ya está en el hub: solo se llena lo
+// que falta. Lo editado en el dashboard no se pisa, y un campo que llega vacío
+// no borra nada. Lo que solo existe en GHL sí se actualiza.
+const GHL_OWNED = ["ghl_contact_id", "ghl_opportunity_id", "site_type", "form_answers"]
+export function ghlResendPatch(current: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const empty = (v: unknown) => v == null || v === ""
+  return Object.fromEntries(Object.entries(incoming).filter(([k, v]) => !empty(v) && v !== current[k] && (GHL_OWNED.includes(k) || empty(current[k]))))
 }
 
 // Texto que se manda a Make (su primer paso extrae los campos con IA).

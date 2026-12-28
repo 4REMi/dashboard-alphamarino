@@ -185,6 +185,9 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   el cliente admin. El alcance/frecuencia del reporte ya no usa
   `getMetaRangeReach` (dependía de la sesión del navegador) sino
   `fetchRangeReach` de `lib/meta/report-insights.ts`, igual para UI y MCP.
+- **Ventas** (`lib/mcp/sales-tools.ts`, solo admin): `ventas` (fichas por etapa) y
+  `cargar_ventas` (carga inicial con vista previa; `terminar` enciende el espejo
+  con GHL). Ver [cotizaciones.md](./cotizaciones.md).
 - **Clientes** (`lib/mcp/customer-tools.ts`): `buscar_clientes` (con o sin
   proyecto, filtro por estado o "sin proyecto"), `detalle_cliente` (contacto,
   proyectos con tipo y marca; finanzas solo con `view_project_financials`),

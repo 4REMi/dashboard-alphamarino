@@ -52,6 +52,7 @@ depende de otra cosa, etc.)
 | [notificaciones-por-empleado-telegram.md](./notificaciones-por-empleado-telegram.md) | Telegram / Equipo | construido — ver `lib/notifications/README.md` |
 | [payload-de-lanzamiento-por-ciclo.md](./payload-de-lanzamiento-por-ciclo.md) | Paid Media / Creative Tracker | mapeado |
 | [reportes-estandarizados-por-ciclo.md](./reportes-estandarizados-por-ciclo.md) | Paid Media / Creative Tracker | idea |
+| [ventas-unificadas.md](./ventas-unificadas.md) | Cotizaciones / Ventas / GHL / Extensión | en construcción (fase 3) |
 | [acceso-ventas-banco-ofertas.md](./acceso-ventas-banco-ofertas.md) | Servicios / Permisos | idea |
 
 Actualiza esta tabla cada vez que agregues o cierres un archivo.

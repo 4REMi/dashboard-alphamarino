@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { contextForMake, hasTemplate, PROPOSAL_TYPES, type QuoteLead, type QuoteStatus } from "@/lib/quotes/core"
+import { onQuoteChanged } from "@/lib/sales/sync"
 
 // Operaciones del hub con un cliente ya autorizado (admin). Las usan las
 // server actions (dashboard) y el MCP — misma lógica en los dos.
@@ -13,13 +14,15 @@ export async function listLeads(db: SupabaseClient): Promise<QuoteLead[]> {
   return (data ?? []) as QuoteLead[]
 }
 
-export async function updateLead(db: SupabaseClient, id: string, patch: QuotePatch): Promise<void> {
+export async function updateLead(db: SupabaseClient, id: string, patch: QuotePatch, via?: string): Promise<void> {
   const clean: Record<string, unknown> = {}
   for (const k of EDITABLE) if (k in patch) { const v = (patch as Record<string, unknown>)[k]; clean[k] = v === "" ? null : v }
   const now = new Date().toISOString()
+  let moved = false
   if (patch.status) {
     const { data: cur } = await db.from("quote_leads").select("status").eq("id", id).single()
     if (cur && cur.status !== patch.status) {
+      moved = true
       if (patch.status === "enviada") clean.sent_at = now
       if (patch.status === "ganada" || patch.status === "perdida") clean.closed_at = now
       else clean.closed_at = null
@@ -33,6 +36,7 @@ export async function updateLead(db: SupabaseClient, id: string, patch: QuotePat
     ;({ error } = await db.from("quote_leads").update(clean).eq("id", id))
   }
   if (error) throw new Error(error.message)
+  if (moved || "price" in patch) await onQuoteChanged(db, id, moved, via)
 }
 
 export async function createLead(db: SupabaseClient, input: QuotePatch & { name: string; source?: string }): Promise<string> {
@@ -69,5 +73,6 @@ export async function generateProposal(db: SupabaseClient, id: string): Promise<
   const now = new Date().toISOString()
   const patch = { status: "generada" as QuoteStatus, price, last_error: null, proposal_generated_at: now, updated_at: now }
   await db.from("quote_leads").update(patch).eq("id", id)
+  await onQuoteChanged(db, id, lead.status !== patch.status)
   return { ...lead, ...patch }
 }

@@ -1,7 +1,7 @@
 # Hub de Cotizaciones — Guía para agentes
 
 **Ruta:** `/cotizaciones` (solo rol admin; link "Cotizaciones" en el sidebar)
-**Actualizado:** 2026-12-06
+**Actualizado:** 2026-12-28
 
 ## Qué es
 Leads que requieren propuesta. Cada lead tiene contexto para cotizar, tipo de
@@ -12,8 +12,13 @@ propuesta, precio, estado y los links al PDF/Slides generados.
   pipeline *aM Lead Pipeline*) hace POST a `/api/quotes/ghl?secret=…`.
   `mapGhlPayload` (`lib/quotes/core.ts`) busca por nombre flexible: contacto,
   negocio, Giro, "¿Qué tipo de sitio web buscas?", problema, redes, inversión,
-  tamaño, Oferta, **AI Qualification Summary**, respuestas del formulario. La
-  misma `opportunity_id` actualiza el lead existente (no duplica).
+  tamaño, Oferta, **AI Qualification Summary**, respuestas del formulario. No
+  duplica: si ya existe esa `opportunity_id`, o un lead abierto sin oportunidad
+  ligada de la misma persona (contacto de GHL, teléfono o, si falta alguno de los
+  teléfonos, correo; nunca por nombre), se actualiza ese. Al actualizar solo se
+  llenan los campos vacíos: lo editado en el dashboard no se pisa y un campo que
+  llega vacío no borra nada (`ghlResendPatch`). Solo los ids de GHL, el tipo de
+  sitio y las respuestas del formulario se refrescan siempre.
 - **Manual:** botón "Nuevo lead".
 - **Atajo del iPhone:** sigue llamando a Make directo; cuando Make termina y
   llama a `/api/quotes/make-callback` **sin** `lead_id`, se crea un lead
@@ -61,10 +66,33 @@ pdf/slides), `generar_propuesta` (dispara Make; vista previa del contexto).
 Para ofertas sin plantilla, Claude arma la presentación en la conversación y
 guarda su link con `editar_cotizacion`. Lógica compartida en
 `lib/quotes/server.ts`.
-No se sincroniza de regreso a GHL (decisión del dueño, por ahora).
+
+## Una ficha por venta y espejo con GHL (fase 3, 2026-12-28)
+`sales_deals` es la venta, `sales_events` su historial, y `quote_leads.deal_id`
+liga cada cotización (una venta puede tener varias). Todavía no tiene pantalla
+propia: se ve con la tool `ventas`. Código: `lib/sales/core.ts` (reglas),
+`ghl.ts` (API), `sync.ts` (espejo). Pruebas: `pnpm test:sales`.
+
+- **Apagado hasta la carga inicial.** Nada se copia hasta que un admin corre
+  `cargar_ventas` con `terminar: true` (deja un evento con `via = 'carga'`).
+- **Dashboard → GHL:** al cambiar etapa o precio de una cotización se actualiza
+  la oportunidad en el momento; si GHL falla, lo reintenta la revisión.
+- **GHL → dashboard:** el cron `/api/cron/sync-sales` revisa cada 10 minutos. Si
+  la etapa no coincide, gana quien la movió al último.
+- **Precio:** manda el dashboard. Si en GHL dice otro, se corrige y se avisa.
+- **Avisos por Telegram a admin** (`sales_alert`): ganada en GHL (confirmar
+  cotización y monto), perdida (falta motivo), enviada sin cotización o con varias.
+- **Contactos:** se buscan como +521… y +52… (GHL solo encuentra el formato
+  exacto) y por correo; un contacto existente nunca se modifica. Sin teléfono ni
+  correo, la venta se queda solo en el dashboard.
+- Una cotización nueva se liga a la venta abierta de esa persona; si no hay, crea
+  la venta. Las oportunidades perdidas o abandonadas de GHL no se importan.
+- El espejo no manda mensajes.
 
 ## Variables de entorno
-`QUOTES_WEBHOOK_SECRET`, `MAKE_QUOTE_WEBHOOK_URL`, `MAKE_QUOTE_WEBHOOK_APIKEY`.
+`QUOTES_WEBHOOK_SECRET`, `MAKE_QUOTE_WEBHOOK_URL`, `MAKE_QUOTE_WEBHOOK_APIKEY`,
+`GHL_PRIVATE_TOKEN` (integración privada "Dashboard Ventas" en GHL: contactos y
+oportunidades leer/escribir, conversaciones solo leer), `CRON_SECRET`.
 
 **Sin esperar a Make (2026-10-29):** al generar, en cuanto Make acepta la
 solicitud el lead pasa directo a "Propuesta lista" (`generada`, con

@@ -19,6 +19,7 @@ import { registerDeliverableTools } from "@/lib/mcp/deliverable-tools"
 import { registerCustomerTools } from "@/lib/mcp/customer-tools"
 import { registerManualTools } from "@/lib/mcp/manual-tools"
 import { registerQuoteTools } from "@/lib/mcp/quote-tools"
+import { registerSalesTools } from "@/lib/mcp/sales-tools"
 import { registerDomainTools } from "@/lib/mcp/domain-tools"
 import { registerBriefTools } from "@/lib/mcp/brief-tools"
 import { registerReceiptTools } from "@/lib/mcp/receipt-tools"
@@ -136,6 +137,7 @@ export function registerMcpTools(server: McpServer) {
   // Creador de reportes de paid media — lib/mcp/report-tools.ts
   registerReportTools(server)
   registerQuoteTools(server)
+  registerSalesTools(server)
   registerDomainTools(server)
   registerBriefTools(server)
   registerReceiptTools(server)

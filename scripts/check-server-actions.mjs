@@ -17,10 +17,11 @@
 import fs from "node:fs"
 import path from "node:path"
 import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
 
 const require = createRequire(import.meta.url)
 const ts = require("typescript")
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..")
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 const ALLOWLIST = {
   // Login (sin sesión): logo del workspace.

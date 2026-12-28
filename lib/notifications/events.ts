@@ -186,6 +186,12 @@ export const NOTIFICATION_EVENTS = {
   // Resumen diario del piloto de WhatsApp (lib/inbox/chats.ts →
   // runWhatsappDigest, desde el cron diario): qué creó, qué espera
   // aprobación y qué tareas terminadas no se le han avisado al cliente.
+  // Ventas (lib/sales/sync.ts): algo que se movió en GHL necesita a una persona.
+  sales_alert: {
+    label: "Venta por revisar",
+    build: (data: { deal: string; text: string }, lang: NotificationLang) =>
+      `💼 ${lang === "en" ? "Sale" : "Venta"}: ${data.deal.replace(/[*_`[\]]/g, "")} — ${data.text}`,
+  },
   whatsapp_digest: {
     label: "Resumen diario del piloto de WhatsApp",
     build: (data: { text: string }, _lang: NotificationLang) => { void _lang; return data.text },
