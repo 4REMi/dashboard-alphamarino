@@ -50,7 +50,7 @@ globalThis.fetch = async (url, { method, body }) => {
   if (u.pathname === "/opportunities/search") return json({ opportunities: ghl.opps.filter((o) => !u.searchParams.get("contactId") || o.contactId === u.searchParams.get("contactId")) })
   if (u.pathname === "/contacts/") return json({ contacts: ghl.contacts.filter((c) => c.phone === u.searchParams.get("query") || c.email === u.searchParams.get("query")) })
   if (u.pathname === "/contacts/upsert") { const c = { id: `c-${++n}`, ...b }; ghl.contacts.push(c); return json({ new: true, contact: c }, 201) }
-  if (method === "POST" && u.pathname === "/opportunities") {
+  if (method === "POST" && u.pathname === "/opportunities/") {
     const dup = noDuplicates && ghl.opps.find((o) => o.contactId === b.contactId)
     if (dup) return json({ message: "duplicada", code: "OPPORTUNITY_NO_DUPLICATE", meta: { existingId: dup.id } }, 400)
     const o = { id: `o-${++n}`, lastStageChangeAt: new Date().toISOString(), ...b }; ghl.opps.push(o); return json({ opportunity: o }, 201)

@@ -51,7 +51,7 @@ export async function updateOpportunity(id: string, patch: OppPatch): Promise<vo
 }
 
 export async function createOpportunity(input: OppPatch & { name: string; contactId: string; status: string }): Promise<string> {
-  const { opportunity } = await call<{ opportunity: { id: string } }>("POST", "/opportunities", { body: { ...input, name: input.name.slice(0, 255), pipelineId: PIPELINE } })
+  const { opportunity } = await call<{ opportunity: { id: string } }>("POST", "/opportunities/", /* sin la diagonal final GHL responde 404 */ { body: { ...input, name: input.name.slice(0, 255), pipelineId: PIPELINE } })
   return opportunity.id
 }
 
