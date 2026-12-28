@@ -12,6 +12,8 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { notify } from "@/lib/notifications/notify"
 import { ExtensionError } from "@/lib/ad-lab/extension"
 import { anthropicClient } from "@/lib/api-costs/log"
+import { DEAL_STAGES, isClosed } from "@/lib/sales/core"
+import type { Deal } from "@/lib/sales/sync"
 
 export type InboxMode = "auto" | "bitacora" | "tareas"
 const MODES: InboxMode[] = ["auto", "bitacora", "tareas"]
@@ -21,9 +23,9 @@ export type ChatKind = "cliente" | "prospecto" | "equipo" | "proveedor" | "otro"
 export const CHAT_KINDS: ChatKind[] = ["cliente", "prospecto", "equipo", "proveedor", "otro"]
 export const KIND_NAME: Record<ChatKind, string> = { cliente: "Cliente", prospecto: "Prospecto", equipo: "Equipo", proveedor: "Proveedor", otro: "Otro" }
 
-// Embudo de un prospecto. "propuesta" = hay que hacerle propuesta (vive en el
-// hub de cotizaciones); lo que pasa después (enviada, ganada, perdida) se lee
-// del lead ligado.
+// Un prospecto vive en Ventas (whatsapp_chats.deal_id → sales_deals): su etapa,
+// datos y próximo paso se leen de ahí. Este embudo es el de antes; solo cuenta
+// en chats viejos que nadie ha pasado a Ventas.
 export type SalesStage = "nuevo" | "conversando" | "propuesta" | "negociacion" | "ganado" | "perdido"
 export const STAGES: { key: SalesStage; label: string }[] = [
   { key: "nuevo", label: "Nuevo" },
@@ -59,8 +61,24 @@ export interface ChatConfig {
   nextStep: string | null
   followUpAt: string | null
   quoteLeadId: string | null
+  dealId: string | null
+  sale: ChatSale | null
   lastInAt: string | null
   lastOutAt: string | null
+}
+
+export type ChatSale = Pick<Deal, "id" | "name" | "company" | "phone" | "need" | "budget" | "stage" | "next_step" | "follow_up_at">
+const SALE_COLUMNS = "id, name, company, phone, need, budget, stage, next_step, follow_up_at"
+
+// Agrega a cada chat su venta; el próximo paso y la fecha son los de la venta.
+export async function withSales<T extends object>(rows: T[] | null | undefined): Promise<(T & { sale: ChatSale | null })[]> {
+  const list = (rows ?? []) as (T & { deal_id?: string | null })[]
+  const ids = [...new Set(list.map((r) => r.deal_id).filter(Boolean) as string[])]
+  const { data } = ids.length ? await createAdminClient().from("sales_deals").select(SALE_COLUMNS).in("id", ids) : { data: [] }
+  return list.map((r) => {
+    const sale = ((data ?? []) as ChatSale[]).find((d) => d.id === r.deal_id) ?? null
+    return { ...r, sale, ...(sale ? { next_step: sale.next_step, follow_up_at: sale.follow_up_at } : {}) }
+  })
 }
 
 interface ChatRow {
@@ -69,6 +87,7 @@ interface ChatRow {
   client_context?: string | null
   kind?: string | null; stage?: string | null; prospect?: unknown; next_step?: string | null
   follow_up_at?: string | null; quote_lead_id?: string | null; last_in_at?: string | null; last_out_at?: string | null
+  deal_id?: string | null; sale?: ChatSale | null
 }
 
 const toConfig = (r: ChatRow): ChatConfig => ({
@@ -78,10 +97,12 @@ const toConfig = (r: ChatRow): ChatConfig => ({
   clientContext: r.client_context?.trim() || null,
   kind: CHAT_KINDS.includes(r.kind as ChatKind) ? (r.kind as ChatKind) : "cliente",
   stage: STAGE_KEYS.includes(r.stage as SalesStage) ? (r.stage as SalesStage) : null,
-  prospect: cleanProspect(r.prospect),
+  prospect: { ...cleanProspect(r.prospect), ...(r.sale ? cleanProspect({ negocio: r.sale.company, necesidad: r.sale.need, presupuesto: r.sale.budget }) : {}) },
   nextStep: r.next_step?.trim() || null,
   followUpAt: r.follow_up_at ?? null,
   quoteLeadId: r.quote_lead_id ?? null,
+  dealId: r.sale?.id ?? null,
+  sale: r.sale ?? null,
   lastInAt: r.last_in_at ?? null,
   lastOutAt: r.last_out_at ?? null,
 })
@@ -92,7 +113,6 @@ function cleanProspect(v: unknown): ProspectData {
   for (const k of PROSPECT_FIELDS) if (typeof o[k] === "string" && (o[k] as string).trim()) out[k] = (o[k] as string).trim().slice(0, 500)
   return out
 }
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export function parseJid(v: unknown): string {
   const jid = typeof v === "string" ? v.trim() : ""
@@ -102,7 +122,7 @@ export function parseJid(v: unknown): string {
 
 export async function getChat(jid: string): Promise<ChatConfig | null> {
   const { data } = await createAdminClient().from("whatsapp_chats").select("*").eq("jid", jid).maybeSingle()
-  return data ? toConfig(data as ChatRow) : null
+  return data ? toConfig((await withSales([data as ChatRow]))[0]) : null
 }
 
 export async function requireChat(jid: string): Promise<ChatConfig> {
@@ -122,18 +142,8 @@ export async function upsertChat(profileId: string, raw: Record<string, unknown>
   if (!name) throw new ExtensionError("Falta el nombre del chat")
   const uuid = (v: unknown) => (typeof v === "string" && UUID_RE.test(v) ? v : null)
   const kind = CHAT_KINDS.includes(raw.kind as ChatKind) ? (raw.kind as ChatKind) : "cliente"
-  // Ficha de ventas: solo se toca lo que llega (y solo en prospectos).
-  const sales: Record<string, unknown> = {}
-  if (kind === "prospecto") {
-    if ("stage" in raw) sales.stage = STAGE_KEYS.includes(raw.stage as SalesStage) ? raw.stage : "nuevo"
-    if ("prospect" in raw) sales.prospect = cleanProspect(raw.prospect)
-    if ("nextStep" in raw) sales.next_step = typeof raw.nextStep === "string" ? raw.nextStep.trim().slice(0, 500) || null : null
-    if (typeof raw.quoteLeadId === "string" && UUID_RE.test(raw.quoteLeadId)) sales.quote_lead_id = raw.quoteLeadId
-    if ("followUpAt" in raw) sales.follow_up_at = typeof raw.followUpAt === "string" && DATE_RE.test(raw.followUpAt) ? raw.followUpAt : null
-  }
   const row: Record<string, unknown> = {
     kind,
-    ...sales,
     jid,
     name,
     is_group: raw.isGroup === true || jid.endsWith("@g.us"),
@@ -148,12 +158,20 @@ export async function upsertChat(profileId: string, raw: Record<string, unknown>
   }
   const admin = createAdminClient()
   const existing = await getChat(jid)
-  if (kind === "prospecto" && !existing?.stage && !("stage" in sales)) row.stage = "nuevo"
   const { data, error } = existing
     ? await admin.from("whatsapp_chats").update(row).eq("id", existing.id).select("*").single()
     : await admin.from("whatsapp_chats").insert({ ...row, created_by: profileId }).select("*").single()
   if (error) throw new Error(error.message)
-  return toConfig(data as ChatRow)
+  const chat = toConfig((await withSales([data as ChatRow]))[0])
+  if (kind !== "prospecto") return chat
+  // Marcarlo Prospecto lo mete a Ventas (import diferido: evita el ciclo).
+  const { ensureSale } = await import("@/lib/inbox/prospect")
+  const text = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 500) || null : null)
+  await ensureSale(chat, { actor: "persona", via: "extension", profile_id: profileId }, {
+    dealId: uuid(raw.dealId), quoteLeadId: uuid(raw.quoteLeadId), talk: raw.talk === "in" || raw.talk === "out" ? raw.talk : null,
+    facts: { company: text(raw.negocio), need: text(raw.necesidad) },
+  })
+  return (await getChat(jid))!
 }
 
 // Al abrir un chat: su configuración, lo que espera aprobación y las tareas
@@ -165,9 +183,9 @@ export async function getChatState(jid: string) {
   const chat = await getChat(jid)
   if (!chat) return { config: null, pending: [], notices: [], used: [], runs: {}, lead: null, stageLabel: null }
   const admin = createAdminClient()
-  const { data: lead } = chat.quoteLeadId
-    ? await admin.from("quote_leads").select("id, status").eq("id", chat.quoteLeadId).maybeSingle()
-    : { data: null }
+  const { data: lead } = chat.dealId
+    ? await admin.from("quote_leads").select("id, status").eq("deal_id", chat.dealId).neq("status", "perdida").order("created_at", { ascending: false }).limit(1).maybeSingle()
+    : chat.quoteLeadId ? await admin.from("quote_leads").select("id, status").eq("id", chat.quoteLeadId).maybeSingle() : { data: null }
   // Mensajes ya usados (los más recientes) y qué generó cada corrida.
   const { data: used } = await admin.from("whatsapp_messages").select("msg_id, transcript, run_id, processed_at")
     .eq("chat_id", chat.id).order("processed_at", { ascending: false }).limit(1500)
@@ -223,64 +241,14 @@ export function effectiveStage(chat: Pick<ChatConfig, "stage">, leadStatus: stri
   if (leadStatus === "perdida") return "perdido"
   return chat.stage ?? "nuevo"
 }
+// ¿La venta de este chat sigue abierta?
+export const isOpenProspect = (c: { stage?: unknown; sale: ChatSale | null }, leadStatus: string | null) =>
+  c.sale ? !isClosed(c.sale.stage) : !["ganado", "perdido"].includes(effectiveStage({ stage: (c.stage as SalesStage | null) ?? null }, leadStatus))
 // Etapa a mostrar (el estado de la propuesta en el hub se muestra aparte).
-export function stageLabel(chat: Pick<ChatConfig, "stage">, leadStatus: string | null): string {
+export function stageLabel(chat: Pick<ChatConfig, "stage" | "sale">, leadStatus: string | null): string {
+  if (chat.sale) return DEAL_STAGES.find((s) => s.key === chat.sale!.stage)?.label ?? "Nuevo"
   const st = effectiveStage(chat, leadStatus)
   return STAGES.find((s) => s.key === st)?.label ?? "Nuevo"
-}
-
-export interface SalesPatch { etapa?: string | null; negocio?: string | null; necesidad?: string | null; presupuesto?: string | null; siguientePaso?: string | null; fechaSeguimiento?: string | null }
-
-// Lo que la IA (o quien aprueba) cambió de la ficha del prospecto. Solo pisa lo que trae.
-export async function applySales(chat: ChatConfig, patch: SalesPatch): Promise<string> {
-  const row: Record<string, unknown> = { updated_at: new Date().toISOString() }
-  const changes: string[] = []
-  if (patch.etapa && STAGE_KEYS.includes(patch.etapa as SalesStage) && patch.etapa !== chat.stage) {
-    row.stage = patch.etapa
-    changes.push(`etapa: ${STAGES.find((x) => x.key === patch.etapa)?.label}`)
-  }
-  const prospect = { ...chat.prospect }
-  for (const k of ["negocio", "necesidad", "presupuesto"] as const) {
-    const v = patch[k]?.trim()
-    if (v && v !== prospect[k]) { prospect[k] = v.slice(0, 500); changes.push(k) }
-  }
-  row.prospect = prospect
-  if (patch.siguientePaso?.trim()) { row.next_step = patch.siguientePaso.trim().slice(0, 500); changes.push("siguiente paso") }
-  if (patch.fechaSeguimiento && DATE_RE.test(patch.fechaSeguimiento)) { row.follow_up_at = patch.fechaSeguimiento; changes.push(`seguimiento ${patch.fechaSeguimiento}`) }
-  if (!chat.stage && !row.stage) row.stage = "conversando"
-  const { error } = await createAdminClient().from("whatsapp_chats").update(row).eq("id", chat.id)
-  if (error) throw new Error(error.message)
-  return changes.length ? `Ficha del prospecto: ${changes.join(", ")}` : "Ficha del prospecto sin cambios"
-}
-
-// Manda el prospecto al hub de cotizaciones (quote_leads, source 'whatsapp')
-// para que la propuesta no se olvide. Si ya tiene un lead abierto, le agrega
-// lo nuevo a sus notas.
-export async function sendToQuotes(chat: ChatConfig, input: { nombre?: string | null; empresa?: string | null; giro?: string | null; necesidad?: string | null; presupuesto?: string | null; notas?: string | null }): Promise<string> {
-  const admin = createAdminClient()
-  const day = new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "America/Mexico_City" })
-  const note = [input.notas?.trim(), `— Desde WhatsApp («${chat.name}», ${day})`].filter(Boolean).join("\n")
-  if (chat.quoteLeadId) {
-    const { data: lead } = await admin.from("quote_leads").select("id, status, notes").eq("id", chat.quoteLeadId).maybeSingle()
-    if (lead && !["ganada", "perdida"].includes(lead.status as string)) {
-      await admin.from("quote_leads").update({ notes: [lead.notes, note].filter(Boolean).join("\n\n"), updated_at: new Date().toISOString() }).eq("id", lead.id)
-      await admin.from("whatsapp_chats").update({ stage: "propuesta" }).eq("id", chat.id)
-      return "Ya estaba en cotizaciones: se agregó lo nuevo a sus notas"
-    }
-  }
-  const { data, error } = await admin.from("quote_leads").insert({
-    source: "whatsapp",
-    name: input.nombre?.trim() || chat.name,
-    company: input.empresa?.trim() || chat.prospect.negocio || null,
-    giro: input.giro?.trim() || null,
-    problem: input.necesidad?.trim() || chat.prospect.necesidad || null,
-    investment: input.presupuesto?.trim() || chat.prospect.presupuesto || null,
-    notes: note,
-    status: "nuevo",
-  }).select("id").single()
-  if (error) throw new Error(error.message)
-  await admin.from("whatsapp_chats").update({ quote_lead_id: data.id, stage: "propuesta", updated_at: new Date().toISOString() }).eq("id", chat.id)
-  return "Enviado al hub de cotizaciones (propuesta por hacer)"
 }
 
 // Último mensaje del contacto / mío que vio la extensión al abrir el chat
@@ -347,18 +315,18 @@ export async function resolveClientNotice(jid: string, taskId: string, status: "
 export async function runWhatsappDigest() {
   const admin = createAdminClient()
   const since = new Date(Date.now() - 24 * 3600_000).toISOString()
-  const [{ data: done }, { data: pending }, { data: noticeRows }, { data: chats }] = await Promise.all([
+  const [{ data: done }, { data: pending }, { data: noticeRows }, { data: chatRows }] = await Promise.all([
     admin.from("whatsapp_items").select("kind, created_by").eq("status", "done").gte("resolved_at", since),
     admin.from("whatsapp_items").select("chat_id, created_by").eq("status", "pending"),
     admin.from("whatsapp_items").select("chat_id, task_id, created_by").eq("client_notice", "pending").not("task_id", "is", null),
-    admin.from("whatsapp_chats").select("id, name, kind, stage, follow_up_at, next_step, last_in_at, last_out_at, created_by, quote_lead_id"),
+    admin.from("whatsapp_chats").select("id, name, kind, stage, follow_up_at, next_step, last_in_at, last_out_at, created_by, quote_lead_id, deal_id"),
   ])
+  const chats = await withSales(chatRows)
   // Prospectos: seguimientos que tocan hoy (o vencidos) y los que esperan respuesta hace más de un día.
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" })
   const leadIds = (chats ?? []).map((c) => c.quote_lead_id as string | null).filter(Boolean) as string[]
   const { data: leads } = leadIds.length ? await admin.from("quote_leads").select("id, status").in("id", leadIds) : { data: [] }
-  const openProspects = (chats ?? []).filter((c) => c.kind === "prospecto" &&
-    !["ganado", "perdido"].includes(effectiveStage({ stage: c.stage as SalesStage | null }, ((leads ?? []).find((l) => l.id === c.quote_lead_id)?.status as string | undefined) ?? null)))
+  const openProspects = chats.filter((c) => c.kind === "prospecto" && isOpenProspect(c, ((leads ?? []).find((l) => l.id === c.quote_lead_id)?.status as string | undefined) ?? null))
   const dueProspects = openProspects.filter((c) => c.follow_up_at && (c.follow_up_at as string) <= today)
   const waitingProspects = openProspects.filter((c) => c.last_in_at && (!c.last_out_at || (c.last_in_at as string) > (c.last_out_at as string)) && (c.last_in_at as string) < since)
   const chatName = (id: string) => (chats ?? []).find((c) => c.id === id)?.name ?? "chat"

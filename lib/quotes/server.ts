@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { contextForMake, hasTemplate, PROPOSAL_TYPES, type QuoteLead, type QuoteStatus } from "@/lib/quotes/core"
-import { onQuoteChanged } from "@/lib/sales/sync"
+import { onQuoteChanged, saveDeal, type Deal } from "@/lib/sales/sync"
+import { signLead } from "@/lib/quotes/sign"
 
 // Operaciones del hub con un cliente ya autorizado (admin). Las usan las
 // server actions (dashboard) y el MCP — misma lógica en los dos.
@@ -37,6 +38,19 @@ export async function updateLead(db: SupabaseClient, id: string, patch: QuotePat
   }
   if (error) throw new Error(error.message)
   if (moved || "price" in patch) await onQuoteChanged(db, id, moved, via)
+  await factsToDeal(db, id, clean, via)
+}
+
+// Los datos del negocio son de la venta: lo que se corrige en una cotización
+// también se corrige en su ficha.
+const DEAL_FIELD: Record<string, keyof Deal> = { company: "company", phone: "phone", email: "email", giro: "giro", problem: "need", investment: "budget", socials: "socials", website: "website", business_size: "business_size" }
+async function factsToDeal(db: SupabaseClient, quoteId: string, clean: Record<string, unknown>, via = "dashboard") {
+  const facts = Object.fromEntries(Object.entries(DEAL_FIELD).filter(([k]) => clean[k]).map(([k, f]) => [f, clean[k]]))
+  if (!Object.keys(facts).length) return
+  const { data: q } = await db.from("quote_leads").select("deal_id").eq("id", quoteId).single()
+  if (!q?.deal_id) return
+  const { data: deal } = await db.from("sales_deals").select("*").eq("id", q.deal_id).maybeSingle()
+  if (deal) await saveDeal(db, deal as Deal, facts, { actor: "persona", via })
 }
 
 export async function createLead(db: SupabaseClient, input: QuotePatch & { name: string; source?: string }): Promise<string> {
@@ -51,6 +65,14 @@ export async function createLead(db: SupabaseClient, input: QuotePatch & { name:
 // Imagen vacía válida (1×1 px): el escenario de Make siempre manda una imagen a OpenAI.
 const BLANK_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
 
+// Dirección firmada para que Make ligue el PDF de esta cotización: así el
+// escenario no necesita guardar ninguna clave.
+function callbackUrl(leadId: string): string {
+  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "") || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "")
+  const sig = signLead(leadId)
+  return base && sig ? `${base}/api/quotes/make-callback?lead=${leadId}&sig=${sig}` : ""
+}
+
 export async function generateProposal(db: SupabaseClient, id: string): Promise<QuoteLead> {
   const url = process.env.MAKE_QUOTE_WEBHOOK_URL
   if (!url) throw new Error("Falta configurar MAKE_QUOTE_WEBHOOK_URL (webhook del escenario Cotizador de Make).")
@@ -64,12 +86,11 @@ export async function generateProposal(db: SupabaseClient, id: string): Promise<
     method: "POST",
     // El webhook "Cotizador — Intake" de Make pide la API key en x-make-apikey.
     headers: { "Content-Type": "application/json", ...(process.env.MAKE_QUOTE_WEBHOOK_APIKEY ? { "x-make-apikey": process.env.MAKE_QUOTE_WEBHOOK_APIKEY } : {}) },
-    body: JSON.stringify({ texto: contextForMake({ ...lead, price }), imagen_mime: "image/png", imagen_data: BLANK_PNG, lead_id: lead.id, origen: "dashboard" }),
+    body: JSON.stringify({ texto: contextForMake({ ...lead, price }), imagen_mime: "image/png", imagen_data: BLANK_PNG, lead_id: lead.id, origen: "dashboard", callback_url: callbackUrl(lead.id) }),
   })
   if (!res.ok) throw new Error(`Make respondió ${res.status}`)
   // Sin esperar el aviso de regreso de Make: en cuanto Make acepta, la
-  // propuesta se da por generada (el PDF llega por correo; el link se puede
-  // pegar a mano). Si algún día Make avisa, solo completa los links.
+  // propuesta se da por generada. El aviso (callback_url) solo liga el PDF.
   const now = new Date().toISOString()
   const patch = { status: "generada" as QuoteStatus, price, last_error: null, proposal_generated_at: now, updated_at: now }
   await db.from("quote_leads").update(patch).eq("id", id)

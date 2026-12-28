@@ -2,9 +2,10 @@
 // abierto y, según el TIPO de ese chat (cliente, prospecto, equipo,
 // proveedor u otro; guardado en el dashboard), propone pasos: tareas / notas
 // de bitácora / actualizar o completar tareas (clientes, equipo, proveedores)
-// o la ficha de ventas, el siguiente seguimiento y la propuesta al hub de
-// cotizaciones (prospectos), más una respuesta. Todo se aprueba o edita (salvo
-// con el autopiloto encendido, que crea lo seguro solo). Avisa cuando una
+// o su venta en el dashboard (prospectos: un clic, sin formulario), más una
+// respuesta. En ventas los datos y el próximo paso se guardan solos (con
+// Deshacer) y etapa, precio y cierre se aprueban; lo demás se aprueba o edita
+// (salvo con el autopiloto encendido, que crea lo seguro solo). Avisa cuando una
 // tarea del chat se terminó para decírselo al cliente. Un chat nuevo pregunta
 // «¿Qué es este chat?» con una sugerencia. La 📥 Bandeja (sobre la lista de
 // chats) junta lo que te toca en todo el número.
@@ -434,24 +435,17 @@
     { id: "bitacora", name: "Solo bitácora" },
     { id: "tareas", name: "Solo tareas" },
   ]
-  const KIND_LABEL = { tarea: "Tarea nueva", nota_proyecto: "Nota de bitácora", actualizar_tarea: "Actualizar tarea", completar_tarea: "Marcar tarea como hecha", prospecto: "Ficha del prospecto", propuesta: "Mandar a cotizaciones" }
+  const KIND_LABEL = { tarea: "Tarea nueva", nota_proyecto: "Nota de bitácora", actualizar_tarea: "Actualizar tarea", completar_tarea: "Marcar tarea como hecha", prospecto: "Venta", propuesta: "Pasar a por cotizar" }
 
   // Qué es el chat para el negocio (decide qué propone el piloto).
   const KINDS = [
     { id: "cliente", name: "Cliente", dot: "🟢", hint: "Proyecto: tareas, bitácora y avisos al cliente." },
-    { id: "prospecto", name: "Prospecto", dot: "🟡", hint: "Ventas: etapa, siguiente seguimiento y propuesta al hub de cotizaciones." },
+    { id: "prospecto", name: "Prospecto", dot: "🟡", hint: "Un clic y entra a Ventas." },
     { id: "equipo", name: "Equipo", dot: "🔵", hint: "Tareas internas, sin avisos al cliente." },
     { id: "proveedor", name: "Proveedor", dot: "🟣", hint: "Encargos con fecha (freelance o proveedor externo)." },
     { id: "otro", name: "Otro", dot: "⚪", hint: "Personal o nada del negocio: el piloto lo ignora." },
   ]
   const kindOf = (id) => KINDS.find((k) => k.id === id) || KINDS[0]
-  const ORIGINS = [
-    { id: "", name: "(sin dato)" },
-    { id: "Campaña (GHL)", name: "Campaña (GHL)" },
-    { id: "Recomendación", name: "Recomendación" },
-    { id: "Orgánico / redes", name: "Orgánico / redes" },
-    { id: "Otro", name: "Otro" },
-  ]
   const CTX_HINT = {
     cliente: "Ej.: Lessly es la dueña, no es técnica; suele describir como urgente o como falla cosas que son normales. Los pedidos se revisan en Shopify. Las decisiones de diseño las toma Fernando.",
     prospecto: "Ej.: Llegó por recomendación de Calixto. Tiene 2 sucursales y decide con su socio. Le preocupa el precio; lo que más le interesa es vender en línea.",
@@ -483,11 +477,46 @@
     panelSig = ""
     schedule()
   }
-  async function quickSave(kind) {
+  // Un clic y listo. Prospecto: entra a Ventas con lo que el piloto ya leyó.
+  let saving = false
+  async function quickSave(kind, hint) {
+    if (saving) return
+    saving = true
+    panelSig = ""
+    schedule()
+    const jid = ui.jid
     try {
-      await saveChat({ jid: ui.jid, name: chatName(), isGroup: isGroupChat(), kind })
+      const sales = {}
+      if (kind === "prospecto") {
+        const seen = readRows(rows())
+        sales.talk = seen.some((r) => !r.mine) ? "in" : seen.length ? "out" : null
+        if (hint?.kind === "prospecto") Object.assign(sales, { dealId: hint.dealId, negocio: hint.negocio, necesidad: hint.necesidad })
+      }
+      await saveChat({ jid, name: chatName(), isGroup: isGroupChat(), kind, ...sales })
+      if (kind === "prospecto") {
+        // Lo ya cargado se ignora salvo los últimos 5, para no contar todo el historial como «nuevo».
+        await ignored.add(jid, rows().slice(0, -5).map((r) => r.dataset.id))
+        toast("Listo: ya está en Ventas", "ok", { ms: 2500 })
+      }
       options = null
-      await refreshState(ui.jid)
+      await refreshState(jid)
+    } catch (e) {
+      toast(e.message, "err")
+    } finally {
+      saving = false
+      panelSig = ""
+      schedule()
+    }
+  }
+  // Cambios a mano en la venta de este chat.
+  async function saveSale(sale) {
+    const jid = ui.jid
+    try {
+      const res = await saveChat({ jid, sale })
+      if (res?.notice) toast(res.notice, "warn")
+      await refreshState(jid)
+      panelSig = ""
+      schedule()
     } catch (e) {
       toast(e.message, "err")
     }
@@ -653,11 +682,14 @@
     const blind = !ui.jid && blindSince && Date.now() - blindSince > 5000
     const count = options ? boardCount() : 0
     const home = !name
-    const sig = JSON.stringify([name, optError, !!options, ui.jid, blind, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios,
+    const sig = JSON.stringify([name, saving, optError, !!options, ui.jid, blind, ui.error, !!ui.st, cfg, ui.mode, ui.status, fresh.length, audios,
       ui.selected.size, selAudios, ui.st?.pending.length, ui.st?.notices.length, !!ui.review, ui.st?.lead, ui.st?.stageLabel, sg,
       updateAvailable(), count, ui.last?.jid === ui.jid ? ui.last.result.runId : null, layout.theme,
       home ? [inbox.at, inbox.loading, unreadSig()] : null])
     if (sig === panelSig) return
+    // Escribiendo en el panel (teléfono, próximo paso): no se repinta encima.
+    const typing = root.activeElement
+    if (panelSig && /^(INPUT|TEXTAREA)$/.test(typing?.tagName || "") && pbody.contains(typing)) return
     panelSig = sig
 
     // Sin conexión con el dashboard.
@@ -710,12 +742,12 @@
       const s = sg && sg !== "loading" ? sg : null
       return fill(pbody,
         h("div", {}, h("h3", {}, "¿Qué es este chat?"),
-          h("div", { class: "muted", style: "margin-top:4px" }, "Según lo que elijas, el piloto saca tareas, notas de bitácora o la ficha de ventas.")),
+          h("div", { class: "muted", style: "margin-top:4px" }, "Según lo que elijas, el piloto saca tareas, notas de bitácora o su venta.")),
         sg === "loading" ? card("soft", h("div", { class: "ctitle" }, h("span", { class: "spin" }), "Leyendo el chat para sugerirte…")) : null,
         s?.kind && s.reason ? h("div", { class: "muted" }, `💡 ${s.reason}`) : null,
         KINDS.map((kk) => h("button", {
-          class: `opt${s?.kind === kk.id ? " sug" : ""}`,
-          onclick: () => (kk.id === "otro" ? quickSave("otro") : openSheet("config", { kind: kk.id, ...(s?.kind === kk.id ? s : {}) })),
+          class: `opt${s?.kind === kk.id ? " sug" : ""}`, disabled: saving,
+          onclick: () => (kk.id === "otro" || kk.id === "prospecto" ? quickSave(kk.id, s) : openSheet("config", { kind: kk.id, ...(s?.kind === kk.id ? s : {}) })),
         }, h("span", { class: "dot" }, kk.dot), h("span", { class: "tx" }, h("b", {}, kk.name), h("small", {}, kk.hint)), s?.kind === kk.id ? h("span", { class: "tag" }, "Sugerido") : null)))
     }
 
@@ -777,20 +809,7 @@
     }
 
     if (cfg.kind === "prospecto") {
-      const fu = cfg.followUpAt
-      const late = fu && fu < today()
-      const lead = ui.st.lead
-      blocks.push(h("div", { class: "sectitle" }, "Ventas"))
-      blocks.push(card("",
-        h("div", { class: "inline" },
-          h("div", {}, h("div", { class: "muted" }, "Etapa"), h("div", { class: "what" }, ui.st.stageLabel || "Nuevo")),
-          h("div", {}, h("div", { class: "muted" }, "Seguimiento"),
-            h("div", { class: `what${!fu || fu <= today() ? " duda" : ""}`, style: "margin-top:0" }, !fu ? "Sin fecha" : fu === today() ? "Hoy" : late ? `Vencido (${shortDate(fu)})` : shortDate(fu)))),
-        cfg.nextStep ? ctext(`Siguiente paso: ${cfg.nextStep}`, "body") : ctext("Sin siguiente paso definido."),
-        lead && !["ganada", "perdida"].includes(lead.status) ? ctext(`📄 ${lead.label}`) : null,
-        h("div", { class: "row tight" },
-          btn("Editar ficha", () => openSheet("config"), "btn ghost sm"),
-          lead ? btn("Abrir cotizaciones", () => openDashboard("/cotizaciones"), "btn ghost sm") : null)))
+      blocks.push(h("div", { class: "sectitle" }, "Venta"), saleCard(cfg))
     }
 
     blocks.push(h("div", { class: "sectitle" }, "Lo que sabe el piloto"))
@@ -803,6 +822,26 @@
         cfg.autoCreate ? h("span", { class: "chip ap", title: "Lo seguro se crea sin preguntar" }, "Autopiloto") : null)))
 
     fill(pbody, blocks)
+  }
+
+  // La venta de este chat: lo mínimo para no perderla. Lo demás, en Ventas.
+  function saleCard(cfg) {
+    if (!cfg.dealId) return card("", ctext("Este chat es de antes: todavía no está en Ventas."), h("div", { class: "row" }, btn("Pasar a Ventas", () => saveSale({ link: true }), "btn sm")))
+    const fu = cfg.followUpAt
+    const step = h("input", { value: cfg.nextStep || "", placeholder: "Próximo paso", onchange: () => saveSale({ nextStep: step.value }) })
+    const when = !fu ? "Sin fecha" : fu < today() ? `Vencido (${shortDate(fu)})` : fu === today() ? "Hoy" : shortDate(fu)
+    const phone = h("input", { type: "tel", placeholder: "Teléfono (para ligarlo a GHL)", onchange: () => phone.value.trim() && saveSale({ phone: phone.value }) })
+    const lead = ui.st.lead
+    return card("",
+      h("div", { class: "inline" },
+        h("div", {}, h("div", { class: "muted" }, "Etapa"), h("div", { class: "what" }, ui.st.stageLabel || "Nuevo")),
+        h("div", {}, h("div", { class: "muted" }, "Seguimiento"), h("div", { class: `what${!fu || fu <= today() ? " duda" : ""}`, style: "margin-top:0" }, when))),
+      h("div", { style: "margin-top:10px" }, step),
+      h("div", { class: "row tight" }, [["Mañana", 1], ["3 días", 3], ["1 semana", 7]].map(([label, n]) => btn(label, () => saveSale({ followUpAt: plusDays(n) }), "btn ghost sm"))),
+      cfg.sale?.phone || isGroupChat() ? null : h("div", { style: "margin-top:10px" }, phone),
+      lead ? ctext(`📄 ${lead.label}`) : null,
+      h("div", { class: "row" }, btn("Abrir venta", () => openDashboard(`/ventas?venta=${cfg.dealId}`), "btn sm"),
+        h("button", { class: "link", title: "Este chat es de otra persona o de otro negocio: hacerle su propia venta", onclick: () => saveSale({ separate: true }) }, "¿No es esta venta? Separar")))
   }
 
   // ── Riel (panel plegado) ───────────────────────────────────────
@@ -871,7 +910,7 @@
   }
 
   // Configuración del chat según su tipo. `preset` = lo que sugirió el piloto
-  // para un chat nuevo (tipo, proyecto, lead del hub, datos del negocio).
+  // para un chat nuevo (tipo y proyecto).
   function configForm(jid, name, cfg, opts, preset = {}) {
     let kind = preset.kind || cfg?.kind || "cliente"
     const project = select(opts.projects, cfg?.projectId ?? preset.projectId, "Sin proyecto")
@@ -879,17 +918,6 @@
     const who = select(opts.people, cfg?.defaultAssigneeId, "Nadie (preguntar)")
     const ctx = h("textarea", { value: cfg?.clientContext || "", rows: 4 })
     const auto = h("input", { type: "checkbox", checked: !!cfg?.autoCreate })
-    // Ficha de ventas (prospectos).
-    const p = cfg?.prospect || {}
-    const stage = select((opts.stages || []).map((x) => ({ id: x.key, name: x.label })), cfg?.stage || "nuevo")
-    const negocio = h("input", { value: p.negocio || preset.negocio || "", placeholder: "Giro o marca" })
-    const necesidad = h("input", { value: p.necesidad || preset.necesidad || "", placeholder: "Qué busca o qué quiere resolver" })
-    const presupuesto = h("input", { value: p.presupuesto || "", placeholder: "Lo que mencionó, tal cual" })
-    const origen = select(ORIGINS, p.origen || "")
-    const nextStep = h("input", { value: cfg?.nextStep || "", placeholder: "Ej.: Mandarle 2 ejemplos de tiendas" })
-    const followUp = h("input", { type: "date", value: cfg?.followUpAt || "" })
-    const quick = (label, n) => h("button", { class: "btn ghost sm", onclick: () => { followUp.value = plusDays(n) } }, label)
-
     const kinds = h("div", { class: "kinds" })
     const body = h("div", {})
     const draw = () => {
@@ -904,23 +932,7 @@
         muted("Apagado, todo llega como propuesta para que lo apruebes o lo edites."),
       ]
       if (kind === "otro") return fill(body, muted(kindOf("otro").hint + " Puedes cambiarlo cuando quieras."))
-      if (kind === "prospecto") {
-        const lead = ui.st?.lead
-        return fill(body,
-          lead ? h("div", { class: "card" }, h("span", {}, `📄 En cotizaciones: ${lead.label} `), h("button", { class: "btn ghost sm", onclick: () => openDashboard("/cotizaciones") }, "Abrir hub"))
-            : preset.quoteLeadId ? muted("Se ligará a su lead del hub de cotizaciones.") : null,
-          h("label", {}, "Etapa"), stage,
-          h("div", { class: "inline" }, h("div", {}, h("label", {}, "Negocio"), negocio), h("div", {}, h("label", {}, "Origen"), origen)),
-          h("label", {}, "Qué necesita"), necesidad,
-          h("label", {}, "Presupuesto"), presupuesto,
-          h("label", {}, "Siguiente paso"), nextStep,
-          h("label", {}, "Volver a escribirle / revisar el"), followUp,
-          h("div", { class: "row" }, quick("Mañana", 1), quick("En 3 días", 3), quick("En 1 semana", 7), h("button", { class: "btn ghost sm", onclick: () => { followUp.value = "" } }, "Sin fecha")),
-          h("label", {}, "Tareas internas sin responsable van a"), who,
-          ...common,
-          cfg?.kind === "prospecto" ? h("div", { class: "row" }, h("button", { class: "btn ghost sm", title: "Ya contrató: pasa a cliente con su proyecto", onclick: () => { stage.value = "ganado"; kind = "cliente"; draw() } }, "🎉 Ganado → convertir en cliente")) : null,
-        )
-      }
+      if (kind === "prospecto") return fill(body, h("label", {}, "Tareas internas sin responsable van a"), who, ...common)
       fill(body,
         h("label", {}, kind === "cliente" ? "Proyecto de este chat" : "Proyecto (opcional)"), project,
         h("label", {}, "Qué sacar de los mensajes"), mode,
@@ -936,12 +948,7 @@
         save.disabled = true
         try {
           const base = { jid, name, isGroup: isGroupChat(), kind, projectId: project.value || null, mode: mode.value, defaultAssigneeId: who.value || null, autoCreate: kind !== "otro" && auto.checked, clientContext: ctx.value }
-          const sales = kind === "prospecto"
-            ? { stage: stage.value, prospect: { negocio: negocio.value, necesidad: necesidad.value, presupuesto: presupuesto.value, origen: origen.value }, nextStep: nextStep.value, followUpAt: followUp.value || null, quoteLeadId: preset.quoteLeadId || undefined }
-            : {}
-          // Prospecto ganado convertido en cliente: la ficha queda cerrada como ganada.
-          if (cfg?.kind === "prospecto" && kind === "cliente" && stage.value === "ganado") await saveChat({ jid, name, isGroup: isGroupChat(), kind: "prospecto", stage: "ganado" })
-          await saveChat({ ...base, ...sales })
+          await saveChat(base)
           // Chat nuevo: lo ya cargado se ignora salvo los últimos 5, para no contar todo el historial como "nuevo".
           if (!cfg) await ignored.add(jid, rows().slice(0, -5).map((r) => r.dataset.id))
           options = null
@@ -1159,8 +1166,17 @@
     for (const err of r.errors || []) box.append(h("div", { class: "duda" }, err))
     for (const c of r.created) {
       const what = c.tipo === "tarea" ? c.titulo : c.tipo === "prospecto" || c.tipo === "propuesta" ? "" : (c.descripcion || c.taskTitle || "").slice(0, 120)
+      const undo = c.undo?.length ? h("button", { class: "link", onclick: async () => {
+        undo.disabled = true
+        try {
+          const res = await send({ type: "api", path: "/api/extension/inbox/commit", method: "POST", body: { action: "undo", events: c.undo } })
+          c.undo = null
+          undo.replaceWith(muted(res.label || "Deshecho"))
+          await refreshState()
+        } catch (e) { toast(e.message, "err"); undo.disabled = false }
+      } }, "Deshacer") : null
       box.append(h("div", { class: "card ok" },
-        h("div", {}, `✓ ${c.label}${what ? `: ${what}` : ""}`),
+        h("div", {}, `✓ ${c.label}${what ? `: ${what}` : ""}`), undo || "",
         muted([nameIn(options.projects, c.projectId), c.tipo === "tarea" ? nameIn(options.people, c.assigneeId) : null, c.fecha].filter(Boolean).join(" · ")),
       ))
     }
@@ -1214,8 +1230,8 @@
     const v = item.ventas || {}
     if (item.tipo === "propuesta") return `${v.empresa || v.negocio || v.nombre || chatName()}${v.necesidad ? ` · ${v.necesidad}` : ""}`
     const stage = (options.stages || []).find((x) => x.key === v.etapa)?.label
-    return [stage && `Etapa: ${stage}`, v.siguientePaso, v.fechaSeguimiento && `📅 ${shortDate(v.fechaSeguimiento)}`,
-      !stage && !v.siguientePaso ? [v.negocio, v.necesidad, v.presupuesto].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ") || "Datos del prospecto"
+    return [stage && `Etapa: ${stage}`, v.precio && `Precio: $${Number(v.precio).toLocaleString("es-MX")}`, v.motivo, v.siguientePaso, v.fechaSeguimiento && `📅 ${shortDate(v.fechaSeguimiento)}`,
+      !stage && !v.siguientePaso ? [v.negocio, v.necesidad, v.presupuesto].filter(Boolean).join(" · ") : null].filter(Boolean).join(" · ") || "Datos de la venta"
   }
 
   function itemCard(item) {
@@ -1243,9 +1259,11 @@
     let form
     if (item.tipo === "prospecto") {
       vf.etapa = select((options.stages || []).map((x) => ({ id: x.key, name: x.label })), v.etapa, "(sin cambio)")
+      const decision = v.etapa || v.precio // los datos ya se guardaron solos: aquí solo se decide
       form = h("div", { style: "display:none" },
-        h("label", {}, "Etapa"), vf.etapa, ...vin("negocio", "Negocio"), ...vin("necesidad", "Qué necesita"), ...vin("presupuesto", "Presupuesto"),
-        ...vin("siguientePaso", "Siguiente paso"), ...vin("fechaSeguimiento", "Seguimiento", { type: "date" }))
+        h("label", {}, "Etapa"), vf.etapa, ...vin("precio", "Precio acordado (pesos)", { type: "number" }), ...vin("motivo", "Motivo (si se perdió)"),
+        ...(decision ? [] : [...vin("negocio", "Negocio"), ...vin("necesidad", "Qué necesita"), ...vin("presupuesto", "Presupuesto"),
+          ...vin("siguientePaso", "Próximo paso"), ...vin("fechaSeguimiento", "Fecha", { type: "date" })]))
     } else if (item.tipo === "propuesta") {
       form = h("div", { style: "display:none" },
         ...vin("nombre", "Nombre"), ...vin("empresa", "Negocio / empresa"), ...vin("giro", "Giro"), ...vin("necesidad", "Qué necesita"), ...vin("presupuesto", "Presupuesto"),

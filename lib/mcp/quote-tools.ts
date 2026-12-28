@@ -124,7 +124,7 @@ export function registerQuoteTools(server: McpServer) {
     const preview = `${a.negocio || a.contacto}${a.negocio ? ` · ${a.contacto}` : ""} · ${typeLabel(patch.proposal_type ?? null)} · ${money(patch.price ?? null)}`
     if (!a.confirmar) return text(`Crearía:\n- ${preview}\n\nNo se creó nada. Si es correcto, vuelve a llamar con confirmar: true.`)
     await createLead(db(), { ...patch, name: a.contacto, source: "manual" })
-    revalidatePath("/cotizaciones")
+    revalidatePath("/ventas")
     return text(`✅ Cotización creada: ${preview}`)
   })
 
@@ -148,7 +148,7 @@ export function registerQuoteTools(server: McpServer) {
     const desc = Object.entries(patch).map(([k, v]) => `${k}: ${String((l as unknown as Record<string, unknown>)[k] ?? "—").slice(0, 60)} → ${String(v).slice(0, 80)}`).join("\n")
     if (!a.confirmar) return text(`${l.company || l.name}\n${desc}\n\nNo se cambió nada. Si es correcto, vuelve a llamar con confirmar: true.`)
     await updateLead(db(), l.id, patch, "mcp")
-    revalidatePath("/cotizaciones")
+    revalidatePath("/ventas")
     return text(`✅ ${l.company || l.name} actualizada.\n${desc}`)
   })
 
@@ -163,7 +163,7 @@ export function registerQuoteTools(server: McpServer) {
     const price = l.price ?? PROPOSAL_TYPES.find((p) => p.key === l.proposal_type)!.defaultPrice
     if (!confirmar) return text(`Generaría la propuesta ${typeLabel(l.proposal_type)} de ${l.company || l.name} por ${money(price)} con este contexto:\n\n${contextForMake({ ...l, price })}\n\nNo se envió nada. Si es correcto, vuelve a llamar con confirmar: true.`)
     await generateProposal(db(), l.id)
-    revalidatePath("/cotizaciones")
+    revalidatePath("/ventas")
     return text(`✅ Enviada a Make y marcada como "Propuesta lista". El PDF llega a tu correo en 1–3 min; su link se puede guardar con editar_cotizacion (pdf_url).`)
   })
 }

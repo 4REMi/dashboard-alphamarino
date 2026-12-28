@@ -1,6 +1,6 @@
 # Ventas unificadas (dashboard + GHL + extensión + Arturo)
 
-**Estado:** en construcción (fase 3 escrita; falta publicarla y hacer la carga inicial)
+**Estado:** las 7 fases están escritas; falta crear y encender a Arturo en el grupo interno, y que Make mande el PDF
 **Área:** Cotizaciones / Ventas / Extensión / Agentes
 **Agregado:** 2026-12-28
 
@@ -46,7 +46,7 @@ GHL; Arturo trabaja en un grupo interno y no les escribe a prospectos.
    ligar cotizaciones, chats y oportunidades.
 3. **GHL en ambos sentidos.** Token de integración privada; el dashboard escribe al
    momento y una revisión cada 10 minutos trae lo que se movió en GHL (sin workflows
-   nuevos). Falta copiar el próximo paso a GHL (va con la fase 4).
+   nuevos).
 4. **Pantalla Ventas** (reemplaza Cotizaciones): Hoy, Pipeline y Lista. Una tarjeta
    por venta con próximo paso y quién escribió al último. Precios del catálogo de
    Ofertas y PDF ligado solo desde Make.
@@ -60,6 +60,6 @@ GHL; Arturo trabaja en un grupo interno y no les escribe a prospectos.
 - WhatsApp en GHL: pasadas 24 h sin mensaje del contacto solo se puede enviar con
   plantilla aprobada (o desde el teléfono).
 - Una cotización nueva de alguien con una venta abierta se suma a esa venta, aunque
-  sea para otro negocio; separarlas se hará desde la pantalla Ventas.
-- La extensión solo ve WhatsApp Web y ya no recibe el teléfono del chat: hay que
-  buscarlo en GHL, que sí recibe las conversaciones del número.
+  sea para otro negocio; se separa desde la pantalla Ventas.
+- La extensión solo ve WhatsApp Web y ya no recibe el teléfono del chat: se
+  escribe una vez en el panel.

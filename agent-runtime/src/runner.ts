@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import { config } from "./config.js"
 import { db, must, one, type AgentRow, type ChatRow, type JobRow } from "./db.js"
 import { log } from "./log.js"
-import { systemPrompt } from "./roles.js"
+import { INTERNAL_ROLES, systemPrompt } from "./roles.js"
 
 // Runner: toma trabajos de agent_jobs y ejecuta al agente correspondiente.
 // El agente no tiene herramientas locales: usa las del dashboard por el
@@ -43,7 +43,7 @@ async function buildContext(agent: AgentRow, chat: ChatRow, job: JobRow): Promis
       : Promise.resolve(null),
     must(
       db.from("agent_wa_messages")
-        .select("direction, sender_name, body, media_kind, sent_at, agent_id")
+        .select("direction, sender_name, body, media_kind, transcript, sent_at, agent_id")
         .eq("chat_id", chat.id)
         .order("sent_at", { ascending: false })
         .limit(config.historyMessages),
@@ -52,14 +52,16 @@ async function buildContext(agent: AgentRow, chat: ChatRow, job: JobRow): Promis
 
   const lines = (messages ?? []).reverse().map((m) => {
     const who = m.direction === "out" ? (m.agent_id === agent.id ? "Tú (agente)" : "Equipo Alpha Marino") : (m.sender_name || "Alguien")
-    const media = m.media_kind ? `[${m.media_kind}${m.media_kind === "nota_de_voz" ? " — aún no se transcriben" : ""}] ` : ""
+    const media = m.media_kind ? `[${m.media_kind}${m.transcript ? "" : m.media_kind === "nota_de_voz" ? " — sin transcribir" : ""}] ${m.transcript ? `${m.transcript} ` : ""}` : ""
     return `[${fmtWhen(m.sent_at)}] ${who}: ${media}${m.body}`
   })
 
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" })
+  const internal = INTERNAL_ROLES.has(agent.role)
   const parts = [
-    `Ahora: ${fmtWhen(new Date().toISOString())} (hora de Ciudad de México).`,
+    `Ahora: ${fmtWhen(new Date().toISOString())} (hora de Ciudad de México; fecha ${today}).`,
     `Grupo de WhatsApp: «${chat.name}» (jid ${chat.jid}).`,
-    project ? `Proyecto en el dashboard: «${project.name}».` : "Este grupo todavía NO está ligado a un proyecto del dashboard: no crees tareas; si alguien pide algo, deja que el equipo lo atienda.",
+    internal ? "Es un grupo interno del equipo." : project ? `Proyecto en el dashboard: «${project.name}».` : "Este grupo todavía NO está ligado a un proyecto del dashboard: no crees tareas; si alguien pide algo, deja que el equipo lo atienda.",
   ]
   if (chat.client_context?.trim()) parts.push("", "Contexto del cliente (escrito por el equipo):", chat.client_context.trim())
   parts.push(

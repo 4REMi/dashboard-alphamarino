@@ -3,7 +3,7 @@ import type { McpServer, AuthInfo } from "@modelcontextprotocol/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { resolveProject } from "@/lib/mcp/resolve-project"
 import { getProjectContext } from "@/lib/project-context"
-import { KIND_NAME, LEAD_LABEL, stageLabel, type ChatKind, type SalesStage } from "@/lib/inbox/chats"
+import { KIND_NAME, LEAD_LABEL, stageLabel, withSales, type ChatKind, type ChatSale, type SalesStage } from "@/lib/inbox/chats"
 
 // Contexto de WhatsApp para agentes (piloto de la extensión → MCP). SOLO
 // LECTURA y solo admin/subadmin: es la misma regla que la RLS de las tablas
@@ -58,7 +58,7 @@ interface Chat {
   id: string; jid: string; name: string; isGroup: boolean; kind: ChatKind
   projectId: string | null; clientContext: string | null; defaultAssigneeId: string | null
   stage: SalesStage | null; prospect: Record<string, string>; nextStep: string | null; followUpAt: string | null
-  quoteLeadId: string | null; lastInAt: string | null; lastOutAt: string | null
+  quoteLeadId: string | null; sale: ChatSale | null; lastInAt: string | null; lastOutAt: string | null
 }
 
 const toChat = (r: Record<string, unknown>): Chat => ({
@@ -68,7 +68,11 @@ const toChat = (r: Record<string, unknown>): Chat => ({
   clientContext: ((r.client_context as string | null) ?? "").trim() || null,
   defaultAssigneeId: (r.default_assignee_id as string | null) ?? null,
   stage: (r.stage as SalesStage | null) ?? null,
-  prospect: (r.prospect && typeof r.prospect === "object" ? r.prospect : {}) as Record<string, string>,
+  sale: (r.sale as ChatSale | null) ?? null,
+  prospect: {
+    ...(r.prospect && typeof r.prospect === "object" ? r.prospect : {}) as Record<string, string>,
+    ...Object.fromEntries([["negocio", (r.sale as ChatSale | null)?.company], ["necesidad", (r.sale as ChatSale | null)?.need]].filter(([, v]) => v)),
+  },
   nextStep: ((r.next_step as string | null) ?? "").trim() || null,
   followUpAt: (r.follow_up_at as string | null) ?? null,
   quoteLeadId: (r.quote_lead_id as string | null) ?? null,
@@ -85,7 +89,7 @@ async function resolveTarget(a: { proyecto?: string; chat?: string }): Promise<T
   if (!a.proyecto?.trim() && !a.chat?.trim()) throw new Error("Indica el proyecto o el nombre del chat de WhatsApp.")
   if (a.chat?.trim()) {
     const { data } = await db().from("whatsapp_chats").select("*")
-    const all = (data ?? []).map(toChat).filter((c) => c.kind !== "otro")
+    const all = (await withSales(data)).map(toChat).filter((c) => c.kind !== "otro")
     const q = norm(a.chat)
     const exact = all.filter((c) => norm(c.name) === q)
     const hits = exact.length ? exact : all.filter((c) => norm(c.name).includes(q))
@@ -99,7 +103,7 @@ async function resolveTarget(a: { proyecto?: string; chat?: string }): Promise<T
   }
   const p = await resolveProject(a.proyecto!)
   const { data } = await db().from("whatsapp_chats").select("*").eq("project_id", p.id).order("name")
-  return { project: { id: p.id, name: p.name }, chats: (data ?? []).map(toChat).filter((c) => c.kind !== "otro") }
+  return { project: { id: p.id, name: p.name }, chats: (await withSales(data)).map(toChat).filter((c) => c.kind !== "otro") }
 }
 
 const noChats = (t: Target) =>

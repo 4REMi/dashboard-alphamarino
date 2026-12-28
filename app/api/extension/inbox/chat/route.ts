@@ -1,6 +1,7 @@
 import { withExtensionAuth, ExtensionError } from "@/lib/ad-lab/extension"
 import { errorResponse, json, preflight } from "@/lib/ad-lab/extension-http"
-import { getChatState, parseJid, recordActivity, upsertChat } from "@/lib/inbox/chats"
+import { editSale } from "@/lib/inbox/prospect"
+import { getChatState, parseJid, recordActivity, requireChat, upsertChat } from "@/lib/inbox/chats"
 
 // Piloto de WhatsApp: configuración y estado de un chat. Solo admin/subadmin.
 // GET ?jid= → { config, pending (pasos por aprobar), notices (tareas
@@ -8,8 +9,10 @@ import { getChatState, parseJid, recordActivity, upsertChat } from "@/lib/inbox/
 //   transcripción), runs (run_id → qué salió de ese procesamiento), lead y
 //   stageLabel (prospectos) }
 // POST { jid, name, isGroup, kind, projectId, mode, defaultAssigneeId,
-//   autoCreate, clientContext, (prospecto: stage, prospect, nextStep,
-//   followUpAt, quoteLeadId) } → guarda.
+//   autoCreate, clientContext, (prospecto: dealId, negocio, necesidad, talk) }
+//   → guarda; marcarlo prospecto lo mete a Ventas.
+// POST { jid, sale: { link | separate | phone | nextStep, followUpAt } } →
+//   cambia la venta de un chat de prospecto.
 // POST { jid, activity: { lastIn, lastOut } } → actividad del chat (bandeja).
 export async function GET(req: Request) {
   try {
@@ -26,6 +29,7 @@ export async function POST(req: Request) {
       const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
       if (!body) throw new ExtensionError("Cuerpo inválido")
       if (body.activity) return recordActivity(parseJid(body.jid), body.activity)
+      if (body.sale && typeof body.sale === "object") return editSale(await requireChat(parseJid(body.jid)), profileId, body.sale as Record<string, unknown>)
       return upsertChat(profileId, body)
     }, "inbox"))
   } catch (e) {

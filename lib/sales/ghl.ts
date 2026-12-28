@@ -1,9 +1,9 @@
 // Cliente de la API de GHL (HighLevel v2) con el token de integración privada
-// GHL_PRIVATE_TOKEN. Solo toca contactos y oportunidades de "aM Lead Pipeline";
-// no manda mensajes. SIN "use server": nada de esto debe ser un endpoint.
+// GHL_PRIVATE_TOKEN. Toca contactos (y su nota de próximo paso) y oportunidades
+// de "aM Lead Pipeline"; las conversaciones solo las lee: no manda mensajes. SIN "use server": nada de esto debe ser un endpoint.
 // Docs: https://marketplace.gohighlevel.com/docs/
 
-import { phoneKey, phoneVariants, type GhlOpp } from "@/lib/sales/core"
+import { phoneKey, phoneVariants, type GhlOpp, type Touch } from "@/lib/sales/core"
 
 const BASE = "https://services.leadconnectorhq.com"
 const LOCATION = "S5lOIhxrnLnJ0FNRMgi2"
@@ -17,12 +17,12 @@ export class GhlError extends Error {
   constructor(message: string, code?: string, existingId?: string) { super(message); this.code = code; this.existingId = existingId }
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT", path: string, opts: { query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
+async function call<T>(method: "GET" | "POST" | "PUT", path: string, opts: { query?: Record<string, string>; body?: unknown; version?: string } = {}): Promise<T> {
   const token = process.env.GHL_PRIVATE_TOKEN
   if (!token) throw new GhlError("Falta configurar GHL_PRIVATE_TOKEN en Vercel.")
   const res = await fetch(`${BASE}${path}${opts.query ? `?${new URLSearchParams(opts.query)}` : ""}`, {
     method,
-    headers: { Authorization: `Bearer ${token}`, Version: "v4", Accept: "application/json", ...(opts.body ? { "Content-Type": "application/json" } : {}) },
+    headers: { Authorization: `Bearer ${token}`, Version: opts.version ?? "v4", Accept: "application/json", ...(opts.body ? { "Content-Type": "application/json" } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     cache: "no-store",
     signal: AbortSignal.timeout(15_000),
@@ -76,4 +76,48 @@ export async function findOrCreateContact(p: { name: string; company?: string | 
     body: { name: p.name, ...(p.company ? { companyName: p.company } : {}), ...(variants.length ? { phone: variants[0] } : {}), ...(email ? { email } : {}), source: "Dashboard" },
   })
   return contact.id
+}
+
+export const ghlContactUrl = (contactId: string) => `https://app.gohighlevel.com/v2/location/${LOCATION}/contacts/detail/${contactId}`
+
+// ── Conversaciones (solo lectura) ─────────────────────────────────
+
+const V2021 = "2021-07-28" // conversaciones y notas todavía no existen en v4
+interface Conversation { contactId: string; lastMessageDate?: number | string; lastMessageDirection?: string; lastMessageBody?: string; sort?: number[] }
+
+// Último mensaje de cada contacto (las 200 conversaciones más recientes).
+let touches: { at: number; map: Map<string, Touch> } | null = null
+export async function lastTouches(): Promise<Map<string, Touch>> {
+  if (touches && Date.now() - touches.at < 60_000) return touches.map
+  const map = new Map<string, Touch>()
+  let after = ""
+  for (let page = 0; page < 2; page++) {
+    const { conversations } = await call<{ conversations: Conversation[] }>("GET", "/conversations/search", {
+      version: V2021, query: { locationId: LOCATION, sortBy: "last_message_date", sort: "desc", limit: "100", ...(after ? { startAfterDate: after } : {}) },
+    })
+    for (const c of conversations) {
+      const at = Number(c.lastMessageDate)
+      if (!at || !c.lastMessageDirection || map.has(c.contactId)) continue
+      map.set(c.contactId, { from: c.lastMessageDirection === "inbound" ? "ellos" : "nosotros", at: new Date(at).toISOString(), text: c.lastMessageBody?.slice(0, 240) || null })
+    }
+    const last = conversations.at(-1)
+    after = String(last?.sort?.[0] ?? last?.lastMessageDate ?? "")
+    if (conversations.length < 100 || !after) break
+  }
+  touches = { at: Date.now(), map }
+  return map
+}
+
+// ── Próximo paso ──────────────────────────────────────────────────
+
+const NOTE = "Próximo paso (dashboard)"
+// Una sola nota por contacto, que se actualiza: así GHL no se llena de notas.
+export async function saveNextStep(contactId: string, step: string | null, date: string | null): Promise<void> {
+  const path = `/contacts/${encodeURIComponent(contactId)}/notes`
+  const { notes } = await call<{ notes?: { id: string; body?: string; bodyText?: string }[] }>("GET", path, { version: V2021 })
+  const mine = (notes ?? []).find((n) => (n.bodyText ?? n.body ?? "").includes(NOTE))
+  const text = [step, date].filter(Boolean).join(" · ")
+  if (!text && !mine) return
+  const body = { body: `${NOTE}: ${text || "sin pendiente"}` }
+  await call(mine ? "PUT" : "POST", mine ? `${path}/${encodeURIComponent(mine.id)}` : path, { version: V2021, body })
 }

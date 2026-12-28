@@ -1,8 +1,8 @@
 # Piloto de WhatsApp (extensión de Chrome) — Guía para agentes
 
-**Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora, tarjeta «Chats de WhatsApp» del proyecto y hub de cotizaciones (`/cotizaciones`)
+**Ruta:** extensión de navegador (`extension/`) en `web.whatsapp.com` → rutas `/api/extension/inbox*` → tareas (`/tasks`), bitácora, tarjeta «Chats de WhatsApp» del proyecto y Ventas (`/ventas`)
 **Para quién:** admin y subadmin
-**Actualizado:** 2026-12-20
+**Actualizado:** 2026-12-28
 
 ## Qué es y para qué sirve
 
@@ -27,10 +27,9 @@ junta lo que te toca en todo el número. Ciclo de un cliente:
 5. **Red de seguridad**: resumen diario por Telegram de lo que hizo, lo que espera
    aprobación y lo terminado sin avisar.
 
-Con un **prospecto** el ciclo es de ventas: el piloto mantiene su ficha (etapa,
-qué necesita, siguiente paso y fecha de seguimiento) y, cuando pide precio o
-propuesta, lo manda al **hub de cotizaciones** para que no se olvide (muchos
-prospectos no vienen de campañas y no están en el pipeline de GHL).
+Con un **prospecto** el ciclo es de ventas (v0.13): un clic en Prospecto lo liga a
+su venta en `/ventas`, sin formulario. Los datos y el próximo paso se guardan
+solos, con **Deshacer**; etapa, precio y cierre esperan aprobación.
 
 También puede **revisar el historial** de una conversación ya empezada (últimos N
 días) y sacar bitácora y/o tareas de lo que ya pasó.
@@ -45,7 +44,7 @@ pueden aprobar aquí o con `resolver_paso`. Ver `docs/agent-guides/agentes-auton
 - **Tipo de chat** (`whatsapp_chats.kind`, migración 139): qué es el chat para el
   negocio. Los chats configurados antes de v0.11 quedaron como cliente.
   - 🟢 **Cliente**: proyecto, tareas, bitácora, avisos al cliente (todo lo de abajo).
-  - 🟡 **Prospecto**: ventas (ver «Ficha de ventas»). Sin proyecto ni bitácora.
+  - 🟡 **Prospecto**: ventas (ver «Venta del chat»). Sin proyecto ni bitácora.
   - 🔵 **Equipo**: tareas internas; sin avisos al cliente.
   - 🟣 **Proveedor**: encargos (tareas con fecha); sin avisos al cliente.
   - ⚪ **Otro**: personal o nada del negocio; el piloto no lo procesa.
@@ -53,22 +52,16 @@ pueden aprobar aquí o con `resolver_paso`. Ver `docs/agent-guides/agentes-auton
 - **Sugerencia de tipo**: un chat sin configurar muestra «¿Qué es este chat?» con
   los 5 tipos y uno resaltado. `suggestKind` (`lib/inbox/board.ts`) busca primero
   coincidencias claras del nombre del chat con el equipo, proyectos, clientes
-  (`customers`; si está como Prospect → prospecto) y leads abiertos del hub de
-  cotizaciones (entonces lo liga al lead); si no hay, la IA lee los últimos 15
+  (`customers`; si está como Prospect → prospecto) y ventas abiertas
+  (entonces lo liga a esa venta); si no hay, la IA lee los últimos 15
   mensajes (Claude Haiku, `WA_CLASSIFY_MODEL` para cambiarlo). Es solo sugerencia.
-- **Ficha de ventas** (prospectos, migración 139): etapa (`nuevo`, `conversando`,
-  `propuesta`, `negociacion`, `ganado`, `perdido`), negocio, qué necesita,
-  presupuesto, origen (campaña GHL, recomendación, orgánico…), siguiente paso y
-  fecha de seguimiento (`follow_up_at`). Pasos de la IA solo para prospectos:
-  - `prospecto`: cambia la ficha; casi siempre propone siguiente paso + fecha.
-  - `propuesta`: crea un lead en `quote_leads` con `source = 'whatsapp'` y
-    estado `nuevo` (aparece en el hub de cotizaciones) y lo liga al chat
-    (`quote_lead_id`); si ya tenía uno abierto, agrega lo nuevo a sus notas.
+- **Venta del chat** (`whatsapp_chats.deal_id`): etapa, próximo paso, fecha y datos
+  viven en la venta, no en el chat. Pasos de la IA solo para prospectos:
+  - `prospecto`: datos y próximo paso se guardan solos; etapa, precio y motivo
+    quedan por aprobar (precio y cierre, solo admin). Perdida exige motivo.
+  - `propuesta`: siempre por aprobar; deja una cotización por hacer en la venta.
   - `tarea`: algo interno concreto (preparar demo); sin responsable → quien procesa.
-  Lo que pasa después con la propuesta (enviada, ganada, perdida) se lee del lead:
-  el panel muestra «📄 Propuesta por hacer / lista sin enviar / enviada». Lead
-  ganado o perdido cierra la ficha. «🎉 Ganado → convertir en cliente» cierra la
-  ficha como ganada y cambia el chat a cliente para elegirle proyecto.
+  Reglas completas en [ventas.md](./ventas.md).
 - **Actividad** (`last_in_at` / `last_out_at`): con un chat configurado abierto, la
   extensión manda cada pocos segundos cuándo fue el último mensaje del contacto y
   el último mío (solo si cambió). La bandeja la usa para «esperan tu respuesta» y
@@ -76,7 +69,7 @@ pueden aprobar aquí o con `resolver_paso`. Ver `docs/agent-guides/agentes-auton
 - **Bandeja** (`getBoard`; portada del panel sin chat abierto y botón 📥 abajo del panel): 📅 seguimientos
   de hoy o vencidos, 💬 esperan tu respuesta (el contacto escribió después que tú,
   más los chats configurados con mensajes sin leer), 📄 propuestas pendientes en
-  el hub, 🧊 prospectos sin movimiento en 5 días y sin seguimiento, ⏳ por aprobar
+  Ventas, 🧊 prospectos sin movimiento en 5 días y sin seguimiento, ⏳ por aprobar
   o avisar, 🆕 chats sin clasificar con mensajes sin leer. Clic = abre el chat
   (por nombre en la lista; si no se ve, lo escribe en el buscador). El número del
   botón suma hoy + esperan + propuestas + sin clasificar.
@@ -194,17 +187,16 @@ de escribir ni botón flotante de bandeja.
   (⚙️ = configurar). Debajo, en orden: mensajes nuevos (**Procesar**, Elegir
   mensajes, Últimos días…, Ignorar estos mensajes) o «✓ Al día»; **⏳ pasos por
   aprobar** → Revisar y aprobar; **📣 tareas terminadas sin avisar** → Avisar al
-  cliente; **Último resultado** (para volver a verlo); en prospectos, **Ventas**
-  (etapa, seguimiento, siguiente paso, propuesta); y **Lo que sabe el piloto** (el
+  cliente; **Último resultado** (para volver a verlo); en prospectos, **Venta**
+  (etapa, próximo paso editable, fecha en un clic, teléfono si falta, Abrir venta,
+  y separar si no es esa); y **Lo que sabe el piloto** (el
   contexto del chat, con «Agregar contexto» si está vacío) y el chip Autopiloto.
 - **Procesando:** el progreso (escuchando notas, transcribiendo, decidiendo).
 - **Sin conexión con el dashboard:** qué configurar y «Reintentar».
 
 **Configurar un chat:** abrirlo → «¿Qué es este chat?» en el panel → elegir el tipo
-(la sugerencia viene marcada; **Otro** guarda directo) → completar: cliente =
-proyecto, modo, responsable, contexto, Autopiloto; prospecto = etapa, negocio,
-origen, qué necesita, presupuesto, siguiente paso, fecha (Mañana / En 3 días /
-En 1 semana), contexto; equipo / proveedor = proyecto opcional, modo,
+(la sugerencia viene marcada; **Prospecto** y **Otro** guardan directo) → completar: cliente =
+proyecto, modo, responsable, contexto, Autopiloto; equipo / proveedor = proyecto opcional, modo,
 responsable, contexto → Guardar. Después: **⚙️** en el encabezado del panel.
 
 **Bandeja:** portada del panel cuando no hay chat abierto, o **📥 Bandeja** abajo
@@ -280,8 +272,8 @@ Chrome Web Store se actualiza sola (ver [extension-chrome.md](./extension-chrome
   (14:00 UTC = 8:00 CDMX), evento `whatsapp_digest`, a quien procesó cada paso;
   también los seguimientos de prospectos de hoy y los prospectos que esperan
   respuesta hace más de un día (a quien configuró el chat). No se manda si no hay nada.
-- Las propuestas que manda el piloto entran al hub como cualquier lead (estado
-  `nuevo`); generarlas y enviarlas sigue siendo en `/cotizaciones`.
+- Las propuestas que manda el piloto quedan por cotizar en su venta; generarlas y
+  enviarlas sigue siendo en `/ventas`.
 
 ## Quién puede ver/hacer qué
 
@@ -311,10 +303,11 @@ políticas RLS de las tablas: solo admin/subadmin.
 - `lib/inbox/board.ts` — `suggestKind` y `getBoard`.
 - `lib/inbox/whatsapp.ts` — interpretación, tareas conocidas, seguro vs. dudoso,
   ejecución y `whatsapp_items`. `lib/inbox/chats.ts` — configuración (tipo y ficha
-  de ventas), estado, `applySales`, `sendToQuotes`, actividad, avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq (`verbose_json`, para registrar los segundos de audio), con Gemini de respaldo. Sin `"use server"`. Cada llamada de IA del piloto se registra con su costo en `/actividad-ia` → Costos (ver `mcp-server.md`).
+  de ventas), estado, actividad, avisos y resumen diario. `lib/inbox/transcribe.ts` — Groq (`verbose_json`, para registrar los segundos de audio), con Gemini de respaldo. Sin `"use server"`. Cada llamada de IA del piloto se registra con su costo en `/actividad-ia` → Costos (ver `mcp-server.md`).
 - `lib/actions/whatsapp-chats.ts` + `components/projects/hub/whatsapp-chats-card.tsx`
   — tarjeta del proyecto.
 - `supabase/migrations/134_*` (source del log), `135_whatsapp_pilot.sql` (tablas) y
   `136_whatsapp_client_context.sql` (contexto del cliente) y
   `137_whatsapp_messages.sql` (mensajes usados, `run_id`, autopiloto apagado) y
   `139_whatsapp_chat_kinds.sql` (tipo, ficha de ventas, actividad, pasos nuevos).
+- `lib/inbox/prospect.ts` (chat ↔ venta, qué guarda sola la IA y qué se aprueba) y `lib/inbox/names.ts` (reconocer por nombre).

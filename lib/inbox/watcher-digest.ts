@@ -5,7 +5,7 @@
 // revisar_grupos: todo queda por aprobar, nada se crea solo) y le manda a
 // cada admin que activó «Arturo por WhatsApp» en su ficha un mensaje directo
 // con lo nuevo por grupo, cuántos pasos esperan aprobación y qué cliente
-// espera respuesta. El envío va por agent_wa_outbox.to_profile_id; el gateway
+// espera respuesta, más lo que toca hoy en Ventas. El envío va por agent_wa_outbox.to_profile_id; el gateway
 // vuelve a revisar el permiso antes de mandarlo.
 //
 // Costo: una revisión por grupo con mensajes nuevos (watcher.interpretar,
@@ -18,6 +18,8 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { setTrustedProfile } from "@/lib/trusted-context"
 import { suspendedProfileIds } from "@/lib/suspension"
+import { salesToday } from "@/lib/sales/today"
+import { todayMx } from "@/lib/sales/close"
 import { groupStatus, listAgentGroups, reviewAgentGroup, type ReviewOutcome } from "@/lib/inbox/agent-groups"
 
 const db = () => createAdminClient()
@@ -40,6 +42,7 @@ export interface Digest {
   pendingByGroup: Map<string, number>
   totalPending: number
   leftGroups: number
+  sales: string | null
 }
 
 // Revisa lo nuevo de todos los grupos y junta lo que hace falta para el texto.
@@ -61,8 +64,10 @@ export async function buildDigest(profileId: string): Promise<Digest> {
     const { data } = await db().from("whatsapp_items").select("chat_id").eq("status", "pending").in("chat_id", chatIds)
     for (const r of data ?? []) pendingByGroup.set(r.chat_id as string, (pendingByGroup.get(r.chat_id as string) ?? 0) + 1)
   }
+  // Los destinatarios son admin. Si Ventas falla, el resumen sale igual.
+  const sales = await salesToday(db(), todayMx(), 4).catch((e) => { console.error("[resumen] ventas:", e); return null })
   const totalPending = [...pendingByGroup.values()].reduce((a, b) => a + b, 0)
-  return { outcomes, pendingByGroup, totalPending, leftGroups: statuses.length - targets.length }
+  return { outcomes, pendingByGroup, totalPending, leftGroups: statuses.length - targets.length, sales }
 }
 
 // Texto del mensaje (formato de WhatsApp: *negritas*).
@@ -81,6 +86,7 @@ export function digestText(d: Digest, firstName: string): string {
     lines.push(bits.join("\n"))
   }
   const parts = [hello]
+  if (d.sales) parts.push(`📈 *Ventas hoy*\n${clip(d.sales, 1500)}`)
   parts.push(lines.length ? `Esto es lo nuevo en los grupos:\n\n${lines.join("\n\n")}` : "Sin mensajes nuevos en los grupos desde la última revisión.")
   if (d.leftGroups) parts.push(`(Hay ${d.leftGroups} grupos más con mensajes nuevos; quedan para la siguiente revisión.)`)
   parts.push(d.totalPending

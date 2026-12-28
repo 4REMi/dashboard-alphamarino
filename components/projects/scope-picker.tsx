@@ -18,7 +18,7 @@ const CADENCE: Record<DeliverableCadence, string> = {
 
 export const scopeReady = (v: ScopeValue) => v.internal || v.offerIds.length > 0 || v.customs.some((c) => c.text.trim())
 
-export function ScopePicker({ offers, value, onChange }: { offers: ScopeOffer[]; value: ScopeValue; onChange: (v: ScopeValue) => void }) {
+export function ScopePicker({ offers, value, onChange, allowInternal = true }: { offers: ScopeOffer[]; value: ScopeValue; onChange: (v: ScopeValue) => void; allowInternal?: boolean }) {
   const [draft, setDraft] = useState<CustomLine>({ text: "", cadence: "monthly", quantity: 1 })
   const [q, setQ] = useState("")
   const set = (patch: Partial<ScopeValue>) => onChange({ ...value, ...patch })
@@ -113,10 +113,10 @@ export function ScopePicker({ offers, value, onChange }: { offers: ScopeOffer[];
         </div>
       </div>
 
-      <button type="button" onClick={() => set({ internal: !value.internal })}
+      {allowInternal && <button type="button" onClick={() => set({ internal: !value.internal })}
         className={cn("inline-flex items-center gap-2 text-xs rounded-full border px-3 h-8 transition-colors", value.internal ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground hover:border-foreground/30")}>
         <Building2 className="w-3.5 h-3.5" />Proyecto interno (sin alcance de cliente)
-      </button>
+      </button>}
     </div>
   )
 }

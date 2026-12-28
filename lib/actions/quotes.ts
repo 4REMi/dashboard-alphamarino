@@ -21,22 +21,22 @@ export async function getQuoteLeads(): Promise<QuoteLead[]> {
 
 export async function updateQuoteLead(id: string, patch: QuotePatch): Promise<void> {
   await updateLead(await requireAdmin(), id, patch)
-  revalidatePath("/cotizaciones")
+  revalidatePath("/ventas")
 }
 
 export async function createQuoteLead(input: { name: string; company?: string; phone?: string; email?: string; notes?: string }): Promise<string> {
   const id = await createLead(await requireAdmin(), input)
-  revalidatePath("/cotizaciones")
+  revalidatePath("/ventas")
   return id
 }
 
 export async function deleteQuoteLead(id: string): Promise<void> {
   const db = await requireAdmin()
   await db.from("quote_leads").delete().eq("id", id)
-  revalidatePath("/cotizaciones")
+  revalidatePath("/ventas")
 }
 
 export async function generateQuoteProposal(id: string): Promise<void> {
   await generateProposal(await requireAdmin(), id)
-  revalidatePath("/cotizaciones")
+  revalidatePath("/ventas")
 }

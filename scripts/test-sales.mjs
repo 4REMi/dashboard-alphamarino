@@ -2,7 +2,7 @@
 // lib/quotes/core.ts). Sin dependencias: `pnpm test:sales`. Requiere Node 22.18+.
 import test from "node:test"
 import assert from "node:assert/strict"
-import { DEAL_STAGES, phoneKey, samePerson, mergeFacts, needsApproval, stageFromGhl } from "../lib/sales/core.ts"
+import { DEAL_STAGES, phoneKey, samePerson, mergeFacts, needsApproval, stageFromGhl, todayBucket } from "../lib/sales/core.ts"
 import { ghlResendPatch } from "../lib/quotes/core.ts"
 
 test("el mismo teléfono en sus formatos da la misma llave", () => {
@@ -45,4 +45,16 @@ test("un reenvío de GHL no borra ni pisa lo editado", () => {
   const current = { name: "Ana", giro: "Joyería fina", problem: null, proposal_type: "web_ecommerce", form_answers: "viejas" }
   const incoming = { name: "Ana L.", giro: null, problem: "Vender en línea", proposal_type: "web_informativo", form_answers: "nuevas", site_type: null }
   assert.deepEqual(ghlResendPatch(current, incoming), { problem: "Vender en línea", form_answers: "nuevas" })
+})
+
+test("Hoy: cada venta cae en el grupo que toca", () => {
+  const now = Date.parse("2026-12-28T18:00:00Z"), today = "2026-12-28", at = (d) => new Date(now - d * 86400000).toISOString()
+  const b = (d, touch = null) => todayBucket({ stage_changed_at: at(1), updated_at: at(5), ...d }, touch, today, now)
+  assert.equal(b({ stage: "respondio" }, { from: "ellos", at: at(1) }), "contestar")
+  assert.equal(b({ stage: "enviada", follow_up_at: "2026-12-30", updated_at: at(0) }, { from: "ellos", at: at(1) }), null, "ya se agendó")
+  assert.equal(b({ stage: "enviada", follow_up_at: "2026-12-30", updated_at: at(3) }, { from: "ellos", at: at(1) }), "contestar", "escribió después")
+  assert.equal(b({ stage: "enviada", follow_up_at: today }), "hoy")
+  assert.equal(b({ stage: "nuevo" }), "contactar"); assert.equal(b({ stage: "por_cotizar" }), "cotizar"); assert.equal(b({ stage: "diferida" }), null)
+  assert.equal(b({ stage: "enviada" }, { from: "nosotros", at: at(4) }), "seguimiento"); assert.equal(b({ stage: "enviada" }, { from: "nosotros", at: at(1) }), null)
+  assert.equal(b({ stage: "ganada" }), "cobrar"); assert.equal(b({ stage: "ganada", project_id: "p" }), null); assert.equal(b({ stage: "perdida" }), null)
 })

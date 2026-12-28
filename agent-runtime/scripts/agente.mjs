@@ -7,6 +7,7 @@
 //   node scripts/agente.mjs crear --nombre "Marina" --rol pm --email marina.pm@agentes.alphamarino.com
 //   node scripts/agente.mjs asignar --agente Marina --grupo 1203630xxxxxxxx@g.us
 //   node scripts/agente.mjs encender --agente Marina
+//   node scripts/agente.mjs crear --nombre "Arturo" --rol ventas --email arturo.ventas@agentes.alphamarino.com
 //   node scripts/agente.mjs apagar --agente Marina
 //   node scripts/agente.mjs lista
 //
@@ -30,8 +31,11 @@ const ROLE_DEFAULT_TOOLS = {
     "resumen_tareas", "detalle_tarea", "crear_tarea", "editar_tarea", "completar_tarea", "recordar_tarea",
     "miembros_proyecto", "entregables_proyecto",
   ],
+  ventas: ["enviar_mensaje_grupo", "historial_grupo", "ventas_hoy", "buscar_venta", "guardar_venta"],
 }
-const ROLE_POSITION = { pm: "Agente IA · Project Manager" }
+const ROLE_POSITION = { pm: "Agente IA · Project Manager", ventas: "Agente IA · Ventas" }
+// Estos roles solo viven en grupos del equipo (sin clientes ni prospectos).
+const INTERNAL_ROLES = new Set(["ventas"])
 
 function args(argv) {
   const out = { _: [] }
@@ -102,12 +106,21 @@ async function crear(a) {
 async function asignar(a) {
   const agent = await findAgent(need(a.agente, "agente"))
   const jid = need(a.grupo, "grupo")
-  const chat = await ok(db.from("whatsapp_chats").select("id, name, project_id").eq("jid", jid).maybeSingle())
+  const chat = await ok(db.from("whatsapp_chats").select("id, name, project_id, kind").eq("jid", jid).maybeSingle())
   if (!chat) throw new Error(`No existe el grupo ${jid} en whatsapp_chats. Agrega el número de los agentes al grupo y espera un mensaje: el gateway lo registra solo.`)
+  if (INTERNAL_ROLES.has(agent.role)) {
+    if (chat.project_id) throw new Error(`«${chat.name}» está ligado a un proyecto: el agente de ventas solo va en un grupo interno.`)
+    if (chat.kind !== "equipo") {
+      if (a.interno !== true) throw new Error(`Confirma que en «${chat.name}» solo hay gente del equipo: repite el comando con --interno`)
+      await ok(db.from("whatsapp_chats").update({ kind: "equipo" }).eq("id", chat.id))
+    }
+  }
   await ok(db.from("agent_chats").upsert({ agent_id: agent.id, chat_id: chat.id }, { onConflict: "agent_id,chat_id", ignoreDuplicates: true }))
   if (chat.project_id) {
     await ok(db.from("project_members").upsert({ project_id: chat.project_id, profile_id: agent.profile_id }, { onConflict: "project_id,profile_id", ignoreDuplicates: true }))
     console.log(`${agent.name} asignado a «${chat.name}» y agregado como miembro del proyecto.`)
+  } else if (INTERNAL_ROLES.has(agent.role)) {
+    console.log(`${agent.name} asignado al grupo interno «${chat.name}».`)
   } else {
     console.log(`${agent.name} asignado a «${chat.name}». OJO: el grupo no está ligado a un proyecto; ligalo en el dashboard y vuelve a correr «asignar» para hacerlo miembro.`)
   }

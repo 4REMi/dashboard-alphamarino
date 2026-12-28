@@ -3,7 +3,7 @@
 **Ruta:** `/api/mcp` (endpoint, no una página) — la UI para generar keys vive en
 `/employees/[id]` (tu propio perfil, sección "API keys de IA (MCP)")
 **Para quién:** cualquier empleado con sesión — cada persona genera su propia key
-**Actualizado:** 2026-12-23
+**Actualizado:** 2026-12-28
 
 ## Qué es y para qué sirve
 
@@ -187,7 +187,9 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
   `fetchRangeReach` de `lib/meta/report-insights.ts`, igual para UI y MCP.
 - **Ventas** (`lib/mcp/sales-tools.ts`, solo admin): `ventas` (fichas por etapa) y
   `cargar_ventas` (carga inicial con vista previa; `terminar` enciende el espejo
-  con GHL). Ver [cotizaciones.md](./cotizaciones.md).
+  con GHL). Ver [ventas.md](./ventas.md).
+- **Ventas del agente** (`lib/mcp/agent-sales-tools.ts`, solo agente con rol
+  `ventas` en grupos internos): `ventas_hoy`, `buscar_venta`, `guardar_venta`.
 - **Clientes** (`lib/mcp/customer-tools.ts`): `buscar_clientes` (con o sin
   proyecto, filtro por estado o "sin proyecto"), `detalle_cliente` (contacto,
   proyectos con tipo y marca; finanzas solo con `view_project_financials`),

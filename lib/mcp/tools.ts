@@ -33,6 +33,7 @@ import { registerAuditTools } from "@/lib/mcp/audit-tools"
 import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
 import { registerWhatsappTools } from "@/lib/mcp/whatsapp-tools"
 import { registerAgentTools } from "@/lib/mcp/agent-tools"
+import { registerAgentSalesTools } from "@/lib/mcp/agent-sales-tools"
 import { registerWatcherTools } from "@/lib/mcp/watcher-tools"
 import { registerTeamTools } from "@/lib/mcp/team-tools"
 import { isProfileSuspended } from "@/lib/suspension"
@@ -158,6 +159,7 @@ export function registerMcpTools(server: McpServer) {
   registerWhatsappTools(server)
   // Solo agentes autónomos: hablar en sus grupos de WhatsApp — lib/mcp/agent-tools.ts
   registerAgentTools(server)
+  registerAgentSalesTools(server)
   registerWatcherTools(server)
   // Suspender / reactivar personas (solo admin) — lib/mcp/team-tools.ts
   registerTeamTools(server)

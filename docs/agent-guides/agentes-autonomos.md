@@ -6,7 +6,7 @@ tablas `agents*` en Supabase + tools del MCP (`enviar_mensaje_grupo`,
 `pasos_pendientes`, `resolver_paso`, `ligar_grupo`, `mensaje_por_arturo` para
 el Watcher).
 **Para quién:** admin (alta, asignación y apagado de agentes); Watcher: admin y los subadmin a los que admin les dé acceso
-**Actualizado:** 2026-12-21
+**Actualizado:** 2026-12-28
 
 ## Qué es y para qué sirve
 
@@ -37,7 +37,7 @@ mismos permisos. Todo lo que hace queda en `mcp_tool_calls` con su profile_id.
   (lista blanca de herramientas del MCP; `NULL` = todas), `limits`
   (`max_msgs_per_hour`, `debounce_seconds`) y `enabled` (interruptor).
 - **Plantilla de rol:** `agent-runtime/src/roles.ts`. Reglas comunes
-  (`BASE_RULES`) + texto del rol + instrucciones propias del agente.
+  (`BASE_RULES`, o `INTERNAL_RULES` para roles de grupo interno) + texto del rol + instrucciones propias del agente.
 - **Grupo asignado** (`agent_chats`): los grupos donde vive el agente. El
   proyecto sale de `whatsapp_chats.project_id` (la misma fila que usa la
   extensión: el grupo es el mismo).
@@ -71,6 +71,10 @@ Todo se hace con `agent-runtime/scripts/agente.mjs` (ver `agent-runtime/README.m
   mensaje (el gateway registra el grupo) → ligar el grupo a su proyecto en el
   dashboard → `asignar --agente … --grupo <jid>` (también lo hace miembro del
   proyecto).
+- **Arturo de ventas (rol `ventas`):** `crear --nombre Arturo --rol ventas
+  --email …` → agregar el número al grupo interno y esperar un mensaje →
+  `asignar --agente Arturo --grupo <jid> --interno` (confirma que solo hay gente
+  del equipo y marca el grupo como «equipo») → `encender`.
 - **Encender / apagar:** `encender` / `apagar --agente …`. Para todos:
   `AGENTS_PAUSED=true` en Railway.
 - **Ver qué hizo:** `agent_runs` (por agente, más reciente primero) y
@@ -134,6 +138,10 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   de agentes no habla con nadie fuera de los grupos de proyecto.
 - **Solo despiertan los mensajes nuevos de otros.** El historial que llega al
   reconectar y lo que envía el propio número se guarda, pero no crea trabajos.
+- **El agente de ventas solo vive en grupos internos.** Si alguno de sus grupos no
+  es de tipo «equipo», sus tools de ventas fallan (`requireSalesAgent`). No ve
+  montos ni puede cambiar etapa, precio o cierre. `historial_grupo` le transcribe
+  las notas de voz de los últimos 2 días.
 - **Grupo sin proyecto:** el agente no crea tareas; deja que el equipo atienda.
 - **Notas de voz:** el gateway las descarga al bucket privado
   `agent-wa-media` (`media_path`, máx. ~8 MB). Se transcriben cuando el
@@ -170,7 +178,8 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   (`vercel.json`). Revisa los grupos con mensajes nuevos (hasta 8, el mismo
   análisis que `revisar_grupos`: todo queda por aprobar y lo revisado ya no
   vuelve a salir) y manda a cada admin con el interruptor activo: lo nuevo por
-  proyecto, cuántos pasos esperan aprobación y si alguien espera respuesta.
+  proyecto, cuántos pasos esperan aprobación, si alguien espera respuesta y lo que toca
+  hoy en Ventas.
   Si no hay nada nuevo, igual manda una línea. Costo: ~1 peso por grupo
   revisado, a nombre del primer destinatario; el texto no usa IA extra.
 - **Solo existe lo que llegó después de que el número entró al grupo.**
@@ -210,6 +219,7 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
 - `supabase/migrations/143_agentes_autonomos.sql`: tablas, cola
   (`enqueue_agent_job`, `claim_agent_job`) y RLS.
 - `lib/mcp/agent-tools.ts`: `enviar_mensaje_grupo`, `historial_grupo`.
+- `lib/mcp/agent-sales-tools.ts`: `ventas_hoy`, `buscar_venta`, `guardar_venta`.
 - `agent-runtime/src/gateway.ts`: Baileys, mensajes entrantes, bandeja de salida.
 - `agent-runtime/src/runner.ts`: cola, contexto, llamada a Claude con el
   conector MCP, registro de corridas y costo.

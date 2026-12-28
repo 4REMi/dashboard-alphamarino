@@ -133,3 +133,49 @@ export function phoneVariants(phone: string | null | undefined): string[] {
   const mx = digits.length === 10 || /^521?\d{10}$/.test(digits)
   return mx ? [`+521${key}`, `+52${key}`] : [`+${digits}`]
 }
+
+// ── Pantalla Ventas ───────────────────────────────────────────────
+
+export const ORIGINS: { key: string; label: string }[] = [
+  { key: "campana", label: "Campaña" }, { key: "recomendacion", label: "Recomendación" },
+  { key: "instagram", label: "Instagram" }, { key: "directo", label: "Directo" }, { key: "otro", label: "Otro" },
+]
+
+// Último mensaje con esa persona, venga de GHL o de la extensión.
+export interface Touch { from: "ellos" | "nosotros"; at: string; text?: string | null }
+export const latestTouch = (...t: (Touch | null | undefined)[]): Touch | null =>
+  t.filter((x): x is Touch => !!x?.at).sort((a, b) => ts(b.at) - ts(a.at))[0] ?? null
+
+export type Bucket = "contestar" | "hoy" | "contactar" | "cotizar" | "seguimiento" | "cobrar"
+export const BUCKETS: { key: Bucket; label: string; hint: string }[] = [
+  { key: "contestar", label: "Contestar", hint: "Ellos escribieron al último" },
+  { key: "hoy", label: "Toca hoy", hint: "Su próximo paso ya venció o es hoy" },
+  { key: "cobrar", label: "Ganadas sin anticipo", hint: "Falta registrar el pago y abrir el proyecto" },
+  { key: "contactar", label: "Primer contacto", hint: "Todavía nadie les escribe" },
+  { key: "cotizar", label: "Por cotizar", hint: "Esperan su propuesta" },
+  { key: "seguimiento", label: "Dar seguimiento", hint: "Llevan días sin moverse" },
+]
+const DAY = 86_400_000
+export const daysAgo = (iso: string | null | undefined, now = Date.now()) => (iso ? Math.max(0, Math.floor((now - ts(iso)) / DAY)) : 0)
+
+interface TodayDeal { stage: DealStage; stage_changed_at: string; updated_at?: string; follow_up_at?: string | null; project_id?: string | null }
+// En qué grupo de "Hoy" cae una venta (null = hoy no necesita nada).
+// today = fecha local YYYY-MM-DD.
+export function todayBucket(d: TodayDeal, touch: Touch | null, today: string, now = Date.now()): Bucket | null {
+  if (d.stage === "ganada") return !d.project_id && daysAgo(d.stage_changed_at, now) <= 45 ? "cobrar" : null
+  if (d.stage === "perdida") return null
+  const waiting = !!d.follow_up_at && d.follow_up_at > today
+  // Con fecha a futuro se espera, salvo que hayan escrito después de ponerla.
+  if (touch?.from === "ellos" && daysAgo(touch.at, now) <= 14 && (!waiting || ts(touch.at) > ts(d.updated_at))) return "contestar"
+  if (waiting) return null
+  if (d.follow_up_at) return "hoy"
+  if (d.stage === "nuevo") return "contactar"
+  if (d.stage === "por_cotizar") return "cotizar"
+  if (d.stage === "diferida") return null
+  return daysAgo(touch?.at ?? d.stage_changed_at, now) >= 3 ? "seguimiento" : null
+}
+
+// Lo que falta para poder cotizar. Todo lo demás puede ir incompleto.
+export function missingToQuote(d: { company?: string | null; need?: string | null }, q: { proposal_type: string | null; price: number | null }): string[] {
+  return [!d.company?.trim() && "negocio", !d.need?.trim() && "necesidad", !q.proposal_type && "tipo", q.price == null && "precio"].filter((x): x is string => !!x)
+}

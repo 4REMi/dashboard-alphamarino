@@ -21,7 +21,10 @@ import { findByName } from "@/lib/telegram-bot/match"
 import { ExtensionError } from "@/lib/ad-lab/extension"
 import { transcribe, MAX_AUDIO_B64 } from "@/lib/inbox/transcribe"
 import manifest from "@/extension/manifest.json"
-import { requireChat, listChats, applySales, sendToQuotes, STAGES, KIND_NAME, type ChatConfig, type InboxMode, type ChatKind } from "@/lib/inbox/chats"
+import { requireChat, listChats, KIND_NAME, stageLabel, type ChatConfig, type InboxMode, type ChatKind } from "@/lib/inbox/chats"
+import { approveSale, ensureSale, saleDecision, saveSaleFacts } from "@/lib/inbox/prospect"
+import { DEAL_STAGES } from "@/lib/sales/core"
+import { undoEvent } from "@/lib/sales/deals"
 import { anthropicClient } from "@/lib/api-costs/log"
 
 // ── Tipos que viajan entre la extensión y el servidor ─────────────
@@ -29,8 +32,9 @@ import { anthropicClient } from "@/lib/api-costs/log"
 export type StepKind = "tarea" | "nota_proyecto" | "actualizar_tarea" | "completar_tarea" | "prospecto" | "propuesta"
 const KINDS: StepKind[] = ["tarea", "nota_proyecto", "actualizar_tarea", "completar_tarea", "prospecto", "propuesta"]
 
-// Ventas: 'prospecto' cambia la ficha (etapa, datos, siguiente paso y fecha);
-// 'propuesta' lo manda al hub de cotizaciones.
+// Ventas: 'prospecto' cambia la venta (los datos y el próximo paso se guardan
+// solos; etapa, precio y cierre esperan aprobación); 'propuesta' le abre una
+// cotización.
 export interface VentasData {
   etapa: string | null
   nombre: string | null
@@ -41,8 +45,15 @@ export interface VentasData {
   presupuesto: string | null
   siguientePaso: string | null
   fechaSeguimiento: string | null
+  telefono: string | null
+  correo: string | null
+  precio: string | null // número en pesos
+  motivo: string | null // por qué se perdió
 }
-const VENTAS_FIELDS = ["etapa", "nombre", "empresa", "giro", "negocio", "necesidad", "presupuesto", "siguientePaso", "fechaSeguimiento"] as const
+const VENTAS_FIELDS = ["etapa", "nombre", "empresa", "giro", "negocio", "necesidad", "presupuesto", "siguientePaso", "fechaSeguimiento", "telefono", "correo", "precio", "motivo"] as const
+const STAGES = DEAL_STAGES.map((s) => ({ key: s.key as string, label: s.label }))
+// Etapas de antes de Ventas, en pasos que quedaron por aprobar.
+const OLD_STAGE: Record<string, string> = { conversando: "respondio", propuesta: "por_cotizar", negociacion: "considerando", ganado: "ganada", perdido: "perdida" }
 
 export interface InboxMessage {
   id: string
@@ -90,7 +101,7 @@ export interface InboxResult {
   transcripts: { id: string; text: string }[]
   resumen: string
   respuestaSugerida: string | null
-  created: (InboxItem & { label: string })[]
+  created: (InboxItem & { label: string; undo?: string[] })[]
   pending: InboxItem[]
   errors: string[]
 }
@@ -173,6 +184,9 @@ export function parseItem(raw: unknown): InboxItem {
 function parseVentas(raw: unknown): VentasData {
   const v = (raw ?? {}) as Record<string, unknown>
   const out = Object.fromEntries(VENTAS_FIELDS.map((k) => [k, str(v[k], 500).trim() || null])) as unknown as VentasData
+  if (out.etapa) out.etapa = OLD_STAGE[out.etapa] ?? out.etapa
+  const price = Number((out.precio ?? "").replace(/[$,\s]|mxn/gi, ""))
+  out.precio = price > 0 ? String(price) : null
   if (out.etapa && !STAGES.some((s) => s.key === out.etapa)) out.etapa = null
   if (out.fechaSeguimiento && !DATE_RE.test(out.fechaSeguimiento)) out.fechaSeguimiento = null
   return out
@@ -239,6 +253,10 @@ interface RawStep {
   negocio?: string
   necesidad?: string
   presupuesto?: string
+  telefono?: string
+  correo?: string
+  precio?: string
+  motivo?: string
   siguiente_paso?: string
   fecha_seguimiento?: string
   proyecto?: string
@@ -271,15 +289,19 @@ const STEPS_TOOL: Anthropic.Tool = {
             titulo: { type: "string", description: "Solo tarea: verbo + objeto, máx. ~70 caracteres." },
             descripcion: { type: "string", description: "Tarea: contexto para quien la haga (qué pidió, para qué, datos concretos: links, nombres, cantidades) y pasos numerados si tiene varias partes. actualizar_tarea: SOLO lo nuevo que hay que agregarle. Nota: el cuerpo de la nota. Solo hechos del chat; no inventes." },
             cita: { type: "string", description: "Tarea / actualizar_tarea: lo que dijo el contacto, TEXTUAL (copiado del mensaje o de la transcripción), con quién y cuándo, ej. 'Calixto (10:31): quiero que el banner diga…'. Varias citas en líneas separadas. Sirve para que quien haga la tarea no tenga que preguntar qué se dijo exactamente." },
-            etapa: { type: "string", enum: STAGES.map((x) => x.key), description: "Solo prospecto: la etapa del embudo si cambió con estos mensajes." },
-            negocio: { type: "string", description: "Prospecto: qué negocio tiene (giro, nombre de la marca) si lo dijo." },
+            etapa: { type: "string", enum: STAGES.map((x) => x.key), description: "Solo prospecto: la etapa de la venta si cambió con estos mensajes." },
+            negocio: { type: "string", description: "Prospecto: nombre de su negocio o marca si lo dijo (el giro va en 'giro')." },
+            telefono: { type: "string", description: "Prospecto: su teléfono, solo si aparece escrito en el chat." },
+            correo: { type: "string", description: "Prospecto: su correo, solo si aparece escrito en el chat." },
+            precio: { type: "string", description: "Prospecto: precio YA ACORDADO entre las dos partes, solo el número en pesos. Vacío si solo se preguntó o se mencionó." },
+            motivo: { type: "string", description: "Prospecto con etapa 'perdida': por qué, en pocas palabras." },
             necesidad: { type: "string", description: "Prospecto / propuesta: qué necesita o qué problema quiere resolver, en sus términos concretos." },
             presupuesto: { type: "string", description: "Prospecto / propuesta: presupuesto o inversión que mencionó, tal cual. Vacío si no lo dijo." },
             siguiente_paso: { type: "string", description: "Prospecto: la siguiente acción concreta para avanzar la venta (quién hace qué), ej. 'Mandarle 2 ejemplos de tiendas' o 'Esperar su respuesta a la propuesta'." },
             fecha_seguimiento: { type: "string", description: "Prospecto: YYYY-MM-DD en que hay que volver a escribirle o revisar si contestó. Si la conversación sigue abierta, SIEMPRE pon una (lo que dijo, o 2-3 días hábiles)." },
-            nombre: { type: "string", description: "Propuesta: nombre de la persona." },
+            nombre: { type: "string", description: "Prospecto / propuesta: nombre de la persona." },
             empresa: { type: "string", description: "Propuesta: nombre del negocio o empresa." },
-            giro: { type: "string", description: "Propuesta: industria o giro." },
+            giro: { type: "string", description: "Prospecto / propuesta: industria o giro." },
             proyecto: { type: "string", description: "Solo si los mensajes hablan explícitamente de OTRO proyecto distinto al del chat: su nombre tal cual. Si no, vacío." },
             asignado: { type: "string", description: "Solo tarea: persona del equipo si se menciona explícitamente o si alguien del equipo se comprometió a hacerla en el chat. Vacío si no." },
             fecha: { type: "string", description: "Tarea: fecha límite YYYY-MM-DD si el chat la dice o se deduce sin dudas ('para el viernes'). Nota: el día en que pasó lo que registra (YYYY-MM-DD)." },
@@ -316,12 +338,12 @@ function kindRules(chat: ChatConfig, mode: InboxMode, leadLabel: string | null):
   return [
     "Es un PROSPECTO (cliente potencial), NO un cliente: todavía no hay proyecto. Tu trabajo es que la venta avance y que ningún seguimiento se olvide.",
     "FICHA ACTUAL DEL PROSPECTO:",
-    `- Etapa: ${STAGES.find((x) => x.key === chat.stage)?.label ?? "Nuevo"}${leadLabel ? ` (en el hub de cotizaciones: ${leadLabel})` : ""}`,
+    `- Etapa: ${stageLabel(chat, null)}${leadLabel ? ` (cotización: ${leadLabel})` : ""}`,
     `- Negocio: ${p.negocio || "(sin dato)"} · Necesidad: ${p.necesidad || "(sin dato)"} · Presupuesto: ${p.presupuesto || "(sin dato)"}${p.origen ? ` · Origen: ${p.origen}` : ""}`,
     `- Siguiente paso: ${chat.nextStep || "(ninguno)"}${chat.followUpAt ? ` · seguimiento ${chat.followUpAt}` : ""}`,
-    `Etapas: ${STAGES.map((x) => x.key).join(", ")}.`,
-    "Pasos permitidos: 'prospecto' = lo que cambió de la ficha (etapa, negocio, necesidad, presupuesto) más siguiente_paso y fecha_seguimiento; propón uno casi siempre que la conversación siga viva, para que quede quién hace qué y cuándo. 'propuesta' = el prospecto pidió precio, cotización o propuesta, o ya se acordó mandarle una, y no está ya en el hub de cotizaciones (si ya está, usa 'prospecto' y pon el siguiente paso). 'tarea' = solo algo interno concreto que alguien del equipo tiene que preparar (revisar su sitio, preparar una demo). No propongas notas de bitácora.",
-    "Si el prospecto dice que ya no le interesa o se fue con otro, etapa 'perdido'; si confirma que contrata, etapa 'ganado' (y un siguiente paso para arrancar).",
+    `Etapas: ${STAGES.map((x) => `${x.key} = ${x.label}`).join(", ")}.`,
+    "Pasos permitidos: 'prospecto' = lo que se supo o cambió (etapa, negocio, giro, necesidad, presupuesto, correo) más siguiente_paso y fecha_seguimiento; propón uno casi siempre que la conversación siga viva, para que quede quién hace qué y cuándo. 'propuesta' = el prospecto pidió precio, cotización o propuesta, o ya se acordó mandarle una, y todavía no tiene cotización (si ya tiene, usa 'prospecto' y pon el siguiente paso). 'tarea' = solo algo interno concreto que alguien del equipo tiene que preparar (revisar su sitio, preparar una demo). No propongas notas de bitácora.",
+    "Si el prospecto dice que ya no le interesa o se fue con otro, etapa 'perdida' con su motivo; si confirma que contrata, etapa 'ganada'. Solo pon datos que digan los mensajes: no los deduzcas.",
     "respuesta_sugerida: orientada a avanzar la venta con un siguiente paso claro (agendar llamada, pedir un dato, confirmar), cálida y breve. NUNCA inventes precios, descuentos ni plazos que no estén en la conversación.",
   ].join("\n")
 }
@@ -427,16 +449,9 @@ function coerceSteps(v: unknown): RawStep[] {
 
 // ── Ejecutar un paso con las actions reales del dashboard ─────────
 
-async function executeItem(item: InboxItem, profileId: string, chat: ChatConfig): Promise<{ label: string; taskId: string | null }> {
+async function executeItem(item: InboxItem, profileId: string, chat: ChatConfig, original: Partial<VentasData> | null = null): Promise<{ label: string; taskId: string | null }> {
   const admin = createAdminClient()
-  if (item.tipo === "prospecto") {
-    const v = item.ventas
-    return { label: await applySales(chat, { etapa: v?.etapa, negocio: v?.negocio ?? v?.empresa, necesidad: v?.necesidad, presupuesto: v?.presupuesto, siguientePaso: v?.siguientePaso, fechaSeguimiento: v?.fechaSeguimiento }), taskId: null }
-  }
-  if (item.tipo === "propuesta") {
-    const v = item.ventas
-    return { label: await sendToQuotes(chat, { nombre: v?.nombre, empresa: v?.empresa ?? v?.negocio, giro: v?.giro, necesidad: v?.necesidad, presupuesto: v?.presupuesto, notas: [item.descripcion, item.cita ? `Lo que se dijo:\n${item.cita}` : null].filter(Boolean).join("\n\n") }), taskId: null }
-  }
+  if (item.tipo === "prospecto" || item.tipo === "propuesta") return { label: await approveSale(chat, item, original, profileId, "extension"), taskId: null }
   if (item.tipo === "nota_proyecto") {
     if (!item.projectId || !item.descripcion) throw new Error("La nota necesita proyecto y texto")
     await addLogEntry(item.projectId, item.descripcion, profileId, undefined, { category: "Cliente", eventDate: item.fecha })
@@ -519,8 +534,13 @@ async function logRun(rawText: string, movements: Array<{ tipo: string; error?: 
 // ── Flujo principal ───────────────────────────────────────────────
 
 export async function processInbox(profileId: string, jid: string, messages: InboxMessage[], opts: InboxRunOptions): Promise<InboxResult> {
-  const chat = await requireChat(jid)
+  let chat = await requireChat(jid)
   if (chat.kind === "otro") throw new ExtensionError("Este chat está marcado como «Otro»: el piloto no lo procesa. Cámbialo en ⚙️.")
+  const ai = { actor: "ia" as const, via: opts.source === "watcher" ? "arturo" : "extension", profile_id: profileId }
+  if (chat.kind === "prospecto" && !chat.dealId) {
+    await ensureSale(chat, { ...ai, actor: "persona" })
+    chat = await requireChat(jid)
+  }
   const errors: string[] = []
   const { me, projects, people } = await getInboxOptions(profileId)
   const project = projects.find((p) => p.id === chat.projectId) ?? null
@@ -529,8 +549,8 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   const mode: InboxMode = opts.review ? (opts.review.output === "bitacora" ? "bitacora" : opts.review.output === "tareas" ? "tareas" : "auto") : chat.mode
   const autoCreate = opts.autoCreate ?? chat.autoCreate // autopiloto del chat
   const runId = crypto.randomUUID()
-  const lead = chat.quoteLeadId
-    ? (await createAdminClient().from("quote_leads").select("status").eq("id", chat.quoteLeadId).maybeSingle()).data
+  const lead = chat.dealId
+    ? (await createAdminClient().from("quote_leads").select("status").eq("deal_id", chat.dealId).neq("status", "perdida").order("created_at", { ascending: false }).limit(1).maybeSingle()).data
     : null
   const leadLabel = lead ? ({ nuevo: "propuesta por hacer", lista: "propuesta por hacer", generada: "propuesta lista sin enviar", enviada: "propuesta enviada", ganada: "ganado", perdida: "perdido" } as Record<string, string>)[lead.status as string] ?? (lead.status as string) : null
 
@@ -586,7 +606,7 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
       const sales = p.tipo === "prospecto" || p.tipo === "propuesta"
       const ventas: VentasData | null = sales ? parseVentas({
         etapa: p.etapa, nombre: p.nombre, empresa: p.empresa, giro: p.giro, negocio: p.negocio, necesidad: p.necesidad,
-        presupuesto: p.presupuesto, siguientePaso: p.siguiente_paso, fechaSeguimiento: p.fecha_seguimiento,
+        presupuesto: p.presupuesto, siguientePaso: p.siguiente_paso, fechaSeguimiento: p.fecha_seguimiento, telefono: p.telefono, correo: p.correo, precio: p.precio == null ? null : String(p.precio), motivo: p.motivo,
       }) : null
       const onTask = p.tipo === "actualizar_tarea" || p.tipo === "completar_tarea"
       const dudas = [
@@ -619,7 +639,17 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
   const pending: InboxItem[] = []
   const logged: Array<{ tipo: string; error?: string }> = []
   for (const item of items) {
-    if (!autoCreate || item.duda) {
+    // Ventas: los datos y el próximo paso entran solos; lo demás, por aprobar.
+    if (item.tipo === "prospecto" && item.ventas && !item.duda) {
+      try {
+        const { label, undo } = await saveSaleFacts(chat.dealId!, item.ventas, ai)
+        const decision = await saleDecision(chat.dealId!, item.ventas)
+        if (label) { created.push({ ...item, id: await saveItem(chat, profileId, item, "done", null, runId), label, undo }); logged.push({ tipo: item.tipo }) }
+        if (decision) { const ask = { ...item, ventas: decision }; pending.push({ ...ask, id: await saveItem(chat, profileId, ask, "pending", null, runId) }) }
+      } catch (e) { errors.push(`No pude guardar en Ventas: ${e instanceof Error ? e.message : String(e)}`) }
+      continue
+    }
+    if (item.tipo === "propuesta" || !autoCreate || item.duda) {
       pending.push({ ...item, id: await saveItem(chat, profileId, item, "pending", null, runId) })
       continue
     }
@@ -644,7 +674,7 @@ export async function processInbox(profileId: string, jid: string, messages: Inb
 export async function resolveItem(profileId: string, itemId: string, action: "approve" | "discard", raw: unknown) {
   if (!UUID_RE.test(itemId)) throw new ExtensionError("Paso inválido")
   const admin = createAdminClient()
-  const { data: row } = await admin.from("whatsapp_items").select("id, status, chat_id, whatsapp_chats(jid)").eq("id", itemId).maybeSingle()
+  const { data: row } = await admin.from("whatsapp_items").select("id, status, chat_id, payload, whatsapp_chats(jid)").eq("id", itemId).maybeSingle()
   if (!row) throw new ExtensionError("Ese paso ya no existe", 404)
   if (row.status !== "pending") throw new ExtensionError("Ese paso ya se resolvió")
   const now = new Date().toISOString()
@@ -656,7 +686,7 @@ export async function resolveItem(profileId: string, itemId: string, action: "ap
   const chat = await requireChat(jid ?? "")
   const item = parseItem(raw)
   try {
-    const { label, taskId } = await executeItem(item, profileId, chat)
+    const { label, taskId } = await executeItem(item, profileId, chat, parseVentas((row.payload as { ventas?: unknown } | null)?.ventas))
     const { id: _id, duda: _d, ...payload } = item
     void _id; void _d
     const notice = taskId && chat.kind === "cliente" && (item.tipo === "tarea" || item.tipo === "actualizar_tarea") ? "pending" : null
@@ -670,4 +700,15 @@ export async function resolveItem(profileId: string, itemId: string, action: "ap
     await logRun(`WhatsApp «${chat.name}» (aprobado a mano)`, [{ tipo: item.tipo, error: msg }])
     return { ok: false, label: msg }
   }
+}
+
+// Deshacer lo que la IA guardó sola en Ventas.
+export async function undoSaved(profileId: string, raw: unknown) {
+  const ids = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string" && UUID_RE.test(x)).slice(0, 20) : []
+  if (!ids.length) throw new ExtensionError("No hay nada que deshacer")
+  const failed: string[] = []
+  for (const id of ids) {
+    try { await undoEvent(createAdminClient(), id, { actor: "persona", via: "extension", profile_id: profileId }) } catch (e) { failed.push(e instanceof Error ? e.message : String(e)) }
+  }
+  return { ok: failed.length < ids.length, label: failed.length ? `Deshecho en parte: ${failed[0]}` : "Deshecho" }
 }

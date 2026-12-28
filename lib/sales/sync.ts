@@ -10,19 +10,25 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { QuoteLead } from "@/lib/quotes/core"
 import { notify } from "@/lib/notifications/notify"
-import { DEAL_STAGES, dealValue, ghlStage, ghlStatus, isClosed, samePerson, stageAfterQuote, whoWins, type DealStage, type GhlOpp } from "@/lib/sales/core"
+import { DEAL_STAGES, FACT_FIELDS, dealValue, ghlStage, ghlStatus, isClosed, samePerson, stageAfterQuote, whoWins, type DealStage, type FactField, type FactSource, type GhlOpp } from "@/lib/sales/core"
 import { createOpportunity, findOrCreateContact, ghlReady, GhlError, listOpportunities, updateOpportunity, type OppPatch } from "@/lib/sales/ghl"
 
 export interface Deal {
   id: string; name: string; company: string | null; phone: string | null; email: string | null
   stage: DealStage; stage_changed_at: string; value: number | null; closed_at: string | null
   ghl_contact_id: string | null; ghl_opportunity_id: string | null
+  created_at: string; updated_at: string
+  next_step: string | null; follow_up_at: string | null; lost_reason: string | null
+  origin: string | null; referred_by: string | null; giro: string | null; need: string | null; budget: string | null
+  socials: string | null; website: string | null; business_size: string | null; notes: string | null
+  field_sources: Partial<Record<FactField, FactSource>>
+  customer_id: string | null; project_id: string | null
 }
-export interface Who { actor: "persona" | "ia" | "sistema"; via: string }
+export interface Who { actor: "persona" | "ia" | "sistema"; via: string; profile_id?: string | null }
 const SYSTEM: Who = { actor: "sistema", via: "ghl" }
 const IN_GHL: Who = { actor: "persona", via: "ghl" }
 
-const check = <T,>({ data, error }: { data: T; error: { message: string } | null }): NonNullable<T> => {
+export const check = <T,>({ data, error }: { data: T; error: { message: string } | null }): NonNullable<T> => {
   if (error) throw new Error(error.message)
   return data as NonNullable<T>
 }
@@ -43,26 +49,40 @@ export async function createDeal(db: SupabaseClient, row: Partial<Deal> & { name
   return deal
 }
 
-type DealPatch = Partial<Pick<Deal, "stage" | "value" | "ghl_contact_id" | "ghl_opportunity_id">>
-export async function saveDeal(db: SupabaseClient, deal: Deal, patch: DealPatch, who: Who): Promise<Deal> {
-  const changed = (Object.keys(patch) as (keyof DealPatch)[]).filter((k) => patch[k] !== undefined && patch[k] !== deal[k])
+export const DEAL_EDITABLE = ["name", "company", "phone", "email", "stage", "value", "next_step", "follow_up_at", "lost_reason", "origin", "referred_by", "giro", "need", "budget", "socials", "website", "business_size", "notes", "customer_id", "project_id", "ghl_contact_id", "ghl_opportunity_id"] as const
+export type DealPatch = Partial<Pick<Deal, (typeof DEAL_EDITABLE)[number]>>
+export async function saveDeal(db: SupabaseClient, deal: Deal, input: DealPatch, who: Who, factSource?: FactSource): Promise<Deal> {
+  const patch: Record<string, unknown> = {}
+  const before = deal as unknown as Record<string, unknown>
+  for (const k of DEAL_EDITABLE) {
+    if (input[k] === undefined) continue
+    const v = typeof input[k] === "string" ? (input[k] as string).trim() || null : input[k]
+    if (v !== (before[k] ?? null)) patch[k] = v
+  }
+  const changed = Object.keys(patch)
   if (!changed.length) return deal
   const now = new Date().toISOString()
-  const row: Record<string, unknown> = { updated_at: now }
-  for (const k of changed) row[k] = patch[k]
-  if (changed.includes("stage")) Object.assign(row, { stage_changed_at: now, closed_at: isClosed(patch.stage!) ? now : null })
+  const row: Record<string, unknown> = { ...patch, updated_at: now }
+  if ("stage" in patch) Object.assign(row, { stage_changed_at: now, closed_at: isClosed(patch.stage as DealStage) ? now : null })
+  const facts = FACT_FIELDS.filter((k) => k in patch)
+  const source = factSource ?? (who.actor === "sistema" ? null : who.actor)
+  if (facts.length && source) {
+    const sources = { ...deal.field_sources }
+    for (const k of facts) if (patch[k] == null) delete sources[k]; else sources[k] = source
+    row.field_sources = sources
+  }
   const saved = check(await db.from("sales_deals").update(row).eq("id", deal.id).select("*").single()) as Deal
   check(await db.from("sales_events").insert(changed.map((k) => ({
-    deal_id: deal.id, ...who, field: k, old_value: deal[k] == null ? null : String(deal[k]), new_value: patch[k] == null ? null : String(patch[k]),
+    deal_id: deal.id, ...who, field: k, old_value: before[k] == null ? null : String(before[k]), new_value: patch[k] == null ? null : String(patch[k]),
   }))).select("id"))
   return saved
 }
 
-const quotesOf = async (db: SupabaseClient, dealId: string) =>
+export const quotesOf = async (db: SupabaseClient, dealId: string) =>
   check(await db.from("quote_leads").select("*").eq("deal_id", dealId)) as QuoteLead[]
-const openQuote = (q: { status: string }) => q.status !== "ganada" && q.status !== "perdida"
+export const openQuote = (q: { status: string }) => q.status !== "ganada" && q.status !== "perdida"
 
-async function alertAdmins(db: SupabaseClient, deal: Deal, text: string) {
+export async function alertAdmins(db: SupabaseClient, deal: Deal, text: string) {
   const { data } = await db.from("profiles").select("id").eq("role", "admin")
   for (const p of data ?? []) await notify(p.id as string, "sales_alert", { deal: title(deal), text })
 }
@@ -143,33 +163,36 @@ export function dealFromQuote(q: QuoteLead) {
 
 // ── GHL → ficha ───────────────────────────────────────────────────
 
-// Alguien movió la oportunidad en GHL: se refleja en las cotizaciones.
-async function mirrorToQuotes(db: SupabaseClient, deal: Deal): Promise<string | null> {
+// Alguien movió la venta (en GHL o en la pantalla Ventas): se refleja en sus
+// cotizaciones. Devuelve lo que falta que decida una persona.
+export async function mirrorToQuotes(db: SupabaseClient, deal: Deal, source = "ghl"): Promise<string | null> {
   const quotes = await quotesOf(db, deal.id)
   const open = quotes.filter(openQuote)
   const now = new Date().toISOString()
   const setStatus = async (ids: string[], row: Record<string, unknown>) => { if (ids.length) check(await db.from("quote_leads").update({ ...row, updated_at: now }).in("id", ids).select("id")) }
-  if (deal.stage === "por_cotizar" && !quotes.length) {
-    check(await db.from("quote_leads").insert({
-      source: "ghl", status: "nuevo", name: deal.name, company: deal.company, phone: deal.phone, email: deal.email,
-      ghl_contact_id: deal.ghl_contact_id, ghl_opportunity_id: deal.ghl_opportunity_id, deal_id: deal.id,
-    }).select("id"))
-  }
-  if (deal.stage === "enviada") {
-    if (open.some((q) => q.status === "enviada")) return null
-    if (open.length !== 1) return open.length ? "se marcó como propuesta enviada en GHL. Tiene varias cotizaciones: marca cuál se envió." : "se marcó como propuesta enviada en GHL, pero no tiene cotización en el dashboard."
+  if (deal.stage === "por_cotizar" && !quotes.length) check(await db.from("quote_leads").insert(quoteFromDeal(deal, source)).select("id"))
+  if (deal.stage === "enviada" && !open.some((q) => q.status === "enviada")) {
+    if (open.length !== 1) return open.length ? "Tiene varias cotizaciones: marca cuál se envió." : "No tiene cotización en el dashboard."
     await setStatus([open[0].id], { status: "enviada", sent_at: now })
   }
   if (deal.stage === "perdida") {
     await setStatus(open.map((q) => q.id), { status: "perdida", closed_at: now })
-    return "se marcó como perdida en GHL. Falta anotar el motivo."
+    return deal.lost_reason ? null : "Falta anotar el motivo."
   }
   if (deal.stage === "ganada") {
-    if (open.length === 1 && !quotes.some((q) => q.status === "ganada")) await setStatus([open[0].id], { status: "ganada", closed_at: now })
-    return `se marcó como ganada en GHL. Confirma qué cotización y en cuánto${deal.value != null ? ` (hoy dice ${money(Number(deal.value))})` : ""}.`
+    if (quotes.some((q) => q.status === "ganada")) return null
+    if (open.length === 1) await setStatus([open[0].id], { status: "ganada", closed_at: now })
+    return `Confirma qué cotización y en cuánto${deal.value != null ? ` (hoy dice ${money(Number(deal.value))})` : ""}.`
   }
   return null
 }
+
+// Una cotización nueva ya con lo que se sabe de la venta.
+export const quoteFromDeal = (d: Deal, source = "manual") => ({
+  source, status: "nuevo", name: d.name, company: d.company, phone: d.phone, email: d.email,
+  giro: d.giro, problem: d.need, investment: d.budget, socials: d.socials, website: d.website, business_size: d.business_size,
+  ghl_contact_id: d.ghl_contact_id, ghl_opportunity_id: d.ghl_opportunity_id, deal_id: d.id,
+})
 
 async function reconcile(db: SupabaseClient, deal: Deal, o: GhlOpp): Promise<"igual" | "ghl" | "dashboard"> {
   const winner = whoWins(deal, o)
@@ -178,7 +201,7 @@ async function reconcile(db: SupabaseClient, deal: Deal, o: GhlOpp): Promise<"ig
   if (winner === "ghl") {
     d = await saveDeal(db, d, { stage: ghlStage(o)! }, IN_GHL)
     const alert = await mirrorToQuotes(db, d)
-    if (alert) await alertAdmins(db, d, alert)
+    if (alert) await alertAdmins(db, d, `en GHL quedó en ${stageLabel(d.stage)}. ${alert}`)
   }
   if (d.value == null && theirs > 0) d = await saveDeal(db, d, { value: theirs }, IN_GHL)
   // El precio manda desde el dashboard: si en GHL dice otra cosa, se corrige y se avisa.

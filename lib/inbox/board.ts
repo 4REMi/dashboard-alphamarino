@@ -6,7 +6,9 @@
 // rutas app/api/extension/inbox/* después de withExtensionAuth.
 
 import { createAdminClient } from "@/lib/supabase/admin"
-import { CHAT_KINDS, LEAD_LABEL, effectiveStage, type ChatKind, type SalesStage } from "@/lib/inbox/chats"
+import { CHAT_KINDS, isOpenProspect, LEAD_LABEL, withSales, type ChatKind } from "@/lib/inbox/chats"
+import { matches, saleByName, tokens } from "@/lib/inbox/names"
+import { openSales, stageName } from "@/lib/inbox/prospect"
 import { anthropicClient } from "@/lib/api-costs/log"
 
 // ── Sugerir el tipo de un chat nuevo ──────────────────────────────
@@ -15,36 +17,18 @@ export interface KindSuggestion {
   kind: ChatKind | null
   reason: string
   projectId?: string | null
-  quoteLeadId?: string | null
+  dealId?: string | null
   negocio?: string | null
   necesidad?: string | null
 }
 
-const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim()
-// Palabras que no identifican a nadie (los grupos suelen llamarse «Marca x Alpha Marino»).
-const STOP = new Set(["alpha", "marino", "am", "x", "y", "de", "la", "el", "los", "las", "grupo", "equipo", "team", "the", "and", "con", "del", "agencia", "soporte"])
-const tokens = (s: string) => norm(s).split(" ").filter((t) => t.length >= 3 && !STOP.has(t))
-
-// ¿El nombre del chat corresponde a este nombre? Solo coincidencias claras.
-function matches(chatName: string, candidate: string | null | undefined): boolean {
-  if (!candidate) return false
-  const c = tokens(candidate)
-  if (!c.length) return false
-  const chat = new Set(tokens(chatName))
-  // Todas las palabras significativas del candidato están en el nombre del chat
-  // (o todas las del chat en el candidato, para chats con solo el nombre de pila).
-  if (c.every((t) => chat.has(t))) return true
-  const chatList = [...chat]
-  return chatList.length >= 2 && chatList.every((t) => c.includes(t))
-}
-
 export async function suggestKind(input: { name: string; isGroup: boolean; messages: { mine: boolean; sender: string; text: string }[] }): Promise<KindSuggestion> {
   const admin = createAdminClient()
-  const [{ data: people }, { data: projects }, { data: customers }, { data: leads }] = await Promise.all([
+  const [{ data: people }, { data: projects }, { data: customers }, sales] = await Promise.all([
     admin.from("profiles").select("id, full_name"),
     admin.from("projects").select("id, name, customer_id, status").order("created_at", { ascending: false }).limit(500),
     admin.from("customers").select("id, name, company, status").limit(1000),
-    admin.from("quote_leads").select("id, name, company, status, problem").not("status", "in", "(ganada,perdida)").order("created_at", { ascending: false }).limit(400),
+    openSales(),
   ])
   const name = input.name
 
@@ -64,9 +48,9 @@ export async function suggestKind(input: { name: string; isGroup: boolean; messa
     return { kind: "cliente", reason: `Coincide con el cliente «${customer.name}»${proj ? ` (proyecto ${proj.name})` : ""}.`, projectId: (proj?.id as string | undefined) ?? null }
   }
 
-  // 3) Un lead abierto del hub de cotizaciones (los de campañas entran desde GHL).
-  const lead = (leads ?? []).find((l) => matches(name, l.name as string) || matches(name, l.company as string | null))
-  if (lead) return { kind: "prospecto", reason: `Está en el hub de cotizaciones (${LEAD_LABEL[lead.status as string] ?? lead.status}).`, quoteLeadId: lead.id as string, necesidad: (lead.problem as string | null) ?? null }
+  // 3) Una venta abierta (las de campañas entran desde GHL).
+  const sale = saleByName(name, sales)
+  if (sale) return { kind: "prospecto", reason: `Ya está en Ventas: «${sale.company || sale.name}» (${stageName(sale.stage)}).`, dealId: sale.id }
 
   // 4) Sin coincidencias: que lo lea la IA (rápido y barato).
   const lines = input.messages.slice(-15).map((m) => `${m.mine ? "Yo (agencia)" : m.sender || "Contacto"}: ${m.text.slice(0, 400)}`).filter((l) => l.length > 8)
@@ -124,12 +108,13 @@ function ago(iso: string): string {
 
 export async function getBoard(): Promise<{ sections: BoardSection[]; chats: { name: string; kind: ChatKind }[] }> {
   const admin = createAdminClient()
-  const [{ data: chats }, { data: pending }, { data: noticeRows }] = await Promise.all([
-    admin.from("whatsapp_chats").select("id, jid, name, kind, stage, next_step, follow_up_at, quote_lead_id, last_in_at, last_out_at"),
+  const [{ data: chatRows }, { data: pending }, { data: noticeRows }] = await Promise.all([
+    admin.from("whatsapp_chats").select("id, jid, name, kind, stage, next_step, follow_up_at, quote_lead_id, deal_id, last_in_at, last_out_at"),
     admin.from("whatsapp_items").select("chat_id").eq("status", "pending"),
     admin.from("whatsapp_items").select("chat_id, task_id").eq("client_notice", "pending").not("task_id", "is", null),
   ])
-  const all = (chats ?? []).filter((c) => c.kind !== "otro")
+  const chats = await withSales(chatRows)
+  const all = chats.filter((c) => c.kind !== "otro")
   const leadIds = all.map((c) => c.quote_lead_id as string | null).filter(Boolean) as string[]
   const noticeTaskIds = [...new Set((noticeRows ?? []).map((n) => n.task_id as string))]
   const [{ data: leads }, { data: doneTasks }] = await Promise.all([
@@ -140,7 +125,7 @@ export async function getBoard(): Promise<{ sections: BoardSection[]; chats: { n
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" })
   const item = (c: Record<string, unknown>, line: string, hot = false): BoardItem => ({ name: c.name as string, jid: c.jid as string, kind: (c.kind as ChatKind) ?? "cliente", line, hot })
 
-  const prospects = all.filter((c) => c.kind === "prospecto" && !["ganado", "perdido"].includes(effectiveStage({ stage: c.stage as SalesStage | null }, leadOf(c))))
+  const prospects = all.filter((c) => c.kind === "prospecto" && isOpenProspect(c, leadOf(c)))
   const due = prospects.filter((c) => c.follow_up_at && (c.follow_up_at as string) <= today)
     .sort((a, b) => String(a.follow_up_at).localeCompare(String(b.follow_up_at)))
     .map((c) => {
@@ -150,8 +135,8 @@ export async function getBoard(): Promise<{ sections: BoardSection[]; chats: { n
   const waiting = all.filter((c) => c.last_in_at && (!c.last_out_at || Date.parse(c.last_in_at as string) > Date.parse(c.last_out_at as string)))
     .sort((a, b) => String(a.last_in_at).localeCompare(String(b.last_in_at)))
     .map((c) => item(c, `Te escribió ${ago(c.last_in_at as string)}`, Date.now() - Date.parse(c.last_in_at as string) > 24 * 3600_000))
-  const proposals = prospects.filter((c) => ["nuevo", "lista", "generando", "generada", "error"].includes(leadOf(c) ?? ""))
-    .map((c) => item(c, LEAD_LABEL[leadOf(c) as string] ?? "Propuesta pendiente", leadOf(c) === "generada"))
+  const proposals = prospects.filter((c) => (c.sale ? c.sale.stage === "por_cotizar" : ["nuevo", "lista", "generando", "generada", "error"].includes(leadOf(c) ?? "")))
+    .map((c) => item(c, LEAD_LABEL[leadOf(c) as string] ?? "Propuesta por hacer", leadOf(c) === "generada"))
   const cold = prospects.filter((c) => {
     if (c.follow_up_at && (c.follow_up_at as string) > today) return false
     if (due.some((d) => d.jid === c.jid)) return false
@@ -184,6 +169,6 @@ export async function getBoard(): Promise<{ sections: BoardSection[]; chats: { n
       { key: "frios", title: "🧊 Prospectos que se enfrían", items: cold },
       { key: "revisar", title: "⏳ Por aprobar o avisar", items: review },
     ],
-    chats: (chats ?? []).map((c) => ({ name: c.name as string, kind: (c.kind as ChatKind) ?? "cliente" })),
+    chats: chats.map((c) => ({ name: c.name as string, kind: (c.kind as ChatKind) ?? "cliente" })),
   }
 }
