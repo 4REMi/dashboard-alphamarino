@@ -40,6 +40,7 @@ export const wa = {
 }
 
 let sock: Socket | null = null
+const DIRECT_MAX_AGE_MS = 12 * 3_600_000
 let stopping = false // al apagar (SIGTERM) no se reconecta
 
 const MEDIA_KIND: Record<string, string> = {
@@ -205,7 +206,7 @@ async function drainOutbox(): Promise<void> {
   try {
     const pending = await must(
       db.from("agent_wa_outbox")
-        .select("id, body, agent_id, chat:whatsapp_chats(id, jid), person:profiles!to_profile_id(phone, role, arturo_whatsapp)")
+        .select("id, body, agent_id, created_at, chat:whatsapp_chats(id, jid), person:profiles!to_profile_id(phone, role, arturo_whatsapp)")
         .eq("status", "pendiente")
         .order("created_at")
         .limit(10),
@@ -219,6 +220,11 @@ async function drainOutbox(): Promise<void> {
         // también, no solo al encolar).
         if (person && (person.role !== "admin" || !person.arturo_whatsapp)) {
           throw new Error("la persona no tiene activado «Arturo por WhatsApp» en su ficha")
+        }
+        // Un resumen viejo ya no sirve: si el servicio estuvo caído, no se
+        // manda la fila acumulada de golpe.
+        if (person && Date.now() - Date.parse(item.created_at as string) > DIRECT_MAX_AGE_MS) {
+          throw new Error("caducó: pasaron más de 12 horas sin poder enviarse")
         }
         const jid = chat ? chat.jid : await directJid(person!.phone)
         const sent = await sock.sendMessage(jid, { text: item.body })

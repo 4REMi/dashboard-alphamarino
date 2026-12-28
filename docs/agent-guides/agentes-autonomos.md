@@ -182,6 +182,8 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   hoy en Ventas.
   Si no hay nada nuevo, igual manda una línea. Costo: ~1 peso por grupo
   revisado, a nombre del primer destinatario; el texto no usa IA extra.
+- **Un mensaje directo caduca a las 12 horas:** si el servicio estuvo caído, los
+  resúmenes atrasados quedan en error y no se mandan juntos.
 - **Solo existe lo que llegó después de que el número entró al grupo.**
   WhatsApp no le da al número el historial anterior.
 - **Secretos:** `agent_secrets` guarda la API key del agente en texto plano y
