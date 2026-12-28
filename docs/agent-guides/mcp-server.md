@@ -188,6 +188,9 @@ más estricto desde el inicio, no una copia de cómo funciona Telegram.
 - **Ventas** (`lib/mcp/sales-tools.ts`, solo admin): `ventas` (fichas por etapa) y
   `cargar_ventas` (carga inicial con vista previa; `terminar` enciende el espejo
   con GHL). Ver [ventas.md](./ventas.md).
+- **Arturo bajo comando** (`lib/mcp/arturo-tools.ts`, solo admin): `arturo_hacer`
+  (enseña la orden), `arturo_confirmar` (la ejecuta), `arturo_leer`,
+  `arturo_consultar`. Ver [agentes-autonomos.md](./agentes-autonomos.md).
 - **Ventas del agente** (`lib/mcp/agent-sales-tools.ts`, solo agente con rol
   `ventas` en grupos internos): `ventas_hoy`, `buscar_venta`, `guardar_venta`.
 - **Clientes** (`lib/mcp/customer-tools.ts`): `buscar_clientes` (con o sin

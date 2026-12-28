@@ -5,10 +5,13 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   getContentType,
   isJidGroup,
+  isLidUser,
+  isPnUser,
   normalizeMessageContent,
   useMultiFileAuthState,
   type WAMessage,
 } from "baileys"
+import { phoneToJid, runAction, type Payload } from "./commands.js"
 import { config } from "./config.js"
 import { db, must, one, type ChatRow } from "./db.js"
 import { log } from "./log.js"
@@ -26,8 +29,11 @@ import { log } from "./log.js"
 // (media_path); el dashboard las transcribe o describe cuando alguien lee o
 // revisa el grupo (Watcher).
 //
-// Entrada solo de grupos: los chats individuales se ignoran a propósito (lo
-// directo es solo de salida, ver drainOutbox).
+// Órdenes de un admin (agent_wa_commands, tool arturo_hacer): mensajes a
+// personas, grupos, archivos… Las ejecuta commands.ts, cada una UNA sola vez.
+// Chats individuales: se guardan aparte (agent_wa_direct) para que el admin lea
+// lo que contestan. NUNCA despiertan a un agente: nadie le da órdenes a Arturo
+// escribiéndole.
 
 type Socket = ReturnType<typeof makeWASocket>
 
@@ -114,7 +120,9 @@ async function enqueueForChat(chatId: string): Promise<void> {
 async function onMessages(messages: WAMessage[], type: string): Promise<void> {
   for (const msg of messages) {
     const jid = msg.key.remoteJid
-    if (!jid || !isJidGroup(jid) || !msg.key.id) continue
+    if (!jid || !msg.key.id) continue
+    if (isPnUser(jid) || isLidUser(jid)) { await onDirect(msg); continue }
+    if (!isJidGroup(jid)) continue // estados, canales…
     const content = extract(msg)
     if (!content) continue
     try {
@@ -138,7 +146,7 @@ async function onMessages(messages: WAMessage[], type: string): Promise<void> {
       // Con ignoreDuplicates solo regresa la fila si es nueva: así un archivo
       // se descarga una sola vez aunque el mensaje llegue repetido.
       const newId = inserted?.[0]?.id as string | undefined
-      if (newId && (content.mediaKind === "nota_de_voz" || content.mediaKind === "imagen")) await saveMedia(msg, chat.id, newId)
+      if (newId && (content.mediaKind === "nota_de_voz" || content.mediaKind === "imagen")) await saveMedia(msg, "agent_wa_messages", chat.id, newId)
       // Solo los mensajes nuevos de otros despiertan a los agentes (no el
       // historial que llega al reconectar, ni lo que envía el propio bot).
       if (type === "notify" && !fromMe) await enqueueForChat(chat.id)
@@ -148,21 +156,65 @@ async function onMessages(messages: WAMessage[], type: string): Promise<void> {
   }
 }
 
+// ── Chats individuales ────────────────────────────────────────────
+const phoneOf = (jid: string) => jid.split("@")[0].split(":")[0]
+
+// WhatsApp puede identificar a la persona por un id sin teléfono (@lid). Se
+// prefiere siempre el teléfono, para no partir una conversación en dos.
+async function phoneJid(msg: WAMessage): Promise<string> {
+  const jid = msg.key.remoteJid!
+  if (isPnUser(jid)) return `${phoneOf(jid)}@s.whatsapp.net`
+  const pn = msg.key.remoteJidAlt && isPnUser(msg.key.remoteJidAlt)
+    ? msg.key.remoteJidAlt
+    : await sock?.signalRepository.lidMapping.getPNForLID(jid).catch(() => null)
+  return pn ? `${phoneOf(pn)}@s.whatsapp.net` : jid
+}
+
+async function onDirect(msg: WAMessage): Promise<void> {
+  const content = extract(msg)
+  if (!content) return
+  try {
+    const jid = await phoneJid(msg)
+    const fromMe = !!msg.key.fromMe
+    const inserted = await must(
+      db.from("agent_wa_direct").upsert(
+        {
+          jid,
+          phone: isPnUser(jid) ? phoneOf(jid) : null,
+          sender_name: fromMe ? null : (msg.pushName ?? null),
+          wa_msg_id: msg.key.id,
+          direction: fromMe ? "out" : "in",
+          body: content.body,
+          media_kind: content.mediaKind,
+          sent_at: new Date(Number(msg.messageTimestamp ?? Date.now() / 1000) * 1000).toISOString(),
+        },
+        { onConflict: "jid,wa_msg_id", ignoreDuplicates: true },
+      ).select("id"),
+    )
+    const newId = inserted?.[0]?.id as string | undefined
+    if (newId && !fromMe && content.mediaKind) await saveMedia(msg, "agent_wa_direct", "directo", newId)
+  } catch (err) {
+    log.error({ err }, "no se pudo guardar un mensaje individual")
+  }
+}
+
 // ── Notas de voz e imágenes ───────────────────────────────────────
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024 // ~8 MB: más de una hora de nota de voz
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // el límite por imagen de la API que las describe
+const MAX_FILE_BYTES = 16 * 1024 * 1024 // documentos y videos (solo chats individuales)
 const BUCKET = "agent-wa-media"
 const AUDIO_EXT: Record<string, string> = { "audio/mp4": "m4a", "audio/mpeg": "mp3" }
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/webp": "webp", "image/gif": "gif" }
 
-async function saveMedia(msg: WAMessage, chatId: string, rowId: string): Promise<void> {
+async function saveMedia(msg: WAMessage, table: "agent_wa_messages" | "agent_wa_direct", chatId: string, rowId: string): Promise<void> {
   try {
     const content = normalizeMessageContent(msg.message)
     const audio = content?.audioMessage
     const image = content?.imageMessage
-    const media = audio ?? image
+    const file = table === "agent_wa_direct" ? (content?.documentMessage ?? content?.videoMessage) : null
+    const media = audio ?? image ?? file
     if (!media || !sock) return
-    if (Number(media.fileLength ?? 0) > (audio ? MAX_AUDIO_BYTES : MAX_IMAGE_BYTES)) {
+    if (Number(media.fileLength ?? 0) > (audio ? MAX_AUDIO_BYTES : image ? MAX_IMAGE_BYTES : MAX_FILE_BYTES)) {
       log.warn({ chatId, rowId }, "archivo demasiado grande, no se descarga")
       return
     }
@@ -171,16 +223,17 @@ async function saveMedia(msg: WAMessage, chatId: string, rowId: string): Promise
       logger: log.child({ mod: "media" }) as never,
       reuploadRequest: (m) => s.updateMediaMessage(m),
     })
-    if (!audio && buf.length > MAX_IMAGE_BYTES) {
+    if (image && buf.length > MAX_IMAGE_BYTES) {
       log.warn({ chatId, rowId }, "imagen demasiado grande, no se guarda")
       return
     }
-    const mime = (media.mimetype ?? (audio ? "audio/ogg" : "image/jpeg")).split(";")[0]
-    const ext = audio ? (AUDIO_EXT[mime] ?? "ogg") : (IMAGE_EXT[mime] ?? "jpg")
+    const mime = (media.mimetype ?? (audio ? "audio/ogg" : image ? "image/jpeg" : "application/octet-stream")).split(";")[0]
+    const fileExt = /\.([a-z0-9]{1,5})$/i.exec(content?.documentMessage?.fileName ?? "")?.[1]?.toLowerCase()
+    const ext = audio ? (AUDIO_EXT[mime] ?? "ogg") : image ? (IMAGE_EXT[mime] ?? "jpg") : (fileExt ?? (content?.videoMessage ? "mp4" : "bin"))
     const path = `${chatId}/${rowId}.${ext}`
     const { error } = await db.storage.from(BUCKET).upload(path, buf, { contentType: mime, upsert: true })
     if (error) throw error
-    await must(db.from("agent_wa_messages").update({ media_path: path, media_mime: mime }).eq("id", rowId))
+    await must(db.from(table).update({ media_path: path, media_mime: mime }).eq("id", rowId))
   } catch (err) {
     log.error({ err, chatId, rowId }, "no se pudo descargar un archivo (nota de voz o imagen)")
   }
@@ -188,17 +241,6 @@ async function saveMedia(msg: WAMessage, chatId: string, rowId: string): Promise
 
 // ── Bandeja de salida ─────────────────────────────────────────────
 let draining = false
-
-// Teléfono de profiles.phone → jid de WhatsApp. 10 dígitos = México (+52).
-// onWhatsApp confirma que el número existe y da el jid exacto.
-async function directJid(phone: string | null): Promise<string> {
-  let digits = (phone ?? "").replace(/\D/g, "")
-  if (digits.length === 10) digits = `52${digits}`
-  if (digits.length < 11) throw new Error("la persona no tiene un teléfono válido en su ficha")
-  const [hit] = (await sock?.onWhatsApp(digits)) ?? []
-  if (!hit?.exists) throw new Error(`el número +${digits} no tiene WhatsApp`)
-  return hit.jid
-}
 
 async function drainOutbox(): Promise<void> {
   if (draining || !sock || wa.status !== "conectado") return
@@ -226,7 +268,7 @@ async function drainOutbox(): Promise<void> {
         if (person && Date.now() - Date.parse(item.created_at as string) > DIRECT_MAX_AGE_MS) {
           throw new Error("caducó: pasaron más de 12 horas sin poder enviarse")
         }
-        const jid = chat ? chat.jid : await directJid(person!.phone)
+        const jid = chat ? chat.jid : await phoneToJid(sock, person!.phone)
         const sent = await sock.sendMessage(jid, { text: item.body })
         const waId = sent?.key.id ?? null
         await must(db.from("agent_wa_outbox").update({ status: "enviado", sent_at: new Date().toISOString(), wa_msg_id: waId }).eq("id", item.id))
@@ -247,6 +289,68 @@ async function drainOutbox(): Promise<void> {
     log.error({ err }, "error leyendo la bandeja de salida")
   } finally {
     draining = false
+  }
+}
+
+// ── Órdenes de un admin ───────────────────────────────────────────
+const COMMAND_MAX_AGE_MS = 10 * 60_000 // lo que no salió a tiempo caduca: no sale por sorpresa horas después
+let commanding = false
+
+async function finishCommand(id: string, patch: Record<string, unknown>): Promise<void> {
+  await must(db.from("agent_wa_commands").update({ ...patch, finished_at: new Date().toISOString() }).eq("id", id))
+}
+
+// Órdenes a medias cuando el servicio se apagó: no se repiten (pudieron haber
+// salido); se avisa para que la persona lo revise.
+async function closeInterrupted(): Promise<void> {
+  await must(db.from("agent_wa_commands")
+    .update({ status: "error", error: "el servicio se reinició a la mitad: revisa si alcanzó a hacerse antes de repetirlo", finished_at: new Date().toISOString() })
+    .eq("status", "corriendo"))
+}
+
+async function drainCommands(): Promise<void> {
+  if (commanding || stopping || !sock || wa.status !== "conectado") return
+  commanding = true
+  try {
+    const rows = await must(db.from("agent_wa_commands").select("id, action, payload, confirmed_at").eq("status", "pendiente").order("confirmed_at").limit(5))
+    for (const row of rows ?? []) {
+      if (stopping) return
+      // Se reclama antes de ejecutar: cada orden corre a lo más una vez.
+      const mine = await must(db.from("agent_wa_commands").update({ status: "corriendo" }).eq("id", row.id).eq("status", "pendiente").select("id"))
+      if (!mine?.length) continue
+      if (Date.now() - Date.parse(row.confirmed_at as string) > COMMAND_MAX_AGE_MS) {
+        await finishCommand(row.id, { status: "error", error: "caducó: pasaron más de 10 minutos sin poder hacerse" })
+        continue
+      }
+      let out
+      try {
+        out = await runAction(sock, row.action as string, row.payload as Payload)
+      } catch (err) {
+        log.error({ err, commandId: row.id, action: row.action }, "no se pudo cumplir una orden")
+        await finishCommand(row.id, { status: "error", error: (err instanceof Error ? err.message : String(err)).slice(0, 500) })
+        continue
+      }
+      // Ya se hizo: un problema al guardar no la convierte en error.
+      let chatId: string | null = null
+      try {
+        if (out.groupJid) {
+          const chat = await chatFor(out.groupJid)
+          chatId = chat.id
+          if (out.groupName && chat.name !== out.groupName) {
+            await must(db.from("whatsapp_chats").update({ name: out.groupName }).eq("id", chat.id))
+            chatCache.delete(out.groupJid)
+          }
+        }
+        if (out.sent?.length) await onMessages(out.sent, "append")
+      } catch (err) {
+        log.error({ err, commandId: row.id }, "la orden se cumplió pero no se guardó todo")
+      }
+      await finishCommand(row.id, { status: "hecho", result: out.result, ...(chatId ? { chat_id: chatId } : {}) })
+    }
+  } catch (err) {
+    log.error({ err }, "error leyendo las órdenes")
+  } finally {
+    commanding = false
   }
 }
 
@@ -304,6 +408,8 @@ export function stopGateway(): void {
 }
 
 export async function startGateway(): Promise<void> {
+  await closeInterrupted().catch((err) => log.error({ err }, "no se pudieron cerrar las órdenes interrumpidas"))
   await connect()
   setInterval(() => { drainOutbox().catch(() => {}) }, 3_000)
+  setInterval(() => { drainCommands().catch(() => {}) }, 2_000)
 }

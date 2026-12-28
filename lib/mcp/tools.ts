@@ -34,6 +34,7 @@ import { registerBridgeTools } from "@/lib/mcp/bridge-tools"
 import { registerWhatsappTools } from "@/lib/mcp/whatsapp-tools"
 import { registerAgentTools } from "@/lib/mcp/agent-tools"
 import { registerAgentSalesTools } from "@/lib/mcp/agent-sales-tools"
+import { registerArturoTools } from "@/lib/mcp/arturo-tools"
 import { registerWatcherTools } from "@/lib/mcp/watcher-tools"
 import { registerTeamTools } from "@/lib/mcp/team-tools"
 import { isProfileSuspended } from "@/lib/suspension"
@@ -161,6 +162,8 @@ export function registerMcpTools(server: McpServer) {
   registerAgentTools(server)
   registerAgentSalesTools(server)
   registerWatcherTools(server)
+  // Órdenes de un admin para el WhatsApp de Arturo — lib/mcp/arturo-tools.ts
+  registerArturoTools(server)
   // Suspender / reactivar personas (solo admin) — lib/mcp/team-tools.ts
   registerTeamTools(server)
 

@@ -142,7 +142,7 @@ export const needsText = (m: GroupMessage) => READABLE.has(m.mediaKind ?? "") &&
 // Transcribe las notas de voz y describe las imágenes que aún no tienen texto
 // (máximo MAX_TRANSCRIBE por llamada, las más recientes primero) y guarda el
 // resultado.
-export async function ensureTranscripts(messages: GroupMessage[]): Promise<{ done: number; left: number; errors: string[] }> {
+export async function ensureTranscripts(messages: GroupMessage[], table: "agent_wa_messages" | "agent_wa_direct" = "agent_wa_messages"): Promise<{ done: number; left: number; errors: string[] }> {
   const pending = messages.filter(needsText)
   const batch = pending.slice(-MAX_TRANSCRIBE)
   const errors: string[] = []
@@ -157,7 +157,7 @@ export async function ensureTranscripts(messages: GroupMessage[]): Promise<{ don
         ? await describeImage({ base64, mime: m.mediaMime ?? "image/jpeg" })
         : await transcribe({ base64, mime: m.mediaMime ?? "audio/ogg" }, "watcher.transcribir")
       m.transcript = text.slice(0, 8000)
-      await db().from("agent_wa_messages").update({ transcript: m.transcript }).eq("id", m.id)
+      await db().from(table).update({ transcript: m.transcript }).eq("id", m.id)
       done++
     } catch (e) {
       errors.push(`${isImage ? "Imagen" : "Nota de voz"} de ${m.sender} (${fmtAt(m.sentAt)}): ${e instanceof Error ? e.message : String(e)}`)

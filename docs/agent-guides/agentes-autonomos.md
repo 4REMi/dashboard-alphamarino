@@ -101,6 +101,22 @@ Watcher (por el MCP, con la key de un admin/subadmin):
   Arturo como "Arturo (agente, a pedido de …)" y los envíos pendientes o
   fallidos.
 
+Arturo bajo comando (solo admin, por el MCP): usar su WhatsApp como si se tuviera
+el celular en la mano.
+
+- **Pedirle algo:** `arturo_hacer(accion, …)` enseña lo que haría y da un id, sin
+  hacer nada → la persona dice que sí → `arturo_confirmar(id)` lo ejecuta y dice
+  cómo quedó. Puede: escribirle a una persona o grupo, mandar archivos por enlace,
+  encuestas, ubicación y contactos; responder, reaccionar, editar, borrar y fijar;
+  crear grupos, agregar o quitar personas, hacer admins, nombre, foto, descripción,
+  ajustes y enlace; entrar y salir de grupos; bloquear, guardar contactos y cambiar
+  su perfil.
+- **Leer lo que contestan:** `arturo_leer` (sin chat: sus chats individuales; con
+  chat: los mensajes con su id).
+- **Consultar sin cambiar nada:** `arturo_consultar` (grupos, personas de un
+  grupo, enlace, si un número tiene WhatsApp).
+- **No puede:** llamadas, estados ni canales.
+
 Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
 
 - **Despliegue normal (automático):** Railway despliega solo desde GitHub
@@ -134,8 +150,18 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   nota interna en `agent_runs.summary`; no le llega a nadie.
 - **Límite de mensajes por hora por grupo** (`limits.max_msgs_per_hour`, 10 por
   defecto). Se aplica en la tool, del lado del servidor.
-- **Solo grupos.** El gateway ignora chats individuales a propósito: el número
-  de agentes no habla con nadie fuera de los grupos de proyecto.
+- **Los agentes solo hablan en sus grupos.** Fuera de ellos, el número solo
+  escribe cuando un admin lo ordena (`arturo_hacer`) o en el resumen de la mañana.
+- **Nadie le da órdenes a Arturo escribiéndole.** Los chats individuales se guardan
+  para leerlos (`agent_wa_direct`), pero nunca despiertan a un agente.
+- **Órdenes en dos pasos:** se ejecuta exactamente lo que se enseñó. Sin confirmar,
+  caduca a los 30 minutos; confirmada, a los 10 si WhatsApp no conecta. Cada orden
+  corre una sola vez: si el servicio se reinicia a la mitad queda en error y no se
+  repite. Solo quien la pidió puede confirmarla.
+- **Si un nombre coincide con varias personas o grupos no elige:** pide el teléfono.
+- **Archivos por enlace:** solo https público, hasta 30 MB.
+- **Riesgo de bloqueo:** escribirle a muchos desconocidos o agregarlos a grupos
+  puede hacer que WhatsApp bloquee el número. No usarlo para envíos masivos.
 - **Solo despiertan los mensajes nuevos de otros.** El historial que llega al
   reconectar y lo que envía el propio número se guarda, pero no crea trabajos.
 - **El agente de ventas solo vive en grupos internos.** Si alguno de sus grupos no
@@ -173,7 +199,7 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   su ficha (Equipo → su perfil → "Arturo por WhatsApp"; `profiles.arturo_whatsapp`,
   migración 151) y solo al teléfono de esa ficha. Nadie lo activa por otro. El
   gateway vuelve a revisar rol y permiso antes de enviar. Lo que la persona le
-  conteste a Arturo se ignora (la entrada sigue siendo solo de grupos).
+  conteste a Arturo se guarda, pero no despierta a ningún agente.
 - **Resumen de la mañana:** cron `/api/cron/watcher-digest` a las 8:30 CDMX
   (`vercel.json`). Revisa los grupos con mensajes nuevos (hasta 8, el mismo
   análisis que `revisar_grupos`: todo queda por aprobar y lo revisado ya no
@@ -212,6 +238,8 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
   los grupos que no tiene; tampoco sus pasos por aprobar. `ligar_grupo` es
   solo admin. Employee y agentes: nunca. Lo aplica `requireWatcher`
   (`lib/mcp/watcher-tools.ts`).
+- **Arturo bajo comando y sus chats individuales: solo admin.** Un subadmin con
+  Watcher sigue teniendo solo `mensaje_por_arturo` en sus grupos.
 - Las demás herramientas de WhatsApp del piloto (`mensajes_cliente`,
   `contexto_cliente`, `briefing_cliente`…) siguen siendo admin/subadmin sin
   este filtro por grupo.
@@ -233,6 +261,10 @@ Desplegar el servicio `agent-runtime` (Railway, proyecto `alphamarino-agentes`):
 - `lib/inbox/agent-groups.ts`: grupos, mensajes, transcripción y revisión
   (llama a `processInbox` de `lib/inbox/whatsapp.ts`).
 - `lib/mcp/watcher-tools.ts`: las herramientas del Watcher y `requireWatcher`.
+- `supabase/migrations/154_arturo_comandos.sql`, `lib/mcp/arturo-tools.ts`,
+  `lib/inbox/arturo.ts` (a quién va, qué se enseña, confirmar) y
+  `agent-runtime/src/commands.ts` (ejecuta): Arturo bajo comando. Pruebas:
+  `pnpm test:arturo`.
 - `supabase/migrations/150_arturo_mensajes.sql`: `agent_wa_outbox.requested_by`.
 - `supabase/migrations/149_whatsapp_chat_access.sql`, `lib/actions/watcher-access.ts`,
   `components/employees/watcher-groups-access.tsx`: acceso por subadmin y grupo.
