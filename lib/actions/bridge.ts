@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { requireRole } from "@/lib/auth/guards"
-import { BRIDGE_LEVELS, type BridgeLevel, versionGreater } from "@/lib/bridge/core"
+import { BRIDGE_BASE_LEVELS, FULL_MAX_DAYS, FULL_MIN_VERSION, type BridgeBaseLevel, notifyBridgeAdmins, supportsFull, versionGreater } from "@/lib/bridge/core"
 import { bridgeSign, releaseMessage, sha256Hex } from "@/lib/bridge/crypto"
 
 // Acciones del apartado privado /bridge. Solo role = 'admin' (no subadmin):
@@ -13,9 +13,9 @@ const db = () => createAdminClient()
 const UUID = /^[0-9a-f-]{36}$/i
 const done = () => revalidatePath("/bridge")
 
-function checkLevel(level: unknown): BridgeLevel {
-  if (!BRIDGE_LEVELS.includes(level as BridgeLevel)) throw new Error("Nivel inválido")
-  return level as BridgeLevel
+function checkLevel(level: unknown): BridgeBaseLevel {
+  if (!BRIDGE_BASE_LEVELS.includes(level as BridgeBaseLevel)) throw new Error("Nivel inválido")
+  return level as BridgeBaseLevel
 }
 function checkDays(days: unknown): number {
   const n = Number(days)
@@ -35,7 +35,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * con el que esa persona va a entrar, si no es el de su perfil. Así puede usar
  * un usuario que ya existe en el sitio sin crear otro.
  */
-export async function openBridgeGate(input: { siteId: string; profileIds: string[] | "all"; level: BridgeLevel; days: number; wpEmail?: string | null }) {
+export async function openBridgeGate(input: { siteId: string; profileIds: string[] | "all"; level: BridgeBaseLevel; days: number; wpEmail?: string | null }) {
   const me = await requireRole(["admin"])
   const siteId = checkId(input.siteId)
   const level = checkLevel(input.level)
@@ -73,6 +73,44 @@ export async function openBridgeGate(input: { siteId: string; profileIds: string
   return { granted: ids.length }
 }
 
+/**
+ * Control total: permiso temporal (máx. 7 días) encima de un acceso vigente.
+ * Pide escribir el dominio para no dárselo al sitio equivocado.
+ */
+export async function grantBridgeFullControl(input: { grantId: string; days: number; confirmHost: string }) {
+  const me = await requireRole(["admin"])
+  const id = checkId(input.grantId)
+  const days = Number(input.days)
+  if (!Number.isInteger(days) || days < 1 || days > FULL_MAX_DAYS) throw new Error(`Control total dura entre 1 y ${FULL_MAX_DAYS} días`)
+  const { data: grant } = await db().from("bridge_grants")
+    .select("expires_at, person:profiles!bridge_grants_profile_id_fkey(full_name), site:bridge_sites(home_url, status, is_staging, allow_production, bridge_version)")
+    .eq("id", id).is("revoked_at", null).gt("expires_at", new Date().toISOString()).maybeSingle()
+  const site = grant?.site as unknown as { home_url: string; status: string; is_staging: boolean; allow_production: boolean; bridge_version: string | null } | null
+  if (!grant || !site) throw new Error("Ese acceso ya no está vigente")
+  if (String(input.confirmHost ?? "").trim().toLowerCase() !== new URL(site.home_url).host) throw new Error("El dominio que escribiste no es el de este sitio")
+  if (site.status !== "active") throw new Error("El sitio está bloqueado")
+  if (!site.is_staging && !site.allow_production) throw new Error("Primero permite producción en este sitio")
+  if (!supportsFull(site.bridge_version)) throw new Error(`Este sitio tiene el plugin ${site.bridge_version ?? "sin versión conocida"}: necesita ${FULL_MIN_VERSION} o mayor`)
+
+  // Nunca dura más que el acceso normal de esa persona.
+  const until = new Date(Math.min(Date.now() + days * 86_400_000, Date.parse(grant.expires_at))).toISOString()
+  const { data: saved, error } = await db().from("bridge_grants").update({ full_until: until }).eq("id", id).is("revoked_at", null).select("id")
+  if (error || !saved?.length) throw new Error("No se pudo dar Control total")
+  const { data: giver } = await db().from("profiles").select("full_name").eq("id", me).maybeSingle()
+  await notifyBridgeAdmins("bridge_full_opened", {
+    siteUrl: site.home_url, who: (grant.person as unknown as { full_name?: string } | null)?.full_name ?? "?", by: giver?.full_name ?? "?", until,
+  })
+  done()
+}
+
+/** Quita Control total; la persona conserva su nivel normal. */
+export async function removeBridgeFullControl(grantId: string) {
+  await requireRole(["admin"])
+  const { error } = await db().from("bridge_grants").update({ full_until: null }).eq("id", checkId(grantId))
+  if (error) throw new Error("No se pudo quitar")
+  done()
+}
+
 /** Quita el acceso de una persona. */
 export async function revokeBridgeGrant(grantId: string) {
   await requireRole(["admin"])
@@ -94,7 +132,7 @@ export async function setBridgeSiteBlocked(siteId: string, blocked: boolean) {
   done()
 }
 
-/** Excepción para sitios propios fuera de staging (p. ej. alphamarino.com). */
+/** Excepción para trabajar un sitio fuera de staging. Los archivos piden, además, Control total. */
 export async function setBridgeAllowProduction(siteId: string, allow: boolean) {
   await requireRole(["admin"])
   await db().from("bridge_sites").update({ allow_production: allow === true }).eq("id", checkId(siteId))
@@ -121,7 +159,7 @@ export async function deleteBridgeSite(siteId: string) {
 }
 
 /** Autoaprobar por empleado: al instalar ÉL el plugin, la compuerta se le abre sola. */
-export async function setBridgeAutoApprove(input: { profileId: string; autoApprove: boolean; level: BridgeLevel; days: number }) {
+export async function setBridgeAutoApprove(input: { profileId: string; autoApprove: boolean; level: BridgeBaseLevel; days: number }) {
   await requireRole(["admin"])
   const { error } = await db().from("bridge_employee_settings").upsert({
     profile_id: checkId(input.profileId),

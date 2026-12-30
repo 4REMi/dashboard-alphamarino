@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { bridgeSign, sha256Hex } from "@/lib/bridge/crypto"
-import { BRIDGE_LEVELS, normalizeUrl, type BridgeLevel } from "@/lib/bridge/core"
+import { BRIDGE_LEVELS, effectiveLevel, normalizeUrl, type BridgeLevel } from "@/lib/bridge/core"
 
 // Órdenes firmadas (Bridge 2.1): el Dashboard llama al sitio en nombre de una
 // persona con la compuerta abierta, sin Application Password. SIN "use server":
@@ -23,12 +23,19 @@ export const orderMessage = (payload: string) => `amd-bridge-order:${payload}`
 export function orderRoute(route: string): string {
   const r = `/${route.trim().replace(/^\/+|\/+$/g, "").replace(/^(wp-json\/)?amd-bridge\/v1\/?/, "")}`
   if (!ROUTE.test(r) || r.length > 300) throw new Error("Ruta inválida. Ejemplo: /elementor-page/12 (los filtros van en `parametros`, no en la ruta)")
+  // WordPress no distingue mayúsculas en las rutas; los permisos sí. Solo la forma exacta.
+  if (!/^\/(files\/[a-z]+|(?!files(\/|$))[a-z-]+(\/.*)?)$/.test(r)) throw new Error("Ruta inválida: escríbela en minúsculas, ej. /files/read")
   return `/amd-bridge/v1${r}`
 }
 
 /** Nivel que pide una llamada (mismo criterio que el plugin, que es quien decide). */
-export function requiredLevel(method: OrderMethod, route: string): BridgeLevel {
-  if (/^\/amd-bridge\/v1\/files\/(write|delete|restore)/.test(route)) return "files"
+export function requiredLevel(method: OrderMethod, route: string, homeUrl: string, root?: unknown): BridgeLevel {
+  // Al restaurar, la carpeta la sabe el sitio (está en el respaldo): aquí se pide lo mínimo.
+  if (/^\/amd-bridge\/v1\/files\/(write|delete|restore)/.test(route)) {
+    const staging = new URL(homeUrl).hostname.includes("staging")
+    return staging && (!root || root === "theme") ? "files" : "full"
+  }
+  if (/^\/amd-bridge\/v1\/files\/(list|read)/.test(route) && root === "plugins") return "full"
   return method === "GET" ? "read" : "write"
 }
 
@@ -92,12 +99,12 @@ type SiteRow = OrderTarget & { status: string; bridge_version: string | null }
 
 async function findSite(profileId: string, wanted: string) {
   const { data, error } = await createAdminClient().from("bridge_grants")
-    .select("level, expires_at, wp_email, site:bridge_sites(id, home_url, status, allow_production, bridge_version)")
+    .select("level, full_until, expires_at, wp_email, site:bridge_sites(id, home_url, status, allow_production, bridge_version)")
     .eq("profile_id", profileId).is("revoked_at", null).gt("expires_at", new Date().toISOString())
   if (error) throw new Error("No pude leer tus accesos")
   const open = (data ?? []).flatMap((g) => {
     const site = g.site as unknown as SiteRow | null
-    return site?.status === "active" ? [{ site, level: g.level as BridgeLevel, expiresAt: g.expires_at as string, wpEmail: g.wp_email as string | null }] : []
+    return site?.status === "active" ? [{ site, level: effectiveLevel(g, site.bridge_version), expiresAt: g.expires_at as string, wpEmail: g.wp_email as string | null }] : []
   })
   const host = (u: string) => normalizeUrl(u).replace(/^https?:\/\//, "")
   const matches = open.filter((g) => host(g.site.home_url) === host(wanted))
@@ -117,8 +124,8 @@ export async function callBridge(input: { profileId: string; site: string; metho
   if (!me?.email || !["admin", "subadmin", "employee"].includes(me.role)) throw new Error("Tu perfil no puede usar el WP Bridge")
   const { site, level, expiresAt, wpEmail } = await findSite(input.profileId, input.site)
   if (!site.home_url.startsWith("https://")) throw new Error("El sitio no usa https: no se mandan órdenes")
-  const need = requiredLevel(input.method, route)
-  if (BRIDGE_LEVELS.indexOf(level) < BRIDGE_LEVELS.indexOf(need)) throw new Error(`Tu acceso en este sitio es "${level}" y esta acción pide "${need}"`)
+  const need = requiredLevel(input.method, route, site.home_url, input.method === "GET" ? input.query?.root : input.body?.root)
+  if (BRIDGE_LEVELS.indexOf(level) < BRIDGE_LEVELS.indexOf(need)) throw new Error(`Tu acceso en este sitio es "${level}" y esta acción pide "${need}"${need === "full" ? " (Control total). Lo da el admin en Dashboard → WP Bridge, y el sitio necesita el plugin 2.5 o mayor" : ""}`)
 
   const order = buildOrder(site, { email: String(me.email).toLowerCase(), name: me.full_name ?? "", wpEmail, level, expiresAt, log: me.role === "admin" },
     input.method, route, input.query ?? {}, input.method === "GET" ? "" : JSON.stringify(input.body ?? {}))

@@ -8,8 +8,22 @@ import { MAX_CLOCK_SKEW_S, canonicalRequest, hmacHex, safeEqualHex, signedPayloa
 // server actions de /bridge (que exigen role = 'admin') y el cron diario.
 // Guía: docs/agent-guides/wp-bridge.md
 
-export type BridgeLevel = "read" | "write" | "files"
-export const BRIDGE_LEVELS: BridgeLevel[] = ["read", "write", "files"]
+/** Niveles que se guardan en un acceso. */
+export type BridgeBaseLevel = "read" | "write" | "files"
+/** "full" (Control total) no se guarda como nivel: sale de bridge_grants.full_until y siempre vence. */
+export type BridgeLevel = BridgeBaseLevel | "full"
+export const BRIDGE_BASE_LEVELS: BridgeBaseLevel[] = ["read", "write", "files"]
+export const BRIDGE_LEVELS: BridgeLevel[] = [...BRIDGE_BASE_LEVELS, "full"]
+export const FULL_MAX_DAYS = 7
+export const FULL_MIN_VERSION = "2.5.0"
+
+export const supportsFull = (version: string | null | undefined) => !!version && !versionGreater(FULL_MIN_VERSION, version)
+
+/** Nivel de un acceso en este momento. Los plugins viejos no conocen "full": reciben el nivel normal. */
+export function effectiveLevel(grant: { level: string; full_until?: string | null }, version: string | null | undefined): BridgeLevel {
+  const full = !!grant.full_until && Date.parse(grant.full_until) > Date.now()
+  return full && supportsFull(version) ? "full" : (grant.level as BridgeBaseLevel)
+}
 export const ACCESS_TTL_S = 300
 const MAX_EVENTS_PER_BATCH = 200
 const EVENT_RETENTION_MONTHS = 12
@@ -41,7 +55,7 @@ async function profilesByEmail(): Promise<Map<string, { id: string; full_name: s
 }
 
 export async function notifyBridgeAdmins(
-  event: "bridge_site_registered" | "bridge_rejected" | "bridge_deactivated",
+  event: "bridge_site_registered" | "bridge_rejected" | "bridge_deactivated" | "bridge_full_opened" | "bridge_files_changed",
   data: Record<string, unknown>,
 ): Promise<void> {
   const { data: admins } = await db().from("profiles").select("id").eq("role", "admin")
@@ -98,11 +112,11 @@ export async function registerSite(input: RegisterInput): Promise<{ site_id: str
   const people = email ? await profilesByEmail() : new Map()
   const installer = email ? people.get(email) : undefined
 
-  let autoLevel: BridgeLevel | null = null
+  let autoLevel: BridgeBaseLevel | null = null
   let autoDays = 30
   if (installer) {
     const { data: s } = await db().from("bridge_employee_settings").select("*").eq("profile_id", installer.id).maybeSingle()
-    if (s?.auto_approve) { autoLevel = s.auto_level as BridgeLevel; autoDays = s.auto_days }
+    if (s?.auto_approve) { autoLevel = s.auto_level as BridgeBaseLevel; autoDays = s.auto_days }
   }
 
   const { data: site, error } = await db().from("bridge_sites").insert({
@@ -146,7 +160,7 @@ export async function accessFor(site: BridgeSite, nonce: string, versions: { wp?
     // bridge_grants tiene dos FK a profiles (profile_id y created_by): hay que
     // nombrar cuál, o PostgREST responde error y nadie tendría acceso.
     const { data, error } = await db().from("bridge_grants")
-      .select("profile_id, level, expires_at, wp_email, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
+      .select("profile_id, level, full_until, expires_at, wp_email, profile:profiles!bridge_grants_profile_id_fkey(email, role)")
       .eq("site_id", site.id).is("revoked_at", null).gt("expires_at", now.toISOString())
     if (error) throw new Error(`bridge accessFor: ${error.message}`)
     const suspended = await suspendedProfileIds()
@@ -159,7 +173,7 @@ export async function accessFor(site: BridgeSite, nonce: string, versions: { wp?
       const p = g.profile as unknown as { email?: string; role?: string } | null
       const email = String(g.wp_email || p?.email || "").toLowerCase()
       if (!email) continue
-      const u = { email, level: g.level as BridgeLevel, expires_at: g.expires_at as string, log: p?.role === "admin" }
+      const u = { email, level: effectiveLevel(g, versions.bridge || site.bridge_version), expires_at: g.expires_at as string, log: p?.role === "admin" }
       const prev = byEmail.get(email)
       if (!prev || BRIDGE_LEVELS.indexOf(u.level) > BRIDGE_LEVELS.indexOf(prev.level)) byEmail.set(email, { ...u, log: u.log || !!prev?.log })
       else if (u.log) prev.log = true
@@ -232,8 +246,25 @@ export async function ingestEvents(site: BridgeSite, events: unknown): Promise<{
   })
   if (!rows.length) return { accepted: 0 }
 
-  const { error } = await db().from("bridge_events").upsert(rows, { onConflict: "site_id,local_id", ignoreDuplicates: true })
+  // Con ignoreDuplicates, `inserted` trae solo lo nuevo: un reenvío no repite avisos.
+  const { data: inserted, error } = await db().from("bridge_events").upsert(rows, { onConflict: "site_id,local_id", ignoreDuplicates: true }).select("local_id")
   if (error) return { error: "no se pudo guardar la bitácora" }
+
+  // Archivos cambiados en producción: aviso siempre, sin espera.
+  if (!site.is_staging) {
+    const fresh = new Set((inserted ?? []).map((r) => Number(r.local_id)))
+    const broken = (r: (typeof rows)[number]) => r.summary.includes("rollback_failed")
+    const files = rows.filter((r) => fresh.has(r.local_id) && /\/files\/(write|delete|restore)$/.test(r.route) && (r.status < 400 || broken(r)))
+    if (files.length) {
+      const names = [...new Set(files.map((r) => `${r.route.endsWith("delete") ? "borró " : r.route.endsWith("restore") ? "restauró " : ""}${r.target.replace(/^file:/, "")}`))]
+      await notifyBridgeAdmins("bridge_files_changed", {
+        siteUrl: site.home_url,
+        who: [...new Set(files.map((r) => (r.profile_id && fullNames.get(r.profile_id)?.full_name) || r.user_email || r.user_login || "desconocido"))].join(", "),
+        files: names.slice(0, 5).join(", ") + (names.length > 5 ? ` y ${names.length - 5} más` : ""),
+        broken: files.some(broken),
+      })
+    }
+  }
 
   // Ciclo de vida: desactivado / activado.
   const lifecycle = rows.filter((r) => r.kind === "lifecycle")

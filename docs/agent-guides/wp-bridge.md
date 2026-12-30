@@ -2,7 +2,7 @@
 
 **Ruta:** /bridge (y `/api/bridge/*` para el plugin)
 **Para quién:** solo admin (role = 'admin'; subadmin NO)
-**Actualizado:** 2026-12-23
+**Actualizado:** 2026-12-30
 
 ## Qué es y para qué sirve
 El plugin de WordPress "Alpha Marino Bridge" (repo privado `4REMi/alphamarino-wp-bridge`)
@@ -29,12 +29,21 @@ la cierra al terminar. Nadie edita `wp-config.php`.
   sin crear otro. El plugin valida contra ese correo; la bitácora lo atribuye a la
   persona del acceso.
 - **Nivel**: `read` (solo lectura) · `write` (Elementor, ajustes, campos, caché) ·
-  `files` (lo anterior + archivos del tema hijo).
+  `files` (lo anterior + archivos del tema, **solo en staging**).
+- **Control total** (`bridge_grants.full_until`, nivel efectivo `full`, plugin 2.5+):
+  el permiso más fuerte. Es TEMPORAL (1, 3 o 7 días) y va encima del acceso normal de
+  una persona en un sitio. Es lo único que permite escribir archivos en producción, y
+  leer o escribir plugins, o escribir mu-plugins, en cualquier sitio. Al vencer, la
+  persona vuelve sola a su nivel. No existe en Autoaprobar.
 - **Autoaprobar** (`bridge_employee_settings`): por empleado. Si ESA persona
   instala el plugin (su usuario de WP con su correo del equipo), se le crea un
   acceso automático (`auto = true`) con su nivel y días. Solo para quien instaló.
 - **Producción**: el plugin solo deja entrar en hosts de staging. `allow_production`
-  es la excepción para sitios propios (p. ej. alphamarino.com), nunca de clientes.
+  es la excepción, sitio por sitio, para los que hay que trabajar en producción
+  (propios o de clientes). No abre archivos por sí sola: eso pide Control total.
+- **Reversión automática** (plugin 2.5+, solo producción): al cambiar un `.php`, el
+  plugin carga la portada, la API REST y el lado de administración; si hay error
+  fatal, regresa el archivo.
 - **Orden firmada** (plugin 2.1+): la forma de entrar SIN contraseña de aplicación.
   La IA usa `bridge_leer` / `bridge_escribir` del MCP; el Dashboard revisa a la
   persona, su acceso y su nivel, y manda la llamada firmada al sitio. Cada orden
@@ -51,6 +60,15 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Trabajar en un sitio sin contraseña** (plugin 2.1+): instalar el plugin, abrir la
   compuerta y pedírselo a la IA con el conector del Dashboard. `bridge_leer` para
   leer, `bridge_escribir` para cambiar. No hay que crear ni guardar nada más.
+- **Dar Control total**: el sitio en plugin 2.5+ (y con "Permitir producción" si no es
+  staging) → abrir la compuerta a la persona con su nivel normal → en su renglón,
+  "Control total" → duración → escribir el dominio → Dar. "Quitar Control total" lo
+  quita sin cerrar su acceso normal.
+- **Editar archivos en producción** (con Control total): `/files/list` y `/files/read`
+  (da el sha1), luego `/files/write` con `root` (`theme`, `mu-plugins` o `plugins`),
+  `path`, `content`, `expected_sha1` y `note` (obligatoria). Con `root=plugins`,
+  `/files/list` sin `path` da las carpetas. `site_check: "ok"` en la
+  respuesta = el sitio se probó después del cambio y cargó bien.
 - **Cerrar**: "Quitar" por persona, o "Cerrar compuerta" para todos.
 - **Vincular a proyecto**: el selector del sitio. Sirve para ordenar a quién se ofrece primero.
 - **Autoaprobar**: pestaña Autoaprobar → palomear persona, nivel, días → Guardar.
@@ -60,6 +78,28 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - **Retirar versión**: deja de ofrecerse; los sitios ya actualizados no cambian.
 
 ## Reglas y restricciones
+- Control total equivale a poder ejecutar cualquier código en el sitio: darlo solo a
+  quien se le confiaría el hosting. Los candados evitan accidentes, no a alguien con
+  mala intención que ya lo tiene.
+- La carpeta del propio Bridge nunca se lee ni se escribe por el Bridge. Tampoco
+  `wp-config.php`, `.htaccess`, `.env` ni archivos ocultos.
+- Editar un plugin de terceros se pierde en su siguiente actualización. Mejor un
+  mu-plugin o el tema hijo.
+- Quitar Control total corta las órdenes firmadas al instante; con contraseña de
+  aplicación tarda máximo 5 min. Abrir otra vez la compuerta a la persona también lo quita.
+- Rutas en minúsculas exactas: el plugin 2.5+ y el Dashboard rechazan `/Files/write`.
+  Antes, esa forma se saltaba la revisión de nivel (contraseña de aplicación en
+  plugins 2.4 o menores: sigue así hasta que se actualicen).
+- La reversión automática solo ve errores fatales en la portada, la API REST y la carga
+  de administración. No
+  detecta un diseño roto ni un fatal que solo pase en otra plantilla (`single.php`,
+  carrito, etc.): después de escribir hay que abrir las páginas afectadas y, si algo
+  falló, usar `/files/restore` con el `backup_id`.
+- Respuestas de escritura en producción: `rolled_back` (rompía el sitio, ya se
+  regresó), `cannot_verify` (el servidor no puede llamarse a sí mismo; no se cambió
+  nada), `rollback_failed` (urgente: restaurar por hosting o FTP).
+  `allow_unverified: true` escribe sin prueba: solo si la persona lo acepta y tiene
+  acceso por hosting o FTP. `site_check: "fatal"` = el sitio ya estaba roto antes.
 - Una persona **suspendida** en Equipo no aparece en los accesos de ningún sitio, aunque su acceso siga vigente (ver [equipo.md](./equipo.md)).
 - Dos entradas: orden firmada (2.1+, recomendada) o contraseña de aplicación (todas
   las versiones). Los sitios en 2.0 solo aceptan la segunda: `bridge_leer` y
@@ -91,7 +131,8 @@ la cierra al terminar. Nadie edita `wp-config.php`.
 - Bitácora central: solo cambios, rechazos y activar/desactivar/actualizar. Las
   lecturas quedan en la bitácora local del sitio. Detalle 12 meses; después el
   cron diario lo resume por sitio/persona/día (`bridge_daily_summary`) y lo borra.
-- Avisos (Telegram, a role = 'admin'): sitio nuevo, rechazos (máx. uno cada 30 min
+- Avisos (Telegram, a role = 'admin'): Control total dado, cada archivo cambiado en
+  producción, sitio nuevo, rechazos (máx. uno cada 30 min
   por sitio) y plugin desactivado.
 
 ## Quién puede ver/hacer qué
@@ -104,6 +145,8 @@ con un acceso vigente a su nombre.
 ## Dónde vive esto en el código
 - `supabase/migrations/138_wp_bridge.sql` — tablas y bucket privado `bridge-releases`.
 - `supabase/migrations/142_bridge_grant_wp_email.sql` — columna `wp_email` de los accesos.
+- `supabase/migrations/155_bridge_full_control.sql` — `full_until` (Control total). Va ANTES del
+  despliegue: sin la columna, ningún sitio recibe accesos.
 - `lib/bridge/crypto.ts` — Ed25519 (firma del Dashboard) y HMAC (firma del sitio).
 - `lib/bridge/core.ts` — registro, autenticación del sitio, accesos firmados,
   bitácora, versiones y mantenimiento (sin "use server").

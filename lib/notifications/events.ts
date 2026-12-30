@@ -219,6 +219,22 @@ export const NOTIFICATION_EVENTS = {
         ? `⚠️ WP Bridge was deactivated on ${data.siteUrl}${data.by ? ` by ${data.by}` : ""}`
         : `⚠️ Desactivaron el WP Bridge en ${data.siteUrl}${data.by ? ` (${data.by})` : ""}`,
   },
+  bridge_full_opened: {
+    label: "WP Bridge: Control total",
+    build: (data: { siteUrl: string; who: string; by: string; until: string }, lang: NotificationLang) => {
+      const until = new Date(data.until).toLocaleString(lang === "en" ? "en-US" : "es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" })
+      return lang === "en"
+        ? `🔑 ${data.by} gave ${data.who} Full control on ${data.siteUrl} until ${until}`
+        : `🔑 ${data.by} le dio Control total a ${data.who} en ${data.siteUrl} hasta ${until}`
+    },
+  },
+  bridge_files_changed: {
+    label: "WP Bridge: archivos en producción",
+    build: (data: { siteUrl: string; who: string; files: string; broken: boolean }, lang: NotificationLang) =>
+      lang === "en"
+        ? `${data.broken ? "🚨 URGENT: a change broke the site and could not be reverted. " : "✏️ "}${data.who} changed files on ${data.siteUrl}: ${data.files}`
+        : `${data.broken ? "🚨 URGENTE: un cambio rompió el sitio y no se pudo revertir. " : "✏️ "}${data.who} cambió archivos en ${data.siteUrl}: ${data.files}`,
+  },
 } as const
 
 export type NotificationEventKey = keyof typeof NOTIFICATION_EVENTS

@@ -92,7 +92,7 @@ grep-ear todo el repo desde cero.
 | [extension-chrome.md](./extension-chrome.md) | Extensión de Chrome/Firefox — guardar anuncios de Ads Manager / Ad Library en boards; actualización por Chrome Web Store | 2026-12-06 |
 | [auditorias.md](./auditorias.md) | Ad Lab — Auditorías de cuentas publicitarias (`/ad-lab/auditorias`) | 2026-11-26 |
 | [piloto-whatsapp.md](./piloto-whatsapp.md) | Extensión de Chrome — Piloto de WhatsApp Web (tipos de chat: clientes, prospectos, equipo, proveedores; tareas, bitácora, ventas y propuestas; bandeja) | 2026-12-28 |
-| [wp-bridge.md](./wp-bridge.md) | WP Bridge (`/bridge`, solo admin) — compuerta del plugin de WordPress, accesos por empleado, bitácora y versiones | 2026-12-23 |
+| [wp-bridge.md](./wp-bridge.md) | WP Bridge (`/bridge`, solo admin) — compuerta del plugin de WordPress, accesos por empleado, bitácora y versiones | 2026-12-30 |
 | [agentes-autonomos.md](./agentes-autonomos.md) | Agentes autónomos (Fase 1) — servicio en Railway, número de WhatsApp de agentes, cola, corridas, alta por script | 2026-12-17 |
 | [equipo.md](./equipo.md) | Equipo — suspender, reactivar y eliminar personas (solo admin) | 2026-12-23 |
 

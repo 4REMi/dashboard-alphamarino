@@ -2,10 +2,10 @@
 
 import { useMemo, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { AlertTriangle, Ban, Lock, LockOpen, Plug, ShieldCheck, Trash2, Upload } from "lucide-react"
+import { AlertTriangle, Ban, KeyRound, Lock, LockOpen, Plug, ShieldCheck, Trash2, Upload } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
-  closeBridgeGate, deleteBridgeSite, linkBridgeSiteProject, openBridgeGate, publishBridgeRelease, revokeBridgeGrant,
+  closeBridgeGate, deleteBridgeSite, grantBridgeFullControl, linkBridgeSiteProject, openBridgeGate, publishBridgeRelease, removeBridgeFullControl, revokeBridgeGrant,
   setBridgeAllowProduction, setBridgeAutoApprove, setBridgeSiteBlocked, withdrawBridgeRelease,
 } from "@/lib/actions/bridge"
 
@@ -17,7 +17,7 @@ export type BridgeData = {
     project_id: string | null; wp_version: string | null; bridge_version: string | null; last_seen_at: string | null
     deactivated_at: string | null; notes: string | null; created_at: string
   }[]
-  grants: { id: string; site_id: string; profile_id: string; level: Level; expires_at: string; auto: boolean; created_at: string; wp_email: string | null }[]
+  grants: { id: string; site_id: string; profile_id: string; level: Level; full_until: string | null; full_active: boolean; expires_at: string; auto: boolean; created_at: string; wp_email: string | null }[]
   team: { id: string; full_name: string; email: string | null; role: string }[]
   members: { project_id: string; profile_id: string }[]
   projects: { id: string; name: string }[]
@@ -33,7 +33,7 @@ export type BridgeData = {
 const LEVEL: Record<Level, { label: string; hint: string }> = {
   read: { label: "Solo lectura", hint: "Ver páginas, ajustes y archivos. No cambia nada." },
   write: { label: "Editar contenido", hint: "Elementor, ajustes, campos y caché. No toca archivos del tema." },
-  files: { label: "Contenido + archivos", hint: "Todo lo anterior y editar archivos del tema hijo." },
+  files: { label: "Contenido + archivos", hint: "Todo lo anterior y editar archivos del tema en staging. En producción hace falta Control total." },
 }
 const DAY_OPTIONS = [1, 3, 7, 14, 30, 90]
 const input = "h-9 rounded-lg border border-input bg-background px-2.5 text-sm"
@@ -104,6 +104,7 @@ function SiteCard({ site, data }: { site: BridgeData["sites"][number]; data: Bri
     : site.status === "pending" ? { label: "Pendiente", cls: "bg-amber-500/15 text-amber-700", Icon: Lock }
     : open ? { label: "Compuerta abierta", cls: "bg-emerald-500/15 text-emerald-700", Icon: LockOpen }
     : { label: "Cerrada", cls: "bg-muted text-muted-foreground", Icon: Lock }
+  const [fullFor, setFullFor] = useState<string | null>(null)
   const prodBlocked = !site.is_staging && !site.allow_production
 
   return (
@@ -124,7 +125,7 @@ function SiteCard({ site, data }: { site: BridgeData["sites"][number]; data: Bri
             {" · "}Bridge {site.bridge_version ?? "?"} · WP {site.wp_version ?? "?"} · Último contacto {when(site.last_seen_at)}
           </p>
           {site.deactivated_at && <p className="text-xs text-red-600 mt-1">Plugin desactivado el {when(site.deactivated_at)}.</p>}
-          {prodBlocked && <p className="text-xs text-orange-700 mt-1">No es staging: el plugin no deja entrar a nadie aquí aunque abras la compuerta, salvo que permitas producción (solo sitios propios).</p>}
+          {prodBlocked && <p className="text-xs text-orange-700 mt-1">No es staging: el plugin no deja entrar a nadie aquí aunque abras la compuerta, salvo que permitas producción.</p>}
         </div>
         <select className={input} value={site.project_id ?? ""} disabled={busy}
           onChange={(e) => run(() => linkBridgeSiteProject(site.id, e.target.value || null))}>
@@ -136,13 +137,22 @@ function SiteCard({ site, data }: { site: BridgeData["sites"][number]; data: Bri
       {grants.length > 0 && (
         <div className="space-y-1">
           {grants.map((g) => (
-            <div key={g.id} className="flex items-center justify-between gap-2 text-sm rounded-lg bg-muted/40 px-3 py-1.5">
+            <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 text-sm rounded-lg bg-muted/40 px-3 py-1.5">
               <span>
                 <b>{people.get(g.profile_id)?.full_name ?? "?"}</b> · {LEVEL[g.level].label} · vence {shortDate(g.expires_at)}
                 {g.wp_email && <span className="ml-1 text-xs text-muted-foreground">· entra con {g.wp_email}</span>}
+                {g.full_active && g.full_until && <span className="ml-1 text-xs rounded-full px-2 py-0.5 bg-red-500/15 text-red-600">Control total hasta {when(g.full_until)}</span>}
                 {g.auto && <span className="ml-1 text-xs text-muted-foreground">(autoaprobado)</span>}
               </span>
-              <button className={btn} disabled={busy} onClick={() => run(() => revokeBridgeGrant(g.id))}>Quitar</button>
+              <div className="flex flex-wrap items-center gap-2">
+                {g.full_active
+                  ? <button className={btn} disabled={busy} onClick={() => run(() => removeBridgeFullControl(g.id))}>Quitar Control total</button>
+                  : site.status === "active" && !prodBlocked && <button className={btn} disabled={busy} onClick={() => setFullFor(fullFor === g.id ? null : g.id)}><KeyRound className="w-3.5 h-3.5" />Control total</button>}
+                <button className={btn} disabled={busy} onClick={() => run(() => revokeBridgeGrant(g.id))}>Quitar</button>
+              </div>
+              {fullFor === g.id && !g.full_active && (
+                <FullControl grantId={g.id} person={people.get(g.profile_id)?.full_name ?? "esta persona"} host={new URL(site.home_url).host} busy={busy} run={run} close={() => setFullFor(null)} />
+              )}
             </div>
           ))}
         </div>
@@ -159,7 +169,7 @@ function SiteCard({ site, data }: { site: BridgeData["sites"][number]; data: Bri
         </button>
         {!site.is_staging && (
           <button className={btn} disabled={busy} onClick={() => {
-            if (site.allow_production || confirm("¿Permitir el Bridge en este sitio de producción? Solo para sitios propios de Alpha Marino, nunca de clientes.")) run(() => setBridgeAllowProduction(site.id, !site.allow_production))
+            if (site.allow_production || confirm("¿Permitir el Bridge en este sitio de producción? Los cambios se ven al instante en el sitio público. Para editar archivos ahí hace falta, además, darle Control total a la persona.")) run(() => setBridgeAllowProduction(site.id, !site.allow_production))
           }}>
             <ShieldCheck className="w-3.5 h-3.5" />{site.allow_production ? "Quitar permiso de producción" : "Permitir producción"}
           </button>
@@ -169,6 +179,30 @@ function SiteCard({ site, data }: { site: BridgeData["sites"][number]; data: Bri
         }}><Trash2 className="w-3.5 h-3.5" />Borrar</button>
       </div>
       {error && <p className="text-xs text-red-600">{error}</p>}
+    </div>
+  )
+}
+
+function FullControl({ grantId, person, host, busy, run, close }: { grantId: string; person: string; host: string; busy: boolean; run: (fn: () => Promise<unknown>) => void; close: () => void }) {
+  const [days, setDays] = useState(1)
+  const [typed, setTyped] = useState("")
+  return (
+    <div className="w-full rounded-lg border border-red-500/40 bg-background p-3 space-y-2">
+      <p className="text-sm font-medium">Control total para {person}</p>
+      <p className="text-xs text-muted-foreground">
+        Podrá cambiar archivos del tema, de plugins y de mu-plugins, también en producción. Es el permiso más fuerte: con él se puede ejecutar cualquier código en el sitio. Al vencer vuelve solo a su nivel normal. Te llega aviso por cada archivo que cambie en producción.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <select className={input} aria-label="Duración" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          {[1, 3, 7].map((d) => <option key={d} value={d}>{d === 1 ? "1 día" : `${d} días`}</option>)}
+        </select>
+        <input className={cn(input, "flex-1 min-w-56")} aria-label="Dominio del sitio" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`Escribe ${host} para confirmar`} />
+        <button className={btnPrimary} disabled={busy || typed.trim().toLowerCase() !== host}
+          onClick={() => run(async () => { await grantBridgeFullControl({ grantId, days, confirmHost: typed }); close() })}>
+          <KeyRound className="w-3.5 h-3.5" />Dar Control total
+        </button>
+        <button className={btn} onClick={close}>Cancelar</button>
+      </div>
     </div>
   )
 }
