@@ -2,7 +2,7 @@
 
 **Ruta:** `/employees` y `/employees/[id]`
 **Para quién:** solo admin (por UI y por MCP)
-**Actualizado:** 2026-12-23
+**Actualizado:** 2027-01-01
 
 ## Qué es y para qué sirve
 Suspender es el paso intermedio antes de dar de baja a alguien: pierde todo el
@@ -44,7 +44,12 @@ y solo se permite sobre alguien ya suspendido.
   siempre queda al menos uno.
 - **La suspensión no pausa el salario** ni reasigna tareas: se hace a mano.
 - **No cubre lo que vive fuera del dashboard**: grupos de WhatsApp, Google Drive,
-  Business Manager de Meta, usuarios de WordPress. Ahí se quita a mano.
+  Business Manager de Meta, usuarios de WordPress. Ahí se quita a mano; la lista
+  por persona vive en **Accesos** (`/accesos`, ver [accesos.md](./accesos.md)) y
+  la ficha de la persona muestra lo que le queda.
+- **Antes de suspender**, transfiere las cuentas que estén a su nombre.
+- **Eliminar** no borra sus accesos registrados: quedan en `/accesos` con su
+  nombre y la marca "Ya no está en el equipo".
 - **Tablas nuevas**: la política restrictiva no se crea sola. Termina la migración
   con `SELECT apply_suspension_guard();`.
 - Una ruta o herramienta nueva que no use `createClient()` ni `verifyMcpToken`

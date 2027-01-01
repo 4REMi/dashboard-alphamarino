@@ -16,6 +16,7 @@ import { ArturoWhatsapp } from "@/components/employees/arturo-whatsapp"
 import { McpApiKeys } from "@/components/employees/mcp-api-keys"
 import { CompensationCard } from "@/components/employees/compensation-card"
 import { SuspensionNotice } from "@/components/employees/suspension-notice"
+import { AccessSummary } from "@/components/accesses/access-summary"
 import type { Profile, Position } from "@/lib/types"
 
 export default async function EmployeeDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -142,6 +143,18 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
           </CardHeader>
           <CardContent>
             <McpApiKeys profileId={profile.id} />
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Accesos fuera del dashboard — solo admin */}
+      {isAdmin && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold">Accesos y activos</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <AccessSummary profileId={profile.id} suspended={!!profile.suspended_at} />
           </CardContent>
         </Card>
       )}

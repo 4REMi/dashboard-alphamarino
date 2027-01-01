@@ -95,6 +95,7 @@ grep-ear todo el repo desde cero.
 | [wp-bridge.md](./wp-bridge.md) | WP Bridge (`/bridge`, solo admin) — compuerta del plugin de WordPress, accesos por empleado, bitácora y versiones | 2026-12-30 |
 | [agentes-autonomos.md](./agentes-autonomos.md) | Agentes autónomos (Fase 1) — servicio en Railway, número de WhatsApp de agentes, cola, corridas, alta por script | 2026-12-17 |
 | [finanzas.md](./finanzas.md) | Finanzas (`/finances`) — mes, cuotas por cobrar, movimientos, gastos fijos | 2027-01-01 |
-| [equipo.md](./equipo.md) | Equipo — suspender, reactivar y eliminar personas (solo admin) | 2026-12-23 |
+| [equipo.md](./equipo.md) | Equipo — suspender, reactivar y eliminar personas (solo admin) | 2027-01-01 |
+| [accesos.md](./accesos.md) | Accesos (`/accesos`, solo admin) — qué tiene cada persona dentro y fuera del dashboard | 2027-01-01 |
 
 Actualiza esta tabla cada vez que agregues un archivo nuevo.
