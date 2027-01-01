@@ -4,6 +4,7 @@ import { getProjectContext, contextBlock } from "@/lib/project-context"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { assertActingProfile } from "@/lib/trusted-context"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { parseAiJson } from "@/lib/utils/ai-json"
@@ -71,7 +72,7 @@ async function statsInRange(supabase: SupabaseClient, projectId: string, start: 
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from("meta_ad_daily_stats")
       .select("ad_id, date, spend, impressions, link_clicks, results, results_type, purchase_value")
-      .eq("project_id", projectId).gte("date", start).lte("date", end).order("date").range(from, from + 999)
+      .eq("project_id", projectId).gte("date", start).lte("date", end).order("date").order("id").range(from, from + 999)
     out.push(...((data ?? []) as StatRow[]))
     if (!data || data.length < 1000) break
   }
@@ -100,11 +101,10 @@ export async function buildReportData(projectId: string, start: string, end: str
   const a = await auth(actingProfileId)
   await requireProjectAccess(a, projectId)
   const { supabase } = a
-  const [{ data: project }, { data: integration }, { data: context }, { data: ads }, stats] = await Promise.all([
+  const [{ data: project }, { data: integration }, { data: ads }, stats] = await Promise.all([
     supabase.from("projects").select("name, customer:customers(name, company)").eq("id", projectId).single(),
     supabase.from("project_integrations").select("currency, account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
-    supabase.from("paid_media_context").select("synced_campaign_ids").eq("project_id", projectId).maybeSingle(),
-    supabase.from("meta_ads").select("ad_id, ad_name, campaign_id, campaign_name, thumbnail_url, image_url").eq("project_id", projectId),
+    fetchAllRows<{ ad_id: string; ad_name: string | null; campaign_id: string | null; campaign_name: string | null; thumbnail_url: string | null; image_url: string | null }>((from, to) => supabase.from("meta_ads").select("ad_id, ad_name, campaign_id, campaign_name, thumbnail_url, image_url").eq("project_id", projectId).order("id").range(from, to)),
     statsInRange(supabase, projectId, start, end),
   ])
   const customer = (project?.customer as unknown as { name: string | null; company: string | null } | null)
@@ -112,15 +112,21 @@ export async function buildReportData(projectId: string, start: string, end: str
   const money = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${moneda}`
   const num = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 0 })
 
+  // Lo que se pide a Meta en vivo (alcance, audiencia, ubicaciones) cubre
+  // exactamente las campañas cuyo gasto está registrado en el rango: así
+  // cuadra con la inversión del reporte, también en ciclos ya cerrados.
+  const adIdsInRange = new Set(stats.map((r) => r.ad_id))
+  const campaignIds = [...new Set((ads ?? []).filter((x) => adIdsInRange.has(x.ad_id)).map((x) => x.campaign_id).filter((id): id is string => !!id))]
+
   // Período anterior de la misma duración, para comparar.
   const len = daysBetween(start, end)
   const prevStart = isoAdd(start, -len), prevEnd = isoAdd(start, -1)
   const [prevStats, reach] = await Promise.all([
     statsInRange(supabase, projectId, prevStart, prevEnd),
-    fetchRangeReach({
+    campaignIds.length === 0 ? null : fetchRangeReach({
       accountId: (integration?.account_id as string | null) ?? null,
       token: process.env.META_SYSTEM_USER_TOKEN ?? null,
-      campaignIds: (context?.synced_campaign_ids as string[] | null) ?? [],
+      campaignIds,
       since: start, until: end,
     }),
   ])
@@ -206,8 +212,6 @@ export async function buildReportData(projectId: string, start: string, end: str
     ...[...byCampaign.values()].filter((c) => c.spend > 0).map((c) => ({ nombre: c.nombre, canal: "Meta Ads", gasto: c.spend, resultados: c.results, costoPorResultado: c.results ? c.spend / c.results : null })),
     ...[...manualByChannel.values()].flatMap((c) => c.campaigns),
   ].sort((a, b) => b.gasto - a.gasto)
-  const synced = (context?.synced_campaign_ids as string[] | null) ?? []
-  const campanasSinGasto = [...new Set((ads ?? []).filter((a) => synced.includes(a.campaign_id as string) && !(byCampaign.get(a.campaign_id as string)?.spend)).map((a) => a.campaign_name as string).filter(Boolean))]
 
   // Creativos: top 6 por resultados, con el asset del dashboard si está vinculado.
   const adIds = [...byAd.keys()]
@@ -241,7 +245,7 @@ export async function buildReportData(projectId: string, start: string, end: str
   const visual = await buildVisual({
     t, p, hasPrev, cpr, prevCpr, label, singular, money, num, canales, reach, stats, start, end,
     accountId: (integration?.account_id as string | null) ?? null,
-    campaignIds: synced, resultType: type, creativos,
+    campaignIds, resultType: type, creativos,
   })
 
   return {
@@ -253,7 +257,9 @@ export async function buildReportData(projectId: string, start: string, end: str
     canales,
     consolidado,
     campanas,
-    campanasSinGasto,
+    // Solo tenía sentido cuando las campañas se elegían a mano; los reportes
+    // viejos la conservan en su foto.
+    campanasSinGasto: [],
     creativos,
     entregables,
     previo: hasPrev ? { label: formatCycleRange(prevStart, prevEnd), gasto: p.spend, resultados: p.results, costoPorResultado: prevCpr } : null,

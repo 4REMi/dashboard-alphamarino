@@ -473,7 +473,7 @@ export default async function ProjectDetailPage({ params, searchParams }: { para
                     cycleId={viewCycle.id}
                     initialCards={initialCreativeCards}
                     displayMetrics={(paidMediaContext?.display_metrics ?? ["spend", "cost_per_result"]) as MetricKey[]}
-                    savedCampaignIds={paidMediaContext?.synced_campaign_ids ?? null}
+                    savedExcludedIds={paidMediaContext?.excluded_campaign_ids ?? []}
                     hasCredentials={!!(integrations as ProjectIntegration[]).find((i) => i.platform === "meta")}
                     currency={(integrations as ProjectIntegration[]).find((i) => i.platform === "meta")?.currency ?? null}
                     canEdit={isAdminOrSubadmin && (viewCycle.is_active || !!(viewCycle as { review_pending?: boolean | null }).review_pending)}

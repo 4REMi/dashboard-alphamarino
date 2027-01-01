@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { ANGLE_GUIDE, AWARENESS_LABELS } from "@/lib/constants/creatives"
 import { PortalApp } from "@/components/share/portal/portal-app"
 import type { PortalData, Servicio, Concepto, Pieza, Referencia } from "@/components/share/portal/types"
@@ -292,7 +293,7 @@ export default async function ShareConceptsPage({ params }: Props) {
   let metricas: PortalData["metricas"] = null
   if (activeCycle) {
     const [{ data: stats }, { data: integ }] = await Promise.all([
-      supabase.from("meta_ad_daily_stats").select("spend").eq("project_id", projectId).eq("cycle_id", activeCycle.id).range(0, 19999),
+      fetchAllRows<{ spend: number | null }>((from, to) => supabase.from("meta_ad_daily_stats").select("spend").eq("project_id", projectId).eq("cycle_id", activeCycle.id).order("id").range(from, to)),
       supabase.from("project_integrations").select("currency").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
     ])
     if (stats?.length) {

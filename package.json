@@ -9,6 +9,7 @@
     "lint": "eslint",
     "check:actions": "node scripts/check-server-actions.mjs",
     "test:sales": "node --test scripts/test-sales.mjs scripts/test-sales-sync.mjs",
+    "test:campaigns": "node --test scripts/test-campaign-scope.mjs",
     "test:arturo": "node --test scripts/test-arturo.mjs",
     "ext:build": "node scripts/build-extension.mjs"
   },

@@ -7,6 +7,7 @@ import { assertNoCycleOverlap } from "@/lib/utils/cycle-overlap"
 import type { ProjectSignals } from "@/lib/utils/project-signals"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { feeRow, isMissingFeeColumns, type FeeCurrency } from "@/lib/finance/project-fee"
 import { notify } from "@/lib/notifications/notify"
 import { can } from "@/lib/permissions"
@@ -350,7 +351,7 @@ export async function getProjects(includeArchived = false) {
   // Todo lo que depende del primer lote va junto en un solo viaje (antes
   // eran tres esperas en fila: gasto, versiones/ciclos y alcance).
   const [statsRes, revisedRes, assetCycleRes, conceptCycleRes, offerLinksRes, customLinksRes] = await Promise.all([
-    activeIds.length ? supabase.from("meta_ad_daily_stats").select("cycle_id, spend").in("cycle_id", activeIds).range(0, 19999).then((r) => r, () => ({ data: null })) : Promise.resolve({ data: [] as { cycle_id: string; spend: number }[] }),
+    activeIds.length ? fetchAllRows<{ cycle_id: string; spend: number }>((from, to) => supabase.from("meta_ad_daily_stats").select("cycle_id, spend").in("cycle_id", activeIds).order("id").range(from, to)).catch(() => ({ data: null })) : Promise.resolve({ data: [] as { cycle_id: string; spend: number }[] }),
     projectIds.length ? supabase.from("creative_assets").select("revises_asset_id").in("project_id", projectIds).not("revises_asset_id", "is", null).then((r) => r, () => ({ data: null })) : Promise.resolve({ data: [] }),
     activeIds.length ? supabase.from("creative_asset_cycles").select("asset_id").in("cycle_id", activeIds).then((r) => r, () => ({ data: null })) : Promise.resolve({ data: [] as { asset_id: string }[] }),
     activeIds.length ? supabase.from("creative_concept_cycles").select("concept_id").in("cycle_id", activeIds).then((r) => r, () => ({ data: null })) : Promise.resolve({ data: [] as { concept_id: string }[] }),
@@ -1178,15 +1179,14 @@ export async function upsertPaidMediaContext(projectId: string, formData: FormDa
   revalidatePath(`/projects/${projectId}`)
 }
 
-// Qué campañas sincronizar desde el picker previo al sync — se recuerda
-// por proyecto, no se pregunta cada vez. [] o null = todas (default).
-export async function setSyncedCampaignIds(projectId: string, campaignIds: string[]) {
-  await requireSessionOrTrusted()
+// Campañas que NO cuentan en el proyecto. Todo lo demás entra solo. Upsert
+// y no update: sin fila de contexto, un update no guardaría nada en silencio.
+export async function setExcludedCampaignIds(projectId: string, campaignIds: string[]) {
+  await requireRole(["admin", "subadmin"])
   const supabase = await createClient()
   const { error } = await supabase
     .from("paid_media_context")
-    .update({ synced_campaign_ids: campaignIds.length > 0 ? campaignIds : null })
-    .eq("project_id", projectId)
+    .upsert({ project_id: projectId, excluded_campaign_ids: campaignIds }, { onConflict: "project_id" })
   if (error) throw error
   revalidatePath(`/projects/${projectId}`)
 }

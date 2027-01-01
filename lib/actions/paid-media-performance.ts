@@ -3,6 +3,8 @@
 import { requireSessionOrTrusted } from "@/lib/auth/guards"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
+import { fetchAllRows } from "@/lib/supabase/fetch-all"
+import type { ExcludedCampaign, SpendCheck } from "@/lib/meta/campaign-scope"
 import { getManualCampaigns } from "@/lib/actions/manual-campaigns"
 import { cycleMemberIds } from "@/lib/actions/creatives"
 import type { MetaAd, MetaAdDailyStat, TrendWindow } from "@/lib/types"
@@ -115,6 +117,24 @@ export async function getLastMetaSync(projectId: string, cycleId: string): Promi
   return data?.synced_at ?? null
 }
 
+// Cuadre guardado por la última sincronización del ciclo (ver spendGap).
+export async function getSpendCheck(projectId: string, cycleId: string): Promise<SpendCheck | null> {
+  await requireSessionOrTrusted()
+  const supabase = await createClient()
+  const { data } = await supabase
+    .from("meta_cycle_spend_checks")
+    .select("account_spend, recorded_spend, excluded")
+    .eq("project_id", projectId)
+    .eq("cycle_id", cycleId)
+    .maybeSingle()
+  if (!data) return null
+  return {
+    accountSpend: data.account_spend === null ? null : Number(data.account_spend),
+    recordedSpend: Number(data.recorded_spend),
+    excluded: (data.excluded as ExcludedCampaign[] | null) ?? [],
+  }
+}
+
 export interface AssetMetaLinkStatus {
   anyActive: boolean
   totalSpend: number
@@ -146,7 +166,7 @@ export async function getAssetMetaLinkStatus(projectId: string, cycleId: string 
   const [adsRes, statsRes] = await Promise.all([
     supabase.from("meta_ads").select("ad_id, status, campaign_name").eq("project_id", projectId).in("ad_id", adIds),
     cycleId
-      ? supabase.from("meta_ad_daily_stats").select("ad_id, spend, results").eq("project_id", projectId).eq("cycle_id", cycleId).in("ad_id", adIds)
+      ? fetchAllRows<{ ad_id: string; spend: number | null; results: number | null }>((from, to) => supabase.from("meta_ad_daily_stats").select("ad_id, spend, results").eq("project_id", projectId).eq("cycle_id", cycleId).in("ad_id", adIds).order("id").range(from, to))
       : Promise.resolve({ data: [] as { ad_id: string; spend: number | null; results: number | null }[] }),
   ])
 
@@ -255,8 +275,8 @@ export async function getCreativePerformance(projectId: string, cycleId: string)
   const supabase = await createClient()
 
   const [adsRes, statsRes, contextRes, reachRes] = await Promise.all([
-    supabase.from("meta_ads").select("*").eq("project_id", projectId),
-    supabase.from("meta_ad_daily_stats").select("*").eq("project_id", projectId).eq("cycle_id", cycleId).order("date", { ascending: true }),
+    fetchAllRows<MetaAd>((from, to) => supabase.from("meta_ads").select("*").eq("project_id", projectId).order("id").range(from, to)),
+    fetchAllRows<MetaAdDailyStat>((from, to) => supabase.from("meta_ad_daily_stats").select("*").eq("project_id", projectId).eq("cycle_id", cycleId).order("date", { ascending: true }).order("id").range(from, to)),
     supabase.from("paid_media_context").select("trend_window, campaign_trend_overrides").eq("project_id", projectId).maybeSingle(),
     supabase.from("meta_cycle_reach").select("object_id, reach, frequency").eq("project_id", projectId).eq("cycle_id", cycleId).eq("level", "ad"),
   ])

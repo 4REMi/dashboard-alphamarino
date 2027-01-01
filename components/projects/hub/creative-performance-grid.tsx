@@ -2,14 +2,15 @@
 
 import { assetReviewTone } from "@/lib/utils/asset-review-tone"
 import { useEffect, useMemo, useState, useTransition } from "react"
-import { Loader2, RefreshCw, ImageIcon, Link2, X, ListFilter, Film, Info } from "lucide-react"
-import { syncMetaAds, getMetaCampaignOptions, getMetaCampaignNames } from "@/lib/actions/meta"
-import { setSyncedCampaignIds } from "@/lib/actions/projects"
+import { Loader2, RefreshCw, ImageIcon, Link2, X, ListFilter, Film, AlertTriangle } from "lucide-react"
+import { syncMetaAds, getMetaCampaignNames } from "@/lib/actions/meta"
+import { setExcludedCampaignIds } from "@/lib/actions/projects"
 import {
-  getCreativePerformance, getLinkableAssets, getLastMetaSync, linkAssetToMetaAd, unlinkAssetFromMetaAd,
+  getCreativePerformance, getLinkableAssets, getLastMetaSync, getSpendCheck, linkAssetToMetaAd, unlinkAssetFromMetaAd,
   type AdPerformanceCard, type LinkableAsset,
 } from "@/lib/actions/paid-media-performance"
 import { METRIC_DEFS, type MetricKey } from "@/lib/constants/paid-media-metrics"
+import { spendGap, type SpendCheck } from "@/lib/meta/campaign-scope"
 import { cn } from "@/lib/utils"
 
 interface Props {
@@ -17,7 +18,8 @@ interface Props {
   cycleId: string
   initialCards: AdPerformanceCard[]
   displayMetrics: MetricKey[]
-  savedCampaignIds: string[] | null
+  // Campañas que no cuentan en el proyecto; todo lo demás entra solo.
+  savedExcludedIds: string[]
   hasCredentials: boolean
   canEdit: boolean
   // Moneda de la cuenta publicitaria — Meta regresa todos los montos en ella.
@@ -238,31 +240,21 @@ function LinkPickerModal({ projectId, cycleId, card, onClose, onLinked }: {
   )
 }
 
-// Picker previo al sync — pensado para cuentas con muchos creativos
-// corriendo (80+): en vez de traer/mostrar todo de golpe, elige qué
-// campañas te interesan. La selección se guarda por proyecto (no se
-// vuelve a preguntar en cada sync) hasta que la cambies aquí mismo.
-function CampaignPickerModal({ projectId, savedCampaignIds, onClose, onConfirm }: {
-  projectId: string; savedCampaignIds: string[] | null
-  onClose: () => void
-  onConfirm: (campaignIds: string[]) => void
-}) {
-  const [campaigns, setCampaigns] = useState<{ id: string; name: string; status: string | null }[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<Set<string>>(new Set(savedCampaignIds ?? []))
+interface CampaignRow { id: string; name: string; spend: number }
 
-  useState(() => {
-    getMetaCampaignOptions(projectId).then((r) => {
-      if (r.error) setError(r.error)
-      setCampaigns(r.campaigns)
-    })
-    return null
-  })
+// Todo lo que corre en el ciclo cuenta solo; aquí únicamente se marca lo que
+// NO debe contar. La exclusión se guarda por proyecto.
+function ExcludeCampaignsModal({ campaigns, excludedIds, currency, onClose, onConfirm }: {
+  campaigns: CampaignRow[]; excludedIds: string[]; currency: string | null
+  onClose: () => void
+  onConfirm: (excludedIds: string[]) => void
+}) {
+  const [excluded, setExcluded] = useState<Set<string>>(new Set(excludedIds))
 
   function toggle(id: string) {
-    setSelected((prev) => {
+    setExcluded((prev) => {
       const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
+      if (!next.delete(id)) next.add(id)
       return next
     })
   }
@@ -272,27 +264,25 @@ function CampaignPickerModal({ projectId, savedCampaignIds, onClose, onConfirm }
       <div className="bg-background rounded-2xl border border-border max-w-md w-full max-h-[75vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <div>
-            <h3 className="text-sm font-semibold">Elegir campañas a sincronizar</h3>
-            <p className="text-[11px] text-muted-foreground">Vacío = todas. Se recuerda para el próximo sync.</p>
+            <h3 className="text-sm font-semibold">Excluir campañas</h3>
+            <p className="text-[11px] text-muted-foreground">Todas cuentan. Marca solo las que no deben sumar al ciclo ni a los reportes.</p>
           </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="w-4 h-4" /></button>
+          <button onClick={onClose} aria-label="Cerrar" className="text-muted-foreground hover:text-foreground"><X className="w-4 h-4" /></button>
         </div>
         <div className="flex-1 overflow-y-auto p-3 space-y-1">
-          {!campaigns && !error && <p className="text-xs text-muted-foreground p-2">Cargando…</p>}
-          {error && <p className="text-xs text-destructive p-2">{error}</p>}
-          {campaigns?.length === 0 && <p className="text-xs text-muted-foreground p-2">Sin campañas en esta cuenta.</p>}
-          {campaigns?.map((c) => (
+          {campaigns.length === 0 && <p className="text-xs text-muted-foreground p-2">Ninguna campaña con actividad en este ciclo.</p>}
+          {campaigns.map((c) => (
             <label key={c.id} className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-muted transition-colors cursor-pointer">
-              <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary" />
-              <span className="text-xs flex-1 truncate">{c.name}</span>
-              {c.status && <span className="text-[10px] text-muted-foreground">{c.status}</span>}
+              <input type="checkbox" checked={excluded.has(c.id)} onChange={() => toggle(c.id)} className="accent-primary" />
+              <span className={cn("text-xs flex-1 truncate", excluded.has(c.id) && "line-through text-muted-foreground")} title={c.name}>{c.name}</span>
+              <span className="text-[10px] text-muted-foreground">{fmt$(c.spend)}{currency ? ` ${currency}` : ""}</span>
             </label>
           ))}
         </div>
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border">
           <button onClick={onClose} className="text-xs text-muted-foreground hover:text-foreground">Cancelar</button>
           <button
-            onClick={() => onConfirm(Array.from(selected))}
+            onClick={() => onConfirm(Array.from(excluded))}
             className="text-xs font-medium px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
           >
             Guardar y sincronizar
@@ -411,24 +401,26 @@ function CreativeCard({ card, metrics, projectId, cycleId, canEdit, onRefresh, c
   )
 }
 
-export function CreativePerformanceGrid({ projectId, cycleId, initialCards, displayMetrics, savedCampaignIds, hasCredentials, canEdit, currency = null }: Props) {
+export function CreativePerformanceGrid({ projectId, cycleId, initialCards, displayMetrics, savedExcludedIds, hasCredentials, canEdit, currency = null }: Props) {
   const [cards, setCards] = useState(initialCards)
   const [isPending, startTransition] = useTransition()
   const [syncError, setSyncError] = useState<string | null>(null)
-  const [showCampaignPicker, setShowCampaignPicker] = useState(false)
-  const [campaignSelection, setCampaignSelection] = useState<string[] | null>(savedCampaignIds)
+  const [showExclusions, setShowExclusions] = useState(false)
+  const [excludedIds, setExcludedIds] = useState<string[]>(savedExcludedIds)
+  const [spendCheck, setSpendCheck] = useState<SpendCheck | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
-  // Nombres de las campañas elegidas — las que no corrieron en el ciclo no
-  // tienen tarjetas, así que su nombre solo se puede sacar de Meta.
+  // Nombres de las excluidas — las que no corrieron en el ciclo no salen en
+  // el cuadre, así que su nombre solo se puede sacar de Meta.
   const [campaignNames, setCampaignNames] = useState<Record<string, string>>({})
 
   useEffect(() => {
-    if (!hasCredentials || !campaignSelection?.length) return
-    getMetaCampaignNames(campaignSelection).then(setCampaignNames)
-  }, [hasCredentials, campaignSelection])
+    if (!hasCredentials || !canEdit || !excludedIds.length) return
+    getMetaCampaignNames(excludedIds).then(setCampaignNames)
+  }, [hasCredentials, canEdit, excludedIds])
 
   useEffect(() => {
     getLastMetaSync(projectId, cycleId).then(setLastSyncedAt)
+    getSpendCheck(projectId, cycleId).then(setSpendCheck)
   }, [projectId, cycleId])
 
   const [sortBy, setSortBy] = useState<SortMode>("worst_trend")
@@ -442,27 +434,37 @@ export function CreativePerformanceGrid({ projectId, cycleId, initialCards, disp
     })
   }
 
-  function runSync(campaignIds: string[] | null) {
-    setSyncError(null)
-    startTransition(async () => {
-      const result = await syncMetaAds(projectId, cycleId, campaignIds?.length ? campaignIds : undefined)
-      if (result.error) { setSyncError(result.error); return }
-      setCards(await getCreativePerformance(projectId, cycleId))
-      setLastSyncedAt(await getLastMetaSync(projectId, cycleId))
-    })
+  async function sync() {
+    const result = await syncMetaAds(projectId, cycleId)
+    if (result.error) { setSyncError(result.error); return }
+    const [nextCards, last, check] = await Promise.all([
+      getCreativePerformance(projectId, cycleId), getLastMetaSync(projectId, cycleId), getSpendCheck(projectId, cycleId),
+    ])
+    setCards(nextCards)
+    setLastSyncedAt(last)
+    setSpendCheck(check)
   }
 
   function handleSync() {
-    runSync(campaignSelection)
+    setSyncError(null)
+    startTransition(sync)
   }
 
-  function handleConfirmCampaigns(campaignIds: string[]) {
-    setShowCampaignPicker(false)
-    setCampaignSelection(campaignIds)
+  // Primero se guarda y luego se sincroniza: el servidor lee las exclusiones
+  // de la base, no del navegador.
+  function handleConfirmExclusions(ids: string[]) {
+    setShowExclusions(false)
+    setSyncError(null)
     startTransition(async () => {
-      await setSyncedCampaignIds(projectId, campaignIds)
+      try {
+        await setExcludedCampaignIds(projectId, ids)
+      } catch {
+        setSyncError("No se pudieron guardar las campañas excluidas. No se cambió nada.")
+        return
+      }
+      setExcludedIds(ids)
+      await sync()
     })
-    runSync(campaignIds)
   }
 
   const campaignOptions = useMemo(
@@ -493,6 +495,27 @@ export function CreativePerformanceGrid({ projectId, cycleId, initialCards, disp
 
   const totalSpend = cards.reduce((sum, c) => sum + (c.metrics.spend.value ?? 0), 0)
   const activeCount = cards.filter((c) => c.status === "ACTIVE").length
+  const money = (v: number) => `${fmt$(v)}${currency ? ` ${currency}` : ""}`
+
+  const activeCampaigns = useMemo(() => {
+    const byId = new Map<string, CampaignRow>()
+    for (const c of cards) {
+      if (!c.campaign_id) continue
+      const row = byId.get(c.campaign_id) ?? { id: c.campaign_id, name: c.campaign_name ?? c.campaign_id, spend: 0 }
+      row.spend += c.metrics.spend.value ?? 0
+      byId.set(c.campaign_id, row)
+    }
+    return [...byId.values()].sort((a, b) => b.spend - a.spend)
+  }, [cards])
+  const excludedInCycle = spendCheck?.excluded ?? []
+  const gap = spendCheck ? spendGap(spendCheck) : null
+  // Lo que se puede marcar: lo que corrió (cuente o no) y lo ya excluido
+  // aunque no haya corrido, para poder regresarlo.
+  const known = new Set([...activeCampaigns, ...excludedInCycle].map((c) => c.id))
+  const pickable: CampaignRow[] = [
+    ...activeCampaigns, ...excludedInCycle,
+    ...excludedIds.filter((id) => !known.has(id)).map((id) => ({ id, name: campaignNames[id] ?? "Campaña eliminada en Meta", spend: 0 })),
+  ]
 
   return (
     <div>
@@ -510,12 +533,12 @@ export function CreativePerformanceGrid({ projectId, cycleId, initialCards, disp
         {canEdit && hasCredentials && (
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setShowCampaignPicker(true)}
+              onClick={() => setShowExclusions(true)}
               disabled={isPending}
               className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border border-border hover:bg-muted disabled:opacity-50 transition-colors"
             >
               <ListFilter className="w-3.5 h-3.5" />
-              Elegir campañas
+              Excluir campañas
             </button>
             <button
               onClick={handleSync}
@@ -529,55 +552,53 @@ export function CreativePerformanceGrid({ projectId, cycleId, initialCards, disp
         )}
       </div>
 
-      {hasCredentials && (cards.length > 0 || !!campaignSelection?.length) && (() => {
-        const idsWithAds = new Set(cards.map((c) => c.campaign_id).filter(Boolean))
-        const nameFromCards = Object.fromEntries(cards.filter((c) => c.campaign_id).map((c) => [c.campaign_id!, c.campaign_name ?? c.campaign_id!]))
-        const selected = campaignSelection ?? []
-        const withoutAds = selected.filter((id) => !idsWithAds.has(id))
-        const shownCampaigns = selected.length > 0 ? selected : Array.from(idsWithAds) as string[]
-        return (
-          <div className="px-5 py-3 border-b border-border space-y-3">
-            <div className="grid grid-cols-3 gap-2 max-w-md">
-              {[
-                { label: "Anuncios activos", value: `${activeCount} de ${cards.length}` },
-                { label: "Invertido este ciclo", value: `${fmt$(totalSpend)}${currency ? ` ${currency}` : ""}` },
-                { label: "Campañas", value: selected.length > 0 ? `${selected.length} elegida${selected.length !== 1 ? "s" : ""}` : "Todas" },
-              ].map((t) => (
-                <div key={t.label} className="rounded-lg bg-muted/40 px-3 py-2">
-                  <p className="text-[10px] text-muted-foreground">{t.label}</p>
-                  <p className="text-sm font-semibold text-foreground">{t.value}</p>
-                </div>
+      {hasCredentials && (cards.length > 0 || excludedInCycle.length > 0 || gap !== null) && (
+        <div className="px-5 py-3 border-b border-border space-y-3">
+          <div className="grid grid-cols-3 gap-2 max-w-md">
+            {[
+              { label: "Anuncios activos", value: `${activeCount} de ${cards.length}` },
+              { label: "Invertido este ciclo", value: money(totalSpend) },
+              { label: "Campañas", value: String(activeCampaigns.length) },
+            ].map((t) => (
+              <div key={t.label} className="rounded-lg bg-muted/40 px-3 py-2">
+                <p className="text-[10px] text-muted-foreground">{t.label}</p>
+                <p className="text-sm font-semibold text-foreground">{t.value}</p>
+              </div>
+            ))}
+          </div>
+          {activeCampaigns.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] text-muted-foreground mr-1">Campañas del ciclo:</span>
+              {activeCampaigns.map((c) => (
+                <span key={c.id} title={money(c.spend)} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                  {c.name}
+                </span>
               ))}
             </div>
+          )}
+          {excludedInCycle.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-muted-foreground mr-1">{selected.length > 0 ? "Campañas elegidas:" : "Todas las campañas de la cuenta:"}</span>
-              {shownCampaigns.map((id) => {
-                const hasAds = idsWithAds.has(id)
-                return (
-                  <span
-                    key={id}
-                    title={hasAds ? undefined : "Sin anuncios con actividad en este ciclo"}
-                    className={cn(
-                      "text-[11px] font-medium px-2 py-0.5 rounded-full",
-                      hasAds ? "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300" : "bg-muted text-muted-foreground line-through decoration-muted-foreground/40"
-                    )}
-                  >
-                    {nameFromCards[id] ?? campaignNames[id] ?? "Campaña eliminada en Meta"}
-                  </span>
-                )
-              })}
+              <span className="text-[11px] text-muted-foreground mr-1">
+                {excludedInCycle.length === 1 ? "1 excluida" : `${excludedInCycle.length} excluidas`} · {money(excludedInCycle.reduce((n, c) => n + c.spend, 0))} fuera del ciclo:
+              </span>
+              {excludedInCycle.map((c) => (
+                <span key={c.id} title={money(c.spend)} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground line-through decoration-muted-foreground/40">
+                  {c.name}
+                </span>
+              ))}
             </div>
-            {withoutAds.length > 0 && (
-              <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                <Info className="w-3 h-3 flex-shrink-0" />
-                {withoutAds.length === 1
-                  ? "1 campaña elegida no tuvo anuncios con actividad en este ciclo, por eso no aparece abajo."
-                  : `${withoutAds.length} campañas elegidas no tuvieron anuncios con actividad en este ciclo, por eso no aparecen abajo.`}
-              </p>
-            )}
-          </div>
-        )
-      })()}
+          )}
+          {gap !== null && (
+            <p role="status" className="text-[11px] rounded-lg border border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200 px-3 py-2 flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>
+                No cuadra con Meta: la cuenta reporta {money(Math.abs(gap))} {gap > 0 ? "más" : "menos"} que el dashboard en estas fechas
+                {excludedInCycle.length > 0 ? " (ya contando lo excluido)" : ""}. Vuelve a sincronizar; si sigue igual, revisa la cuenta en Ads Manager.
+              </span>
+            </p>
+          )}
+        </div>
+      )}
 
       {syncError && (
         <div className="mx-5 mt-3 px-3 py-2 rounded-lg bg-destructive/10 text-destructive text-xs">{syncError}</div>
@@ -630,12 +651,13 @@ export function CreativePerformanceGrid({ projectId, cycleId, initialCards, disp
         </>
       )}
 
-      {showCampaignPicker && (
-        <CampaignPickerModal
-          projectId={projectId}
-          savedCampaignIds={campaignSelection}
-          onClose={() => setShowCampaignPicker(false)}
-          onConfirm={handleConfirmCampaigns}
+      {showExclusions && (
+        <ExcludeCampaignsModal
+          campaigns={pickable}
+          excludedIds={excludedIds}
+          currency={currency}
+          onClose={() => setShowExclusions(false)}
+          onConfirm={handleConfirmExclusions}
         />
       )}
     </div>

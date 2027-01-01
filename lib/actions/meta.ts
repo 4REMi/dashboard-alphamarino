@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { MetaCampaign, MetaCampaignCreative } from "@/lib/types"
+import { spendGap, splitByExclusion, sumSpend, type ExcludedCampaign } from "@/lib/meta/campaign-scope"
 import { FALLBACK_PRIORITY, OBJECTIVE_ACTION_TYPES, resolveResultSpec, type PromotedObject, type ResultSpec } from "@/lib/meta/result-spec"
 
 const META_API_VERSION = "v21.0"
@@ -287,39 +288,9 @@ function actionCount(actions: MetaAdInsightRow["actions"], types: string[]): num
   return hit ? Number(hit.value) : null
 }
 
-// Lista liviana de campañas de la cuenta — para el picker "elegir qué
-// campañas sincronizar" antes de traer datos a nivel ad (evita jalar N
-// ads de campañas que a nadie le importan, y evita el volumen de golpe
-// cuando una cuenta tiene 80+ creativos corriendo).
-export async function getMetaCampaignOptions(projectId: string): Promise<{ campaigns: { id: string; name: string; status: string | null }[]; error?: string }> {
+export async function syncMetaAds(projectId: string, cycleId: string): Promise<{ synced: number; error?: string }> {
   await requireSessionOrTrusted()
-  const accessToken = process.env.META_SYSTEM_USER_TOKEN
-  if (!accessToken) return { campaigns: [], error: "META_SYSTEM_USER_TOKEN no está configurado en el servidor" }
-
-  const supabase = await createClient()
-  const { data: integration } = await supabase
-    .from("project_integrations").select("account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle()
-  const meta_ad_account_id = integration?.account_id
-  if (!meta_ad_account_id) return { campaigns: [], error: "Configura el Ad Account ID de Meta en Conexiones" }
-
-  const url = new URL(`${META_BASE}/act_${meta_ad_account_id}/campaigns`)
-  url.searchParams.set("fields", "id,name,effective_status")
-  url.searchParams.set("limit", "300")
-  url.searchParams.set("access_token", accessToken)
-
-  try {
-    const res = await fetch(url.toString(), { cache: "no-store" })
-    const json = await res.json()
-    if (json.error) return { campaigns: [], error: `Meta API: ${json.error.message}` }
-    return { campaigns: (json.data ?? []).map((c: { id: string; name: string; effective_status: string }) => ({ id: c.id, name: c.name, status: c.effective_status ?? null })) }
-  } catch {
-    return { campaigns: [], error: "Error de red al conectar con Meta" }
-  }
-}
-
-export async function syncMetaAds(projectId: string, cycleId: string, campaignIds?: string[]): Promise<{ synced: number; error?: string }> {
-  await requireSessionOrTrusted()
-  return runMetaAdsSync(await createClient(), projectId, cycleId, campaignIds)
+  return runMetaAdsSync(await createClient(), projectId, cycleId)
 }
 
 // Sincronización automática (cron, 3 veces al día) de todos los ciclos
@@ -344,14 +315,10 @@ export async function runScheduledMetaSync(cronSecret: string): Promise<{ synced
   for (const cycle of cycles ?? []) {
     const project = cycle.project as unknown as { status: string } | null
     if (!project || project.status !== "Active") continue
-    const [{ data: integration }, { data: context }] = await Promise.all([
-      admin.from("project_integrations").select("account_id").eq("project_id", cycle.project_id).eq("platform", "meta").maybeSingle(),
-      admin.from("paid_media_context").select("synced_campaign_ids").eq("project_id", cycle.project_id).maybeSingle(),
-    ])
+    const { data: integration } = await admin.from("project_integrations").select("account_id").eq("project_id", cycle.project_id).eq("platform", "meta").maybeSingle()
     if (!integration?.account_id) continue
     try {
-      const campaignIds = (context?.synced_campaign_ids as string[] | null) ?? undefined
-      const result = await runMetaAdsSync(admin, cycle.project_id, cycle.id, campaignIds?.length ? campaignIds : undefined)
+      const result = await runMetaAdsSync(admin, cycle.project_id, cycle.id)
       if (result.error) { failed++; console.error(`[runScheduledMetaSync] ${cycle.project_id}:`, result.error) }
       else synced++
     } catch (err) {
@@ -364,7 +331,7 @@ export async function runScheduledMetaSync(cronSecret: string): Promise<{ synced
 
 // Nombres de campañas por id — a diferencia de /act_X/campaigns (que omite
 // las archivadas/eliminadas), la consulta por id sí las encuentra. Para
-// mostrar las campañas elegidas aunque ya no estén activas.
+// mostrar las campañas excluidas aunque no hayan corrido en el ciclo.
 export async function getMetaCampaignNames(campaignIds: string[]): Promise<Record<string, string>> {
   const accessToken = process.env.META_SYSTEM_USER_TOKEN
   if (!accessToken || campaignIds.length === 0) return {}
@@ -469,7 +436,49 @@ async function syncLifetimeStats(supabase: SupabaseClient, ctx: {
   if (error) console.error("[syncLifetimeStats] upsert:", error.message)
 }
 
-async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycleId: string, campaignIds?: string[]): Promise<{ synced: number; error?: string }> {
+// Campañas excluidas a mano del proyecto. Lanza si la lectura falla: seguir
+// como si no hubiera exclusiones metería al ciclo gasto que alguien ya sacó.
+async function readExcludedCampaignIds(supabase: SupabaseClient, projectId: string): Promise<string[]> {
+  const { data, error } = await supabase.from("paid_media_context").select("excluded_campaign_ids").eq("project_id", projectId).maybeSingle()
+  // 42703 = la migración 156 no se ha corrido: todavía no puede haber exclusiones.
+  if (error && error.code !== "42703") throw new Error(error.message)
+  return (data?.excluded_campaign_ids as string[] | null) ?? []
+}
+
+// Gasto total de la cuenta en el rango, sin desglosar — contra esto cuadra
+// el sync. null si Meta no lo da (no bloquea la sincronización).
+async function fetchAccountSpend(accountId: string, accessToken: string, since: string, until: string): Promise<number | null> {
+  const u = new URL(`${META_BASE}/act_${accountId}/insights`)
+  u.searchParams.set("level", "account")
+  u.searchParams.set("fields", "spend")
+  u.searchParams.set("time_range", JSON.stringify({ since, until }))
+  u.searchParams.set("access_token", accessToken)
+  try {
+    const json = await (await fetch(u.toString(), { cache: "no-store" })).json()
+    if (json.error) { console.error("[fetchAccountSpend]", json.error.message); return null }
+    return Number(json.data?.[0]?.spend ?? 0)
+  } catch (err) {
+    console.error("[fetchAccountSpend]", err instanceof Error ? err.message : err)
+    return null
+  }
+}
+
+async function saveSpendCheck(supabase: SupabaseClient, projectId: string, cycleId: string, accountSpend: number | null, recordedSpend: number, excluded: ExcludedCampaign[]) {
+  const { error } = await supabase.from("meta_cycle_spend_checks").upsert({
+    cycle_id: cycleId, project_id: projectId,
+    account_spend: accountSpend, recorded_spend: recordedSpend, excluded,
+    checked_at: new Date().toISOString(),
+  }, { onConflict: "cycle_id" })
+  if (error) console.error("[syncMetaAds] no se pudo guardar el cuadre:", error.message)
+}
+
+// Videos nuevos que se copian a Storage por sync. Con todas las campañas
+// dentro, la primera sincronización puede traer decenas: sin tope, el cron
+// agotaría su tiempo antes de guardar las métricas. El resto entra en las
+// siguientes; mientras, la tarjeta muestra la miniatura.
+const MAX_VIDEO_MIRRORS = 10
+
+async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycleId: string): Promise<{ synced: number; error?: string }> {
   const accessToken = process.env.META_SYSTEM_USER_TOKEN
   if (!accessToken) return { synced: 0, error: "META_SYSTEM_USER_TOKEN no está configurado en el servidor" }
 
@@ -491,6 +500,13 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
   }
 
   const { since, until } = cycleRange(cycleResult.data)
+
+  let excludedIds: string[]
+  try {
+    excludedIds = await readExcludedCampaignIds(supabase, projectId)
+  } catch (err) {
+    return { synced: 0, error: `No se pudieron leer las campañas excluidas: ${err instanceof Error ? err.message : err}` }
+  }
 
   // Moneda de la cuenta — Meta regresa todos los montos en ella, sin
   // convertir. No bloquea el sync si falla.
@@ -516,23 +532,45 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
   url.searchParams.set("time_range", JSON.stringify({ since, until }))
   url.searchParams.set("access_token", accessToken)
   url.searchParams.set("limit", "500")
-  // A diferencia del bug de /ads con "filtering" (ese edge lo ignora
-  // silenciosamente) — el edge de insights SÍ soporta filtrar por
-  // campaign.id, es su uso documentado. Sin campaignIds, sincroniza todas
-  // las campañas del ciclo, igual que antes.
-  if (campaignIds?.length) {
-    url.searchParams.set("filtering", JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIds }]))
-  }
-
-  let rows: MetaAdInsightRow[]
+  // Se pide la cuenta COMPLETA, también lo excluido: así se sabe cuánto
+  // dinero queda fuera del ciclo.
+  let allRows: MetaAdInsightRow[]
+  let accountSpend: number | null
   try {
-    const page = await fetchAllPages<MetaAdInsightRow>(url.toString())
+    const [page, total] = await Promise.all([
+      fetchAllPages<MetaAdInsightRow>(url.toString()),
+      fetchAccountSpend(meta_ad_account_id, accessToken, since, until),
+    ])
     if (page.error) return { synced: 0, error: `Meta API: ${page.error}` }
-    rows = page.data
+    allRows = page.data
+    accountSpend = total
+
+    // A nivel anuncio Meta omite por defecto lo archivado y eliminado, pero
+    // el total de la cuenta sí lo incluye. Si falta gasto, se pide aparte.
+    // Si esta consulta falla, el sync sigue y el cuadre avisa.
+    if (spendGap({ accountSpend, recordedSpend: sumSpend(allRows), excluded: [] }) !== null) {
+      url.searchParams.set("filtering", JSON.stringify([{ field: "ad.effective_status", operator: "IN", value: ["ARCHIVED", "DELETED"] }]))
+      const archived = await fetchAllPages<MetaAdInsightRow>(url.toString())
+      if (archived.error) console.error("[syncMetaAds] anuncios archivados:", archived.error)
+      const seen = new Set(allRows.map((r) => `${r.ad_id}|${r.date_start}`))
+      allRows.push(...archived.data.filter((r) => !seen.has(`${r.ad_id}|${r.date_start}`)))
+    }
   } catch {
     return { synced: 0, error: "Error de red al conectar con Meta" }
   }
-  if (!rows.length) return { synced: 0 }
+
+  const { included: rows, excluded } = splitByExclusion(allRows, excludedIds)
+  const recordedSpend = sumSpend(rows)
+  if (!rows.length) {
+    // Todo lo que corrió está excluido: se limpia lo de un sync anterior.
+    if (excluded.length) {
+      const { error } = await supabase.from("meta_ad_daily_stats").delete().eq("project_id", projectId).eq("cycle_id", cycleId)
+      if (error) return { synced: 0, error: error.message }
+      await supabase.from("meta_cycle_reach").delete().eq("project_id", projectId).eq("cycle_id", cycleId)
+    }
+    await saveSpendCheck(supabase, projectId, cycleId, accountSpend, 0, excluded)
+    return { synced: 0 }
+  }
 
   // Qué cuenta como "Resultado" se resuelve por ad set: su
   // optimization_goal y, para conversiones, el evento exacto en
@@ -637,7 +675,9 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
     const existingByAdId = new Map((existingRows ?? []).map((r) => [r.ad_id, r]))
     const isMirrored = (url: string | null) => !!url && url.includes("/storage/v1/object/public/ad-lab/")
 
-    for (const adId of videoAdIds) {
+    let mirrors = 0
+    // Orden al azar: si un video siempre falla, no le quita el turno a los demás.
+    for (const adId of [...videoAdIds].sort(() => Math.random() - 0.5)) {
       const creative = creativeById.get(adId)!
       const existing = existingByAdId.get(adId)
       if (isMirrored(existing?.video_url ?? null)) {
@@ -645,6 +685,7 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
         if (isMirrored(existing?.thumbnail_url ?? null)) creative.thumbnailUrl = existing!.thumbnail_url
         continue
       }
+      if (mirrors++ >= MAX_VIDEO_MIRRORS) { creative.videoUrl = null; continue }
       const [video, thumb] = await Promise.all([
         mirrorMetaMedia(projectId, adId, creative.videoUrl!, "video"),
         creative.thumbnailUrl ? mirrorMetaMedia(projectId, adId, creative.thumbnailUrl, "thumb") : Promise.resolve({ url: null } as MirrorResult),
@@ -705,10 +746,9 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
   if (dimError) return { synced: 0, error: dimError.message }
   if (factError) return { synced: 0, error: factError.message }
 
-  // factRows es SIEMPRE la verdad completa y fresca para este ciclo + la
-  // selección de campañas actual — pero un upsert nunca BORRA lo que ya
-  // no debería estar. Si antes había más campañas seleccionadas y ahora
-  // hay menos, los creativos de las campañas quitadas se quedaban
+  // factRows es SIEMPRE la verdad completa y fresca para este ciclo menos
+  // las campañas excluidas — pero un upsert nunca BORRA lo que ya no
+  // debería estar. Al excluir una campaña, sus creativos se quedaban
   // pegados en la vista (sus filas de meta_ad_daily_stats de este ciclo
   // seguían ahí de un sync anterior). Se borran DESPUÉS de que el insert
   // ya tuvo éxito — nunca antes — para no dejar la vista vacía a medias
@@ -719,7 +759,9 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
     .eq("project_id", projectId)
     .eq("cycle_id", cycleId)
     .not("ad_id", "in", `(${adIds.map((id) => `"${id}"`).join(",")})`)
-  if (pruneError) console.error("[syncMetaAds] no se pudieron limpiar los creativos de campañas quitadas:", pruneError.message)
+  if (pruneError) console.error("[syncMetaAds] no se pudieron limpiar los creativos de campañas excluidas:", pruneError.message)
+
+  await saveSpendCheck(supabase, projectId, cycleId, accountSpend, recordedSpend, excluded)
 
   // Alcance/frecuencia sobre TODO el rango, deduplicados por Meta. No se
   // pueden reconstruir de las filas diarias (sumar días cuenta dos veces a
@@ -734,16 +776,14 @@ async function runMetaAdsSync(supabase: SupabaseClient, projectId: string, cycle
     reachUrl.searchParams.set("time_range", JSON.stringify({ since, until }))
     reachUrl.searchParams.set("access_token", accessToken)
     reachUrl.searchParams.set("limit", "500")
-    if (campaignIds?.length) {
-      reachUrl.searchParams.set("filtering", JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIds }]))
-    }
+    reachUrl.searchParams.set("filtering", JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIdsInRows }]))
     try {
-      const reachJson = await (await fetch(reachUrl.toString(), { cache: "no-store" })).json()
-      if (reachJson.error) {
-        console.error(`[syncMetaAds] reach (${level}) fetch failed:`, reachJson.error.message)
+      const page = await fetchAllPages<{ ad_id?: string; campaign_id?: string; reach?: string; frequency?: string }>(reachUrl.toString())
+      if (page.error) {
+        console.error(`[syncMetaAds] reach (${level}) fetch failed:`, page.error)
         continue
       }
-      for (const r of (reachJson.data ?? []) as { ad_id?: string; campaign_id?: string; reach?: string; frequency?: string }[]) {
+      for (const r of page.data) {
         const objectId = level === "ad" ? r.ad_id : r.campaign_id
         if (!objectId) continue
         reachRows.push({
@@ -1214,31 +1254,3 @@ export async function reimportMetaCreative(projectId: string, creativeId: string
 }
 
 
-// Alcance y frecuencia de la cuenta para un rango arbitrario (reportes),
-// deduplicados por Meta. No se pueden reconstruir sumando días. Se pide en
-// vivo; si falla, el reporte simplemente omite esas dos métricas.
-export async function getMetaRangeReach(projectId: string, since: string, until: string): Promise<{ reach: number; frequency: number } | null> {
-  await requireSessionOrTrusted()
-  const accessToken = process.env.META_SYSTEM_USER_TOKEN
-  if (!accessToken) return null
-  const supabase = await createClient()
-  const [{ data: integration }, { data: context }] = await Promise.all([
-    supabase.from("project_integrations").select("account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
-    supabase.from("paid_media_context").select("synced_campaign_ids").eq("project_id", projectId).maybeSingle(),
-  ])
-  if (!integration?.account_id) return null
-  const url = new URL(`${META_BASE}/act_${integration.account_id}/insights`)
-  url.searchParams.set("fields", "reach,frequency")
-  url.searchParams.set("time_range", JSON.stringify({ since, until: until > new Date().toISOString().slice(0, 10) ? new Date().toISOString().slice(0, 10) : until }))
-  url.searchParams.set("access_token", accessToken)
-  const ids = (context?.synced_campaign_ids as string[] | null) ?? []
-  if (ids.length) url.searchParams.set("filtering", JSON.stringify([{ field: "campaign.id", operator: "IN", value: ids }]))
-  try {
-    const json = await (await fetch(url.toString(), { cache: "no-store" })).json()
-    const row = json?.data?.[0]
-    if (!row) return null
-    return { reach: Number(row.reach ?? 0), frequency: Number(row.frequency ?? 0) }
-  } catch {
-    return null
-  }
-}

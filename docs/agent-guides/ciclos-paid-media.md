@@ -2,7 +2,7 @@
 
 **Ruta:** dentro de `/projects/[id]` — tarjeta "Ciclo Activo" (solo proyectos de tipo Paid Media)
 **Para quién:** ambos, con partes admin-only (ver "Quién puede ver/hacer qué")
-**Actualizado:** 2026-09-23
+**Actualizado:** 2026-12-31
 
 ## Qué es y para qué sirve
 
@@ -50,14 +50,23 @@ y piden confirmación. En el mapa cada asset lleva ese color, su estado escrito 
 
 **Escala (cuentas con muchos creativos corriendo a la vez)**: dos cosas
 pensadas para cuando una cuenta tiene 80+ creativos, no solo 4-8.
-- **Picker "Elegir campañas"** antes de sincronizar — `getMetaCampaignOptions`
-  lista las campañas de la cuenta, se eligen cuáles importan, y `syncMetaAds`
-  filtra el insights fetch por `campaign.id` (el edge de insights SÍ soporta
-  `filtering` — a diferencia de `/ads`, que lo ignora en silencio, ver el fix
-  de `video_url` justo abajo). La selección se guarda en
-  `paid_media_context.synced_campaign_ids` — no se vuelve a preguntar en cada
-  sync, solo cuando se cambia desde ese mismo picker. Vacío/null = sincroniza
-  todas (comportamiento de siempre, sin filtro).
+- **Campañas automáticas (2026-12-31)**: toda campaña con actividad en las fechas
+  del ciclo entra sola, aunque hoy esté pausada o sea nueva. Ya no se eligen
+  (antes, una campaña sin elegir se quedaba fuera del gasto sin avisar;
+  `synced_campaign_ids` quedó sin uso). **"Excluir campañas"** (admin/subadmin)
+  saca las que no deben contar: se guarda por proyecto en
+  `paid_media_context.excluded_campaign_ids` y el panel muestra cuáles son y
+  cuánto dinero queda fuera. La lista la lee el servidor en `runMetaAdsSync`:
+  aplica igual en el botón, el cron y "Reparar ciclos".
+- **Cuadre con Meta**: cada sync compara el gasto total de la cuenta contra lo
+  registrado + lo excluido (`meta_cycle_spend_checks`, `spendGap` en
+  `lib/meta/campaign-scope.ts`, tolerancia 0.5 % o 1 unidad). Si no cuadra, sale un
+  aviso ámbar con la diferencia. Antes de avisar, el sync pide aparte los
+  anuncios archivados o eliminados, que Meta omite por defecto.
+- **Ciclos cerrados**: no se recalculan; conservan lo que tenían. Solo cambian si
+  se re-sincronizan (repaso pendiente o "Reparar ciclos").
+- **Videos**: cada sync copia máximo 10 videos nuevos; los demás entran en los
+  siguientes y mientras se ve la miniatura.
 - **Barra de orden + filtro** sobre el grid ya sincronizado — ordenar por
   "peor tendencia primero" (default, calculado sobre las métricas que el
   proyecto tenga configuradas, no una fija), por inversión, o por nombre;
@@ -190,8 +199,10 @@ llamada con el cliente, inbox, calidad de leads).
   alcance y frecuencia pedidos en vivo a Meta y deduplicados, CPM, clics, CTR, CPC,
   resultados según objetivo y su costo, con delta vs. el período anterior de la misma
   duración), campañas manuales por canal, consolidado si hay 2+ canales, tabla por
-  campaña, campañas sin gasto, top 6 creativos (miniatura del asset vinculado o de
+  campaña, top 6 creativos (miniatura del asset vinculado o de
   Meta; el de más resultados es el ganador) y entregables del período.
+  Alcance, audiencia y ubicaciones se piden solo para las campañas con gasto
+  registrado en el rango, para que cuadren con la inversión del reporte.
 - **Narrativa**: borrador de IA con reglas propias del dashboard (solo cifras que
   existan en los datos; lo cualitativo solo si viene en las notas). Se edita sección
   por sección en `/projects/[id]/reportes/[reportId]`; "Reescribir narrativa" y
@@ -258,10 +269,11 @@ Código: `supabase/migrations/099_cycle_repairs.sql` (`apply_cycle_repair`,
 - `supabase/migrations/088_creative_performance_hub.sql` — `meta_ads`,
   `meta_ad_daily_stats`, `creative_asset_meta_ads`, y las columnas nuevas de
   `paid_media_context` (`display_metrics`/`trend_window`/`campaign_trend_overrides`).
-- `supabase/migrations/089_synced_campaign_selection.sql` — `synced_campaign_ids`.
+- `supabase/migrations/156_campaign_exclusions.sql` — `excluded_campaign_ids` y
+  `meta_cycle_spend_checks` (la 089, `synced_campaign_ids`, quedó sin uso).
 - `app/api/cron/sync-meta/route.ts` + `vercel.json` — sync automático de Meta 3 veces
   al día (01:00, 13:00, 19:00 UTC) para todos los ciclos activos de proyectos
-  activos, respetando la selección de campañas guardada. El botón "Sincronizar"
+  activos, con todas las campañas menos las excluidas. El botón "Sincronizar"
   sigue disponible; el grid muestra "Última sincronización" (`getLastMetaSync`).
 - **Mapa de relaciones — selector Ciclo / Máximo** en cada nodo de campaña: "Máximo"
   muestra totales de toda la vida de la campaña y de sus ads (`date_preset=maximum`,
@@ -275,10 +287,10 @@ Código: `supabase/migrations/099_cycle_repairs.sql` (`apply_cycle_repair`,
   caer a otra acción. Alcance/frecuencia se toman deduplicados por Meta sobre todo
   el ciclo (`meta_cycle_reach`), no se derivan de filas diarias.
 - `lib/actions/meta.ts` — `syncMetaAds` (sync a nivel ad, `time_increment=1`,
-  filtro opcional por `campaign_id`; mirror-ea a Storage el video de cada ad de
+  sin las campañas excluidas; mirror-ea a Storage el video de cada ad de
   video UNA sola vez, nunca en cada sync, porque el `video_url` que da Meta es
   una URL firmada que expira en horas — sin esto el video dejaba de reproducirse
-  y quedaba solo la miniatura), `getMetaCampaignOptions` (picker).
+  y quedaba solo la miniatura).
 - `lib/actions/paid-media-performance.ts` — `getCreativePerformance` (agregación +
   cálculo de tendencia; expone `display*Url` con la preferencia YA resuelta:
   el archivo del propio asset del dashboard si el ad está vinculado, si no lo
@@ -317,7 +329,7 @@ marcado "continúa" queda en `paid_media_cycles.carry_over_pending` (migración
 `next_cycle_id`). Sin ciclo activo no hay alertas de ciclo.
 
 **Ciclo cerrado con repaso pendiente (2026-10-27):** sigue editable en
-"Anuncios en Meta" (sincronizar, elegir campañas, vincular) hasta que se hace
+"Anuncios en Meta" (sincronizar, excluir campañas, vincular) hasta que se hace
 el repaso — aviso azul en vez del de "solo lectura". La sincronización
 automática (3 veces al día) también lo incluye. Así una campaña de los últimos
 días del ciclo entra antes del repaso. Además, sin ciclo activo la página

@@ -185,8 +185,7 @@ export async function fetchReportInsights(opts: {
   return { visitas, audiencia, ubicaciones, porAnuncio }
 }
 
-// Alcance y frecuencia deduplicados del rango (lo mismo que getMetaRangeReach
-// en lib/actions/meta.ts, pero recibe la cuenta y campañas ya leídas): así
+// Alcance y frecuencia deduplicados del rango . Recibe la cuenta y campañas ya leídas: así
 // el reporte no depende de la sesión del navegador y funciona igual desde el
 // MCP. null si no hay cuenta/token o si Meta falla.
 export async function fetchRangeReach(opts: {

@@ -61,7 +61,7 @@ export async function getCycleRepairState(projectId: string): Promise<RepairStat
   const daily: { cycle_id: string | null; date: string; spend: number | null }[] = []
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from("meta_ad_daily_stats").select("cycle_id, date, spend")
-      .eq("project_id", projectId).order("date").range(from, from + 999)
+      .eq("project_id", projectId).order("date").order("id").range(from, from + 999)
     daily.push(...((data ?? []) as typeof daily))
     if (!data || data.length < 1000) break
   }
@@ -124,15 +124,11 @@ export async function applyCycleRepair(projectId: string, plan: RepairPlan, reas
   const { data: after } = await supabase.from("paid_media_cycles").select("id, start_date, end_date, is_active").eq("project_id", projectId)
   const changed = (after ?? []).filter((c) => !beforeKeys.has(stateKey(c)))
   const syncErrors: string[] = []
-  const [{ data: integration }, { data: context }] = await Promise.all([
-    supabase.from("project_integrations").select("account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle(),
-    supabase.from("paid_media_context").select("synced_campaign_ids").eq("project_id", projectId).maybeSingle(),
-  ])
+  const { data: integration } = await supabase.from("project_integrations").select("account_id").eq("project_id", projectId).eq("platform", "meta").maybeSingle()
   if (integration?.account_id) {
-    const campaignIds = (context?.synced_campaign_ids as string[] | null) ?? undefined
     for (const c of changed) {
       try {
-        const r = await syncMetaAds(projectId, c.id, campaignIds?.length ? campaignIds : undefined)
+        const r = await syncMetaAds(projectId, c.id)
         if (r.error) syncErrors.push(`${c.start_date}: ${r.error}`)
       } catch (err) {
         syncErrors.push(`${c.start_date}: ${err instanceof Error ? err.message : String(err)}`)
