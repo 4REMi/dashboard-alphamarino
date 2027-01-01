@@ -2,7 +2,7 @@
 
 **Ruta:** `/ventas` (solo rol admin; `?venta=<id>` abre una). `/cotizaciones` redirige aquí
 **Para quién:** admin
-**Actualizado:** 2026-12-28
+**Actualizado:** 2027-01-01
 
 ## Qué es
 Una ficha por venta, sin importar por dónde llegó la persona, con su próximo
@@ -45,6 +45,21 @@ la de su teléfono o, si no hay teléfono, la única que coincide claramente por
 nombre. Si no hay, abre una. WhatsApp ya no muestra el teléfono de un contacto
 guardado: se escribe una vez en el panel y, si ya era de otra venta, el chat se
 pasa a esa. Ver [piloto-whatsapp.md](./piloto-whatsapp.md).
+
+## Una persona, una venta
+- **Chat sin teléfono:** se toma del contacto de GHL con el mismo nombre y apellido,
+  solo si hay uno (`contactByName`).
+- **Ficha que solo tiene nombre:** si llega una cotización, una venta nueva o una
+  oportunidad de GHL con ese nombre completo, se liga a ella y le llena lo vacío
+  (`namedOnlySale`). Si ya tiene teléfono, correo o contacto, no se liga por nombre.
+- **Posibles repetidas:** Ventas las avisa arriba y en el panel (`mayBeSame`). Solo
+  sugiere; decide una persona. No sugiere las del mismo teléfono o contacto: se
+  separaron a propósito.
+- **Unir** (`mergeDeals`, solo admin, sin deshacer): en el panel de una venta
+  abierta. Queda la que tiene cotización; si no, la de GHL; si no, la más antigua.
+  Pasa cotizaciones, chats, historial y datos vacíos; lo que no coincide queda en
+  las notas. Si las dos tenían oportunidad en GHL, la que sobra queda
+  «abandonada». Los contactos de GHL no se unen solos: se hace en GHL.
 
 ## Arturo en el grupo interno
 Agente con rol `ventas` (`lib/mcp/agent-sales-tools.ts`): `ventas_hoy`,

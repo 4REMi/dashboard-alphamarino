@@ -10,6 +10,7 @@ import { createSale, moveSale, updateSale } from "@/lib/actions/sales"
 import { BUCKETS, DEAL_STAGES, daysAgo, isClosed, ORIGINS, todayBucket, type Bucket, type DealStage, type Touch } from "@/lib/sales/core"
 import type { SalesData } from "@/lib/sales/deals"
 import type { Deal } from "@/lib/sales/sync"
+import { mayBeSame } from "@/lib/inbox/names"
 import { cn } from "@/lib/utils"
 import { SalePanel } from "@/components/sales/sale-panel"
 import { LoseDialog, WinDialog } from "@/components/sales/close-dialogs"
@@ -47,6 +48,10 @@ export function SalesHub({ data, offers, initialSale }: { data: SalesData; offer
     for (const list of m.values()) list.sort((a, b) => Number(b.value ?? 0) - Number(a.value ?? 0))
     return m
   }, [deals, data.touches, today])
+  const repeated = useMemo(() => {
+    const list = deals.filter((d) => !isClosed(d.stage))
+    return list.filter((d, i) => list.some((o, j) => j > i && mayBeSame(d, o)))
+  }, [deals])
   const pending = [...groups.values()].reduce((n, g) => n + g.length, 0)
   const selected = deals.find((d) => d.id === selectedId) ?? null
   const local = (id: string, p: Partial<Deal>) => setDeals((ds) => ds.map((d) => (d.id === id ? { ...d, ...p } : d)))
@@ -106,6 +111,10 @@ export function SalesHub({ data, offers, initialSale }: { data: SalesData; offer
       </div>
 
       {data.warning && <p className="text-xs text-amber-600 flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5 shrink-0" />{data.warning}</p>}
+      {repeated.length > 0 && (
+        <p className="text-xs text-amber-700 dark:text-amber-400 flex flex-wrap items-center gap-x-2 gap-y-1"><AlertTriangle className="w-3.5 h-3.5 shrink-0" />Posibles repetidas:
+          {repeated.map((d) => <button key={d.id} type="button" onClick={() => setSelectedId(d.id)} className="underline underline-offset-2">{d.company || d.name}</button>)}</p>
+      )}
       {message && (
         <div role="status" className={cn("rounded-lg border px-3 py-2 text-sm flex items-start gap-2", message.bad ? "border-red-300 text-red-700 dark:text-red-400" : "border-amber-300 text-amber-800 dark:text-amber-300")}>
           <span className="flex-1">{message.text}</span>
@@ -165,7 +174,7 @@ export function SalesHub({ data, offers, initialSale }: { data: SalesData; offer
       )}
 
       {selected && (
-        <SalePanel key={selected.id} deal={selected} quotes={data.quotes.filter((x) => x.deal_id === selected.id)} touch={data.touches[selected.id] ?? null} offers={offers}
+        <SalePanel key={selected.id} deal={selected} others={open.filter((d) => d.id !== selected.id)} quotes={data.quotes.filter((x) => x.deal_id === selected.id)} touch={data.touches[selected.id] ?? null} offers={offers}
           onClose={() => setSelectedId(null)} onMove={(s) => move(selected.id, s)} onDeal={(d) => local(selected.id, d)} onNotice={(text) => setMessage({ text })} onSelect={setSelectedId} />
       )}
       {creating && <NewSaleDialog onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setSelectedId(r.id); if (r.existed) setMessage({ text: "Esa persona ya tenía una venta abierta: es esta." }); router.refresh() }} />}

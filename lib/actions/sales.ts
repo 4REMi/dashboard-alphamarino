@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { requireRole } from "@/lib/auth/guards"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { addQuote, changeDeal, dealDetail, getDeal, openDeal, separateQuote, undoEvent, type ChangeResult } from "@/lib/sales/deals"
+import { addQuote, changeDeal, dealDetail, getDeal, mergeDeals, openDeal, separateQuote, undoEvent, type ChangeResult } from "@/lib/sales/deals"
 import { addPayment, loseDeal, matchCustomer, registerDeposit, suggestedScope, winDeal, type DepositInput } from "@/lib/sales/close"
 import type { DealPatch, Who } from "@/lib/sales/sync"
 import type { DealStage } from "@/lib/sales/core"
@@ -42,9 +42,16 @@ export async function moveSale(id: string, stage: DealStage): Promise<ChangeResu
 
 export async function createSale(input: SaleFields & { name: string }): Promise<{ id: string; existed: boolean }> {
   const who = me(await requireRole(["admin"]))
-  const r = await openDeal(createAdminClient(), { ...only(input), name: input.name }, who)
+  const r = await openDeal(createAdminClient(), { ...only(input), name: input.name }, who, { byName: true })
   done()
   return { id: r.deal.id, existed: r.existed }
+}
+
+export async function mergeSales(id: string, otherId: string): Promise<ChangeResult> {
+  const who = me(await requireRole(["admin"]))
+  const r = await mergeDeals(createAdminClient(), id, otherId, who)
+  done()
+  return r
 }
 
 export async function winSale(id: string, input: { quoteId?: string | null; value?: number | null }) {

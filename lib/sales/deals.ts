@@ -5,9 +5,10 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { QuoteLead } from "@/lib/quotes/core"
-import { dealValue, FACT_FIELDS, isClosed, latestTouch, mergeFacts, samePerson, stageAfterQuote, type FactConflict, type Facts, type FactSource, type Touch } from "@/lib/sales/core"
-import { ghlContactUrl, ghlReady, lastTouches, saveNextStep } from "@/lib/sales/ghl"
-import { check, createDeal, dealFromQuote, isLive, mirrorToQuotes, openQuote, pushDeal, quoteFromDeal, quotesOf, saveDeal, type Deal, type DealPatch, type Who } from "@/lib/sales/sync"
+import { namedOnlySale } from "@/lib/inbox/names"
+import { dealValue, FACT_FIELDS, isClosed, latestTouch, mergeFacts, samePerson, stageAfterQuote, type DealStage, type FactConflict, type Facts, type FactSource, type Touch } from "@/lib/sales/core"
+import { ghlContactUrl, ghlReady, lastTouches, saveNextStep, updateOpportunity } from "@/lib/sales/ghl"
+import { check, createDeal, dealFromQuote, dealTitle, fillEmpty, isLive, mirrorToQuotes, openQuote, pushDeal, quoteFromDeal, quotesOf, saveDeal, type Deal, type DealPatch, type Who } from "@/lib/sales/sync"
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -135,20 +136,82 @@ export async function undoEvent(db: SupabaseClient, eventId: string, who: Who): 
   return r
 }
 
-// Nueva venta, o la que ya está abierta de esa misma persona.
-export async function openDeal(db: SupabaseClient, input: DealPatch & { name: string }, who: Who): Promise<{ deal: Deal; existed: boolean }> {
+// Nueva venta, o la que ya está abierta de esa misma persona. Con byName también
+// reconoce la que se abrió solo con ese nombre completo, y le llena lo que falta.
+export async function openDeal(db: SupabaseClient, input: DealPatch & { name: string }, who: Who, { byName = false } = {}): Promise<{ deal: Deal; existed: boolean }> {
   const row = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === "string" ? v.trim() || null : v]).filter(([, v]) => v != null)) as DealPatch
   if (!row.name) throw new Error("Falta el nombre.")
   const open = (check(await db.from("sales_deals").select("*").limit(1000)) as Deal[]).filter((d) => !isClosed(d.stage))
-  const match = open.find((d) => samePerson(d, row))
-  if (match) return { deal: match, existed: true }
+  const match = open.find((d) => samePerson(d, row)) ?? (byName ? namedOnlySale(row.name, open) : null)
   const source: FactSource = who.actor === "ia" ? "ia" : "persona"
+  if (match) return { deal: byName ? await fillEmpty(db, match, row, source, who) : match, existed: true }
   const deal = await createDeal(db, {
     ...row, name: row.name, stage: row.stage ?? "nuevo", created_by: who.profile_id ?? null,
     field_sources: Object.fromEntries(FACT_FIELDS.filter((k) => row[k]).map((k) => [k, source])),
   }, who)
   if (ghlReady() && await isLive(db)) try { await pushDeal(db, deal) } catch (e) { console.error("[ventas] venta nueva sin reflejar:", errText(e)) }
   return { deal: await getDeal(db, deal.id), existed: false }
+}
+
+// ── Unir dos ventas de la misma persona ───────────────────────────
+
+const PIPE: DealStage[] = ["nuevo", "contactado", "respondio", "por_cotizar", "enviada", "considerando"]
+const LABEL: Partial<Record<keyof DealPatch, string>> = { name: "Contacto", company: "Negocio", phone: "Teléfono", email: "Correo", giro: "Giro", need: "Necesita", budget: "Presupuesto", socials: "Redes", website: "Sitio", business_size: "Tamaño", origin: "Origen", referred_by: "Recomendó", next_step: "Próximo paso" }
+
+// Se queda la que tiene cotización; si no, la que está en GHL; si no, la más
+// antigua. La otra le pasa cotizaciones, chats, historial y los datos que falten;
+// lo que no coincide queda en las notas. Si las dos tienen oportunidad en GHL, la
+// que sobra se marca abandonada (no se borra nada allá, ni se unen contactos).
+export async function mergeDeals(db: SupabaseClient, aId: string, bId: string, who: Who): Promise<ChangeResult> {
+  if (aId === bId) throw new Error("Es la misma venta.")
+  const [a, b] = [await getDeal(db, aId), await getDeal(db, bId)]
+  if (isClosed(a.stage) || isClosed(b.stage)) throw new Error("Solo se unen ventas abiertas.")
+  if (a.project_id && b.project_id && a.project_id !== b.project_id) throw new Error("Cada una tiene su propio proyecto: no se pueden unir.")
+  const [qa, qb] = [await quotesOf(db, a.id), await quotesOf(db, b.id)]
+  const rank = (d: Deal, q: QuoteLead[]) => (q.length ? 2 : 0) + (d.ghl_opportunity_id ? 1 : 0)
+  const diff = rank(a, qa) - rank(b, qb) || Date.parse(b.created_at) - Date.parse(a.created_at)
+  const [keep, other] = diff >= 0 ? [a, b] : [b, a]
+
+  // Primero GHL: si falla, aquí todavía no se movió nada.
+  if (keep.ghl_opportunity_id && other.ghl_opportunity_id) {
+    if (!ghlReady()) throw new Error("Falta conectar GHL para cerrar la oportunidad repetida.")
+    await updateOpportunity(other.ghl_opportunity_id, { status: "abandoned" })
+  }
+
+  const patch: DealPatch & Record<string, unknown> = {}
+  const sources = { ...keep.field_sources }
+  const left: string[] = []
+  for (const k of FACT_FIELDS) {
+    if (!other[k] || other[k] === keep[k]) continue
+    if (keep[k] == null) { patch[k] = other[k]; sources[k] = other.field_sources?.[k] ?? "persona" } else left.push(`${LABEL[k]}: ${other[k]}`)
+  }
+  if (/^[+\d\s()\-.]+$/.test(keep.name)) patch.name = other.name
+  else if (other.name !== keep.name) left.push(`${LABEL.name}: ${other.name}`)
+  if (!keep.next_step && !keep.follow_up_at) Object.assign(patch, { next_step: other.next_step, follow_up_at: other.follow_up_at })
+  else if (other.next_step && other.next_step !== keep.next_step) left.push(`${LABEL.next_step}: ${other.next_step}`)
+  for (const k of ["customer_id", "project_id", "ghl_contact_id", "ghl_opportunity_id"] as const) if (!keep[k] && other[k]) patch[k] = other[k]
+  if (PIPE.includes(keep.stage) && PIPE.indexOf(other.stage) > PIPE.indexOf(keep.stage)) patch.stage = other.stage
+  patch.value = dealValue([...qa, ...qb]) ?? keep.value ?? other.value
+  const notes = [keep.notes, other.notes, left.length && `De la venta repetida «${dealTitle(other)}»:\n${left.join("\n")}`].filter(Boolean).join("\n\n")
+  if (notes) patch.notes = notes
+
+  for (const t of ["quote_leads", "whatsapp_chats", "sales_events"]) check(await db.from(t).update({ deal_id: keep.id }).eq("deal_id", other.id).select("id"))
+  // La oportunidad de GHL es única: se suelta antes de pasarla.
+  if (patch.ghl_opportunity_id) check(await db.from("sales_deals").update({ ghl_opportunity_id: null }).eq("id", other.id).select("id"))
+  await saveDeal(db, keep, patch, who)
+  check(await db.from("sales_deals").update({ field_sources: sources }).eq("id", keep.id).select("id"))
+  check(await db.from("sales_deals").delete().eq("id", other.id).select("id"))
+  check(await db.from("sales_events").insert({ deal_id: keep.id, ...who, field: "unida", new_value: dealTitle(other) }).select("id"))
+
+  const deal = await getDeal(db, keep.id)
+  const notices = [`Se unió con «${dealTitle(other)}».`]
+  if (ghlReady() && await isLive(db)) try {
+    await pushDeal(db, deal)
+    const contact = (await getDeal(db, keep.id)).ghl_contact_id
+    if (contact && (deal.next_step !== keep.next_step || deal.follow_up_at !== keep.follow_up_at)) await saveNextStep(contact, deal.next_step, deal.follow_up_at)
+  } catch (e) { notices.push(`GHL no lo aceptó: ${errText(e)}`) }
+  if (keep.ghl_contact_id && other.ghl_contact_id && keep.ghl_contact_id !== other.ghl_contact_id) notices.push("En GHL siguen siendo dos contactos: si son la misma persona, únelos allá.")
+  return { deal: await getDeal(db, keep.id), notice: notices.join(" ") }
 }
 
 // ── Cotizaciones de la venta ──────────────────────────────────────

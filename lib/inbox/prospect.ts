@@ -13,6 +13,7 @@ import type { VentasData } from "@/lib/inbox/whatsapp"
 import { chatPhone, saleByName } from "@/lib/inbox/names"
 import { DEAL_STAGES, isClosed, samePerson, type DealStage, type Facts, type FactSource } from "@/lib/sales/core"
 import { addQuote, changeDeal, enrichDeal, getDeal, openDeal } from "@/lib/sales/deals"
+import { contactByName, ghlReady } from "@/lib/sales/ghl"
 import { loseDeal, winDeal } from "@/lib/sales/close"
 import { check, openQuote, quotesOf, type Deal, type DealPatch, type Who } from "@/lib/sales/sync"
 
@@ -28,7 +29,8 @@ export const openSales = async (): Promise<Deal[]> =>
 export interface SaleHints { dealId?: string | null; quoteLeadId?: string | null; facts?: Facts & { next_step?: string | null; follow_up_at?: string | null }; source?: FactSource; talk?: "in" | "out" | null }
 
 // La venta del chat; si no tiene, la busca (id sugerido, su cotización, su
-// teléfono, su nombre) y si no existe la abre.
+// teléfono, su nombre) y si no existe la abre. Si WhatsApp no muestra el
+// teléfono, se toma del contacto de GHL que se llama exactamente igual.
 export async function ensureSale(chat: ChatConfig, who: Who, hints: SaleHints = {}): Promise<{ dealId: string; existed: boolean }> {
   if (chat.dealId) return { dealId: chat.dealId, existed: true }
   const phone = chatPhone(chat.jid, chat.name)
@@ -42,7 +44,9 @@ export async function ensureSale(chat: ChatConfig, who: Who, hints: SaleHints = 
   if (!id) {
     const old: Record<string, DealStage> = { conversando: "respondio", propuesta: "por_cotizar", negociacion: "considerando" }
     const stage = old[chat.stage ?? ""] ?? (hints.talk === "in" ? "respondio" : hints.talk === "out" ? "contactado" : "nuevo")
-    const opened = await openDeal(db(), { name: chat.name, phone, stage }, who)
+    const contact = !phone && !chat.jid.endsWith("@g.us") && ghlReady()
+      ? await contactByName(chat.name).catch((e) => { console.error("[ventas] sin contacto de GHL:", e instanceof Error ? e.message : e); return null }) : null
+    const opened = await openDeal(db(), { name: chat.name, phone: phone ?? contact?.phone, email: contact?.email, ghl_contact_id: contact?.id, stage }, who, { byName: true })
     id = opened.deal.id
     r = { existed: opened.existed }
   }
@@ -81,7 +85,7 @@ async function setPhone(chat: ChatConfig, phone: string, who: Who) {
   const other = (await openSales()).find((d) => d.id !== deal.id && samePerson(d, { phone }))
   if (!other) return { notice: (await changeDeal(db(), deal.id, { phone }, who)).notice }
   const bare = !deal.ghl_opportunity_id && !deal.project_id && !(await quotesOf(db(), deal.id)).length
-  if (!bare) throw new ExtensionError(`Ese teléfono ya es de la venta «${other.company || other.name}».`)
+  if (!bare) throw new ExtensionError(`Ese teléfono ya es de la venta «${other.company || other.name}». Si es la misma persona, únelas en Ventas.`)
   await enrichDeal(db(), other.id, { company: deal.company, need: deal.need, budget: deal.budget, giro: deal.giro }, "ia", { ...who, actor: "ia" })
   check(await db().from("whatsapp_chats").update({ deal_id: other.id }).eq("deal_id", deal.id).select("id"))
   check(await db().from("sales_deals").delete().eq("id", deal.id).select("id"))

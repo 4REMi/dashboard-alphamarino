@@ -3,6 +3,7 @@
 // de "aM Lead Pipeline"; las conversaciones solo las lee: no manda mensajes. SIN "use server": nada de esto debe ser un endpoint.
 // Docs: https://marketplace.gohighlevel.com/docs/
 
+import { sameFullName } from "@/lib/inbox/names"
 import { phoneKey, phoneVariants, type GhlOpp, type Touch } from "@/lib/sales/core"
 
 const BASE = "https://services.leadconnectorhq.com"
@@ -55,20 +56,30 @@ export async function createOpportunity(input: OppPatch & { name: string; contac
   return opportunity.id
 }
 
-interface Contact { id: string; phone?: string | null; email?: string | null }
+interface Contact { id: string; phone?: string | null; email?: string | null; contactName?: string | null }
+
+const searchContacts = async (query: string) => (await call<{ contacts: Contact[] }>("GET", "/contacts/", { query: { locationId: LOCATION, query, limit: "20" } })).contacts ?? []
+
+// El contacto con ese nombre y apellido exactos, solo si hay uno y tiene
+// teléfono. Sirve para los chats donde WhatsApp ya no muestra el número.
+export async function contactByName(name: string): Promise<{ id: string; phone: string; email: string | null } | null> {
+  if (!sameFullName(name, name)) return null
+  const hits = (await searchContacts(name)).filter((c) => sameFullName(c.contactName, name))
+  const [c] = hits
+  return hits.length === 1 && phoneKey(c.phone) ? { id: c.id, phone: c.phone!, email: c.email ?? null } : null
+}
 
 // Busca a la persona por teléfono (en sus dos formatos) o correo; si no está,
 // la crea. Nunca cambia el nombre ni los datos de un contacto que ya existe.
 export async function findOrCreateContact(p: { name: string; company?: string | null; phone?: string | null; email?: string | null }): Promise<string | null> {
-  const search = async (query: string) => (await call<{ contacts: Contact[] }>("GET", "/contacts/", { query: { locationId: LOCATION, query, limit: "20" } })).contacts ?? []
   const variants = phoneVariants(p.phone)
   for (const v of variants) {
-    const hit = (await search(v)).find((c) => phoneKey(c.phone) === phoneKey(p.phone))
+    const hit = (await searchContacts(v)).find((c) => phoneKey(c.phone) === phoneKey(p.phone))
     if (hit) return hit.id
   }
   const email = p.email?.trim().toLowerCase()
   if (email) {
-    const hit = (await search(email)).find((c) => c.email?.toLowerCase() === email)
+    const hit = (await searchContacts(email)).find((c) => c.email?.toLowerCase() === email)
     if (hit) return hit.id
   }
   if (!variants.length && !email) return null

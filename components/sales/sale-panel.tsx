@@ -3,22 +3,23 @@
 import { useCallback, useEffect, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { ExternalLink, FileText, Loader2, Mail, MessageCircle, Phone, Plus, Presentation, Sparkles, Split, Trash2, Undo2, X } from "lucide-react"
+import { ExternalLink, FileText, Loader2, Mail, Merge, MessageCircle, Phone, Plus, Presentation, Sparkles, Split, Trash2, Undo2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
-import { addSaleQuote, getSaleDetail, separateSaleQuote, undoSaleEvent, updateSale, type SaleFields } from "@/lib/actions/sales"
+import { addSaleQuote, getSaleDetail, mergeSales, separateSaleQuote, undoSaleEvent, updateSale, type SaleFields } from "@/lib/actions/sales"
 import { deleteQuoteLead, generateQuoteProposal, updateQuoteLead } from "@/lib/actions/quotes"
 import type { QuotePatch } from "@/lib/quotes/server"
 import { hasTemplate, PROPOSAL_TYPES, QUOTE_STATUS, type QuoteLead, type QuoteStatus } from "@/lib/quotes/core"
 import { DEAL_STAGES, daysAgo, FACT_FIELDS, missingToQuote, ORIGINS, type DealStage, type Touch } from "@/lib/sales/core"
 import type { Deal } from "@/lib/sales/sync"
+import { mayBeSame } from "@/lib/inbox/names"
 import { cn } from "@/lib/utils"
 import { DepositDialog, PaymentDialog } from "@/components/sales/close-dialogs"
 import { ago, dayLabel, errText, input, localDay, money, STAGE_DOT, waUrl, type CatalogOffer } from "@/components/sales/shared"
 
 type Detail = Awaited<ReturnType<typeof getSaleDetail>>
 const FIELD_LABEL: Record<string, string> = {
-  creada: "Venta creada", stage: "Etapa", value: "Monto", next_step: "Próximo paso", follow_up_at: "Fecha", lost_reason: "Motivo", company: "Negocio", name: "Contacto", phone: "Teléfono", email: "Correo",
+  creada: "Venta creada", unida: "Se unió con", stage: "Etapa", value: "Monto", next_step: "Próximo paso", follow_up_at: "Fecha", lost_reason: "Motivo", company: "Negocio", name: "Contacto", phone: "Teléfono", email: "Correo",
   origin: "Origen", referred_by: "Recomendó", giro: "Giro", need: "Qué necesita", budget: "Presupuesto", socials: "Redes", website: "Sitio web", business_size: "Tamaño", notes: "Notas", customer_id: "Cliente", project_id: "Proyecto",
 }
 const FACTS: [keyof SaleFields, string][] = [["company", "Negocio"], ["name", "Contacto"], ["phone", "Teléfono"], ["email", "Correo"], ["giro", "Giro"], ["budget", "Presupuesto"], ["socials", "Redes"], ["website", "Sitio web"], ["business_size", "Tamaño"]]
@@ -37,8 +38,8 @@ function Field({ label, value, onSave, source, area }: { label: string; value: s
   )
 }
 
-export function SalePanel({ deal, quotes, touch, offers, onClose, onMove, onDeal, onNotice, onSelect }: {
-  deal: Deal; quotes: QuoteLead[]; touch: Touch | null; offers: CatalogOffer[]
+export function SalePanel({ deal, others, quotes, touch, offers, onClose, onMove, onDeal, onNotice, onSelect }: {
+  deal: Deal; others: Deal[]; quotes: QuoteLead[]; touch: Touch | null; offers: CatalogOffer[]
   onClose: () => void; onMove: (s: DealStage) => void; onDeal: (d: Deal) => void; onNotice: (t: string) => void; onSelect: (id: string) => void
 }) {
   const router = useRouter()
@@ -57,6 +58,13 @@ export function SalePanel({ deal, quotes, touch, offers, onClose, onMove, onDeal
 
   const run = (fn: () => Promise<void>) => { setError(null); start(async () => { try { await fn() } catch (e) { setError(errText(e)) } }) }
   const save = (patch: SaleFields) => run(async () => { const r = await updateSale(deal.id, patch); onDeal(r.deal); if (r.notice) onNotice(r.notice); if ("value" in patch) router.refresh() })
+  const open = deal.stage !== "ganada" && deal.stage !== "perdida"
+  const alike = open ? others.filter((o) => mayBeSame(deal, o)) : []
+  const saleName = (o: Deal) => [o.company || o.name, o.company && o.name].filter(Boolean).join(" · ")
+  function merge(o: Deal) {
+    if (!confirm(`¿Unir con «${saleName(o)}»? Queda una sola venta con las cotizaciones, chats y datos de las dos. No se puede deshacer.`)) return
+    run(async () => { const r = await mergeSales(deal.id, o.id); router.refresh(); if (r.notice) onNotice(r.notice); if (r.deal.id === deal.id) onDeal(r.deal); else onSelect(r.deal.id) })
+  }
   const wa = waUrl(deal.phone)
   const paid = (detail?.payments ?? []).filter((p) => p.currency === "MXN").reduce((s, p) => s + Number(p.original_amount ?? 0), 0)
   const paidUsd = (detail?.payments ?? []).filter((p) => p.currency !== "MXN").reduce((s, p) => s + Number(p.original_amount ?? p.amount), 0)
@@ -86,6 +94,18 @@ export function SalePanel({ deal, quotes, touch, offers, onClose, onMove, onDeal
       </header>
 
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+        {alike.length > 0 && (
+          <section className="rounded-xl border border-amber-300 dark:border-amber-900 p-3 space-y-2">
+            <p className="text-sm font-medium">¿Es la misma persona?</p>
+            {alike.map((o) => (
+              <div key={o.id} className="flex items-center gap-2 text-sm">
+                <button type="button" onClick={() => onSelect(o.id)} className="flex-1 min-w-0 truncate text-left hover:underline">{saleName(o)}</button>
+                <span className="text-xs text-muted-foreground shrink-0">{DEAL_STAGES.find((s) => s.key === o.stage)?.label}</span>
+                <Button size="sm" variant="outline" disabled={saving} onClick={() => merge(o)}><Merge className="w-4 h-4" />Unir</Button>
+              </div>
+            ))}
+          </section>
+        )}
         {deal.stage !== "ganada" && deal.stage !== "perdida" && (
           <section className="space-y-2">
             <Title>Próximo paso</Title>
@@ -146,6 +166,16 @@ export function SalePanel({ deal, quotes, touch, offers, onClose, onMove, onDeal
           <Title>Notas</Title>
           <Notes key={deal.notes ?? ""} value={deal.notes ?? ""} onSave={(notes) => save({ notes })} />
         </section>
+
+        {open && others.length > 0 && (
+          <label className="block space-y-1.5">
+            <Title>¿Está repetida?</Title>
+            <select value="" disabled={saving} aria-label="Unir con otra venta" className={input} onChange={(e) => { const o = others.find((x) => x.id === e.target.value); if (o) merge(o) }}>
+              <option value="">Unir con otra venta…</option>
+              {others.map((o) => <option key={o.id} value={o.id}>{saleName(o)}</option>)}
+            </select>
+          </label>
+        )}
 
         <section className="space-y-1.5">
           <Title>Historial</Title>

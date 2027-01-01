@@ -18,11 +18,11 @@ registerHooks({
 })
 process.env.GHL_PRIVATE_TOKEN = "prueba"
 const { syncSales, onQuoteChanged } = await import("../lib/sales/sync.ts")
-const { addQuote, changeDeal, enrichDeal, openDeal, separateQuote, undoEvent } = await import("../lib/sales/deals.ts")
+const { addQuote, changeDeal, enrichDeal, openDeal, mergeDeals, separateQuote, undoEvent } = await import("../lib/sales/deals.ts")
 const { addPayment, loseDeal, registerDeposit, winDeal } = await import("../lib/sales/close.ts")
 const { DEAL_STAGES } = await import("../lib/sales/core.ts")
 const { approveSale, editSale, ensureSale, saleDecision, saveSaleFacts } = await import("../lib/inbox/prospect.ts")
-const { chatPhone, saleByName } = await import("../lib/inbox/names.ts")
+const { chatPhone, mayBeSame, saleByName } = await import("../lib/inbox/names.ts")
 const { todayText } = await import("../lib/sales/today.ts")
 const { registerAgentSalesTools } = await import("../lib/mcp/agent-sales-tools.ts")
 const col = (k) => DEAL_STAGES.find((s) => s.key === k).ghlStageId
@@ -61,7 +61,7 @@ globalThis.fetch = async (url, { method, body }) => {
   const u = new URL(url), b = body && JSON.parse(body), json = (d, status = 200) => new Response(JSON.stringify(d), { status })
   if (method !== "GET") ghl.writes.push([method, u.pathname, b])
   if (u.pathname === "/opportunities/search") return json({ opportunities: ghl.opps.filter((o) => !u.searchParams.get("contactId") || o.contactId === u.searchParams.get("contactId")) })
-  if (u.pathname === "/contacts/") return json({ contacts: ghl.contacts.filter((c) => c.phone === u.searchParams.get("query") || c.email === u.searchParams.get("query")) })
+  if (u.pathname === "/contacts/") return json({ contacts: ghl.contacts.filter((c) => c.phone === u.searchParams.get("query") || c.email === u.searchParams.get("query") || c.contactName === u.searchParams.get("query")) })
   if (u.pathname.endsWith("/notes")) { if (method === "POST") { ghl.notes.push({ id: `n-${++n}`, ...b }); return json({ note: ghl.notes.at(-1) }, 201) } return json({ notes: ghl.notes }) }
   if (u.pathname.includes("/notes/")) { Object.assign(ghl.notes.find((x) => u.pathname.endsWith(x.id)), b); return json({}) }
   if (u.pathname === "/contacts/upsert") { const c = { id: `c-${++n}`, ...b }; ghl.contacts.push(c); return json({ new: true, contact: c }, 201) }
@@ -286,6 +286,71 @@ test("separar un chat le hace su propia venta; el teléfono lo une a la que ya e
   const mine = tables.whatsapp_chats[0].deal_id; assert.ok(mine !== "d" && tables.sales_deals.length === 3)
   await editSale(wa({ dealId: mine, jid: "1@lid" }), "admin", { phone: "449 765 4321" })
   assert.equal(tables.whatsapp_chats[0].deal_id, "z"); assert.deepEqual(tables.sales_deals.map((d) => d.id), ["d", "z"])
+})
+
+// ── Una persona, una venta ────────────────────────────────────────
+test("chat sin teléfono y luego cotización con teléfono = una sola venta", async () => {
+  await ensureSale(wa({ jid: "1@lid", name: "Ana Ruiz" }), EXT, { talk: "in" })
+  ghl.contacts = [{ id: "c1", phone: "+5214490000003" }]
+  tables.quote_leads = [quote("q", "nuevo", { name: "Ana Ruiz", company: "Bodegas Norte", phone: "+524490000003", price: 27499 })]
+  await sync(); await sync()
+  assert.equal(tables.sales_deals.length, 1)
+  const [d] = tables.sales_deals
+  assert.deepEqual([d.company, d.phone, d.stage, d.value, d.ghl_contact_id, tables.quote_leads[0].deal_id], ["Bodegas Norte", "+524490000003", "por_cotizar", 27499, "c1", d.id])
+  assert.deepEqual([ghl.opps.length, ghl.contacts.length], [1, 1])
+})
+
+test("chat sin teléfono: lo toma del contacto de GHL que se llama igual, y reconoce su venta", async () => {
+  ghl.contacts = [{ id: "c1", phone: "+5214490000004", contactName: "Playeras Del Norte" }]
+  tables.sales_deals = [deal("d", "respondio", { name: "+52 1 449 000 0004", phone: "+5214490000004" })]
+  const r = await ensureSale(wa({ jid: "1@lid", name: "Playeras Del Norte" }), EXT)
+  assert.deepEqual([r.existed, r.dealId, tables.sales_deals.length], [true, "d", 1])
+  ghl.contacts = [{ id: "a", phone: "4490000001", contactName: "Ana Ruiz" }, { id: "b", phone: "4490000002", contactName: "Ana Ruiz" }]
+  await ensureSale(wa({ jid: "2@lid", name: "Ana Ruiz" }), EXT)
+  assert.equal(tables.sales_deals[1].phone ?? null, null)
+})
+
+test("por nombre no se liga si la venta ya tiene teléfono o hay dos iguales", async () => {
+  tables.sales_deals = [deal("d", "respondio", { name: "Ana Ruiz", phone: "4490000001" })]
+  tables.quote_leads = [quote("q", "nuevo", { name: "Ana Ruiz", phone: "4490000002" })]
+  await sync(); assert.equal(tables.sales_deals.length, 2)
+})
+
+test("la oportunidad de GHL se liga a la ficha que solo tenía el nombre", async () => {
+  tables.sales_deals = [deal("d", "respondio", { name: "Ana Ruiz" })]
+  ghl.opps = [opp("a", "respondio", { contact: { name: "ana ruíz", phone: "+5214490000001", email: null } })]
+  await sync()
+  assert.equal(tables.sales_deals.length, 1); assert.deepEqual([tables.sales_deals[0].ghl_opportunity_id, tables.sales_deals[0].phone], ["a", "+5214490000001"])
+})
+
+test("sugiere repetidas, menos las separadas a propósito", () => {
+  const s = (id, name, extra = {}) => ({ id, name, company: null, ...extra })
+  assert.ok(mayBeSame(s(1, "Fer Ruiz"), s(2, "Fernanda Ruiz López"))); assert.ok(mayBeSame(s(1, "Ana Ruiz"), s(2, "Ana Ruiz", { phone: "4490000001" })))
+  assert.ok(!mayBeSame(s(1, "Carlos Soto"), s(2, "Ana Ruiz"))); assert.ok(!mayBeSame(s(1, "Andrea"), s(2, "Mónica Andrea Soto")))
+  assert.ok(!mayBeSame(s(1, "Ana Ruiz", { ghl_contact_id: "c" }), s(2, "Ana Ruiz", { ghl_contact_id: "c" })))
+})
+
+test("unir: queda la de la cotización, con todo lo de la otra y una sola oportunidad viva", async () => {
+  ghl.opps = [opp("a", "enviada"), opp("b", "respondio")]
+  tables.sales_deals = [
+    deal("x", "considerando", { name: "Playeras Norte", phone: "4490000002", next_step: "Llamar", follow_up_at: "2027-01-05", ghl_opportunity_id: "b", ghl_contact_id: "c-b", giro: "Ropa", field_sources: { giro: "ia" } }),
+    deal("z", "enviada", { name: "Luis Soto", phone: "4490000001", value: 27799, ghl_opportunity_id: "a", ghl_contact_id: "c-a" }),
+  ]
+  tables.quote_leads = [quote("q", "enviada", { deal_id: "z", price: 27799 })]; tables.whatsapp_chats = [{ id: "w", deal_id: "x" }]
+  const r = await mergeDeals(db, "x", "z", ME)
+  assert.deepEqual([r.deal.id, r.deal.stage, r.deal.value, r.deal.next_step, r.deal.giro, r.deal.field_sources.giro], ["z", "considerando", 27799, "Llamar", "Ropa", "ia"])
+  assert.match(r.deal.notes, /4490000002/); assert.match(r.notice, /dos contactos/)
+  assert.equal(tables.whatsapp_chats[0].deal_id, "z"); assert.deepEqual(ghl.opps.map((o) => o.status), ["open", "abandoned"])
+  ghl.opps[1].lastStatusChangeAt = LATER; await sync(); assert.equal(tables.sales_deals.length, 1)
+})
+
+test("unir: la que no estaba en GHL recibe la oportunidad de la otra; las cerradas no se unen", async () => {
+  ghl.opps = [opp("b", "respondio")]
+  tables.sales_deals = [deal("x", "respondio", { ghl_opportunity_id: "b", ghl_contact_id: "c-b" }), deal("z", "por_cotizar"), deal("g", "ganada")]
+  tables.quote_leads = [quote("q", "nuevo", { deal_id: "z" })]
+  await mergeDeals(db, "x", "z", ME)
+  assert.deepEqual(tables.sales_deals.map((d) => [d.id, d.ghl_opportunity_id]), [["z", "b"], ["g", null]]); assert.equal(ghl.opps[0].status, "open")
+  await assert.rejects(mergeDeals(db, "z", "g", ME), /abiertas/)
 })
 
 // ── Arturo en el grupo interno ────────────────────────────────────

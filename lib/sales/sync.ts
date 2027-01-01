@@ -9,6 +9,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { QuoteLead } from "@/lib/quotes/core"
+import { namedOnlySale } from "@/lib/inbox/names"
 import { notify } from "@/lib/notifications/notify"
 import { DEAL_STAGES, FACT_FIELDS, dealValue, ghlStage, ghlStatus, isClosed, samePerson, stageAfterQuote, whoWins, type DealStage, type FactField, type FactSource, type GhlOpp } from "@/lib/sales/core"
 import { createOpportunity, findOrCreateContact, ghlReady, GhlError, listOpportunities, updateOpportunity, type OppPatch } from "@/lib/sales/ghl"
@@ -78,6 +79,12 @@ export async function saveDeal(db: SupabaseClient, deal: Deal, input: DealPatch,
   return saved
 }
 
+// Llena solo lo que la ficha tiene vacío; nunca cambia un dato que ya está.
+export async function fillEmpty(db: SupabaseClient, deal: Deal, known: DealPatch, source: FactSource, who: Who): Promise<Deal> {
+  const patch = Object.fromEntries(Object.entries(known).filter(([k, v]) => v && deal[k as keyof Deal] == null)) as DealPatch
+  return saveDeal(db, deal, patch, who, source)
+}
+
 export const quotesOf = async (db: SupabaseClient, dealId: string) =>
   check(await db.from("quote_leads").select("*").eq("deal_id", dealId)) as QuoteLead[]
 export const openQuote = (q: { status: string }) => q.status !== "ganada" && q.status !== "perdida"
@@ -137,13 +144,17 @@ export async function onQuoteChanged(db: SupabaseClient, quoteId: string, status
 }
 
 // Liga una cotización nueva a la venta abierta de esa persona, o crea la venta.
+// La venta que nació de un chat puede no tener teléfono: esa se reconoce por su
+// nombre completo, y la cotización le deja los datos que le faltan.
 async function linkQuote(db: SupabaseClient, q: QuoteLead, open: Deal[]): Promise<Deal> {
-  const match = open.find((d) => (q.ghl_opportunity_id && d.ghl_opportunity_id === q.ghl_opportunity_id) || samePerson(d, q))
+  const match = open.find((d) => (q.ghl_opportunity_id && d.ghl_opportunity_id === q.ghl_opportunity_id) || samePerson(d, q)) ?? namedOnlySale(q.name, open)
   const wants: DealStage = q.status === "enviada" ? "enviada" : "por_cotizar"
   let deal: Deal
   if (match) {
     const early = ["nuevo", "contactado", "respondio", "diferida"].includes(match.stage) || (match.stage === "por_cotizar" && wants === "enviada")
     deal = early ? await saveDeal(db, match, { stage: wants }, { actor: "sistema", via: "dashboard" }) : match
+    const known = dealFromQuote(q)
+    deal = await fillEmpty(db, deal, { ...Object.fromEntries(FACT_FIELDS.map((k) => [k, known[k as keyof typeof known]])), ghl_contact_id: q.ghl_contact_id }, q.source === "ghl" ? "formulario" : "persona", { actor: "sistema", via: "dashboard" })
   } else {
     deal = await createDeal(db, {
       ...dealFromQuote(q), stage: wants, value: q.price,
@@ -232,8 +243,14 @@ export async function syncSales(db: SupabaseClient) {
       const stage = ghlStage(o)
       if (!stage || stage === "perdida") return
       const who = { phone: o.contact?.phone, email: o.contact?.email, ghl_contact_id: o.contactId }
-      const i = isClosed(stage) ? -1 : deals.findIndex((d) => !d.ghl_opportunity_id && !isClosed(d.stage) && samePerson(d, who))
-      if (i >= 0) deal = deals[i] = await saveDeal(db, deals[i], { ghl_opportunity_id: o.id, ghl_contact_id: o.contactId ?? null }, SYSTEM)
+      let i = isClosed(stage) ? -1 : deals.findIndex((d) => !d.ghl_opportunity_id && !isClosed(d.stage) && samePerson(d, who))
+      if (i < 0 && !isClosed(stage)) {
+        const named = namedOnlySale(o.contact?.name ?? "", deals.filter((d) => !isClosed(d.stage)))
+        if (named && !named.ghl_opportunity_id) i = deals.indexOf(named)
+      }
+      if (i >= 0) deal = deals[i] = await saveDeal(db, deals[i], {
+        ghl_opportunity_id: o.id, ghl_contact_id: o.contactId ?? null, phone: deals[i].phone ?? who.phone ?? null, email: deals[i].email ?? who.email ?? null,
+      }, SYSTEM)
       else {
         deals.push(await createDeal(db, {
           name: o.contact?.name || o.name || "Sin nombre", company: o.contact?.companyName || null, phone: o.contact?.phone ?? null, email: o.contact?.email ?? null,
