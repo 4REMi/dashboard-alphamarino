@@ -6,18 +6,32 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog"
-import { Plus } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { useToast } from "@/components/ui/toast"
 import type { Project, Currency, Income } from "@/lib/types"
 
 interface IncomeFormProps {
   projects: Project[]
   income?: Income
-  trigger?: React.ReactNode
+  today: string
 }
 
-export function IncomeForm({ projects, income, trigger }: IncomeFormProps) {
-  const [open, setOpen] = useState(false)
+export function IncomeDialog({ open, onOpenChange, ...props }: IncomeFormProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{props.income ? "Editar ingreso" : "Registrar ingreso"}</DialogTitle>
+        </DialogHeader>
+        {/* Adentro del contenido: se monta de nuevo en cada apertura, con datos limpios. */}
+        <IncomeFields {...props} onDone={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function IncomeFields({ projects, income, today, onDone }: IncomeFormProps & { onDone: () => void }) {
+  const toast = useToast()
   const [projectId, setProjectId] = useState(income?.project_id ?? "none")
   const [loading, setLoading] = useState(false)
   const [amount, setAmount] = useState(
@@ -25,7 +39,7 @@ export function IncomeForm({ projects, income, trigger }: IncomeFormProps) {
   )
   const [taxRate, setTaxRate] = useState(income?.tax_rate != null ? String(income.tax_rate) : "")
   const [currency, setCurrency] = useState<Currency>(income?.currency ?? "MXN")
-  const [date, setDate] = useState(income?.date ?? new Date().toISOString().split("T")[0])
+  const [date, setDate] = useState(income?.date ?? today)
   const [exchangeRate, setExchangeRate] = useState(
     income?.exchange_rate != null ? String(income.exchange_rate) : ""
   )
@@ -72,140 +86,128 @@ export function IncomeForm({ projects, income, trigger }: IncomeFormProps) {
       } else {
         await createIncome(formData)
       }
-      setOpen(false)
+      toast(income ? "Ingreso actualizado" : "Ingreso registrado")
+      onDone()
+    } catch {
+      toast("No se pudo guardar el ingreso. Intenta de nuevo.", "error")
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {trigger ?? (
-          <Button size="sm">
-            <Plus className="w-4 h-4" />
-            Registrar Ingreso
-          </Button>
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label htmlFor="amount">Monto neto *</Label>
+          <Input
+            id="amount"
+            name="amount"
+            type="number"
+            min="0"
+            step="0.01"
+            required
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label>Moneda</Label>
+          <Select value={currency} onValueChange={(v) => setCurrency(v as Currency)}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="MXN">MXN (Pesos)</SelectItem>
+              <SelectItem value="USD">USD (Dólares)</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label htmlFor="date">Fecha *</Label>
+          <Input
+            id="date"
+            name="date"
+            type="date"
+            required
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        </div>
+        {currency === "MXN" && (
+          <div className="space-y-2">
+            <Label htmlFor="exchange_rate_display">Tipo de cambio (USD→MXN)</Label>
+            <Input
+              id="exchange_rate_display"
+              type="number"
+              min="0"
+              step="0.0001"
+              placeholder={loadingRate ? "Cargando..." : ""}
+              value={exchangeRate}
+              onChange={(e) => { setExchangeRate(e.target.value); setRateTouched(true) }}
+            />
+          </div>
         )}
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{income ? "Editar Ingreso" : "Nuevo Ingreso"}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="amount">Monto neto *</Label>
-              <Input
-                id="amount"
-                name="amount"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Moneda</Label>
-              <Select value={currency} onValueChange={(v) => setCurrency(v as Currency)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="MXN">MXN (Pesos)</SelectItem>
-                  <SelectItem value="USD">USD (Dólares)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+      </div>
+      {currency === "MXN" && (
+        <div className="space-y-2">
+          <Label>Equivalente en USD</Label>
+          <div className="h-9 flex items-center px-3 rounded-md border bg-muted text-sm text-muted-foreground">
+            {amountUsd > 0 ? `$${amountUsd.toFixed(2)}` : "—"}
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="date">Fecha *</Label>
-              <Input
-                id="date"
-                name="date"
-                type="date"
-                required
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-              />
-            </div>
-            {currency === "MXN" && (
-              <div className="space-y-2">
-                <Label htmlFor="exchange_rate">Tipo de cambio (USD→MXN)</Label>
-                <Input
-                  id="exchange_rate_display"
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  placeholder={loadingRate ? "Cargando..." : ""}
-                  value={exchangeRate}
-                  onChange={(e) => { setExchangeRate(e.target.value); setRateTouched(true) }}
-                />
-              </div>
-            )}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label htmlFor="tax_rate">Impuesto (%)</Label>
+          <Input
+            id="tax_rate"
+            name="tax_rate"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Ej. 21 (IVA)"
+            value={taxRate}
+            onChange={(e) => setTaxRate(e.target.value)}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label>Total facturado (USD)</Label>
+          <div className="h-9 flex items-center px-3 rounded-md border bg-muted text-sm text-muted-foreground">
+            {total > 0 ? `$${total.toFixed(2)}` : "—"}
           </div>
-          {currency === "MXN" && (
-            <div className="space-y-2">
-              <Label>Equivalente en USD</Label>
-              <div className="h-9 flex items-center px-3 rounded-md border bg-muted text-sm text-muted-foreground">
-                {amountUsd > 0 ? `$${amountUsd.toFixed(2)}` : "—"}
-              </div>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="tax_rate">Impuesto (%)</Label>
-              <Input
-                id="tax_rate"
-                name="tax_rate"
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder="Ej. 21 (IVA)"
-                value={taxRate}
-                onChange={(e) => setTaxRate(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Total facturado (USD)</Label>
-              <div className="h-9 flex items-center px-3 rounded-md border bg-muted text-sm text-muted-foreground">
-                {total > 0 ? `$${total.toFixed(2)}` : "—"}
-              </div>
-            </div>
-          </div>
-          <div className="space-y-2">
-            <Label>Proyecto</Label>
-            <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Sin proyecto específico" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Sin proyecto</SelectItem>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="description">Descripción</Label>
-            <Input id="description" name="description" placeholder="Ej. Pago cuota proyecto X" defaultValue={income?.description ?? ""} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="invoice_number">Número de Factura</Label>
-            <Input id="invoice_number" name="invoice_number" placeholder="INV-001" defaultValue={income?.invoice_number ?? ""} />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
-            <Button type="submit" disabled={loading}>
-              {loading ? "Guardando..." : income ? "Actualizar" : "Registrar"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </div>
+      <div className="space-y-2">
+        <Label>Proyecto</Label>
+        <Select value={projectId} onValueChange={setProjectId}>
+          <SelectTrigger>
+            <SelectValue placeholder="Sin proyecto específico" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">Sin proyecto</SelectItem>
+            {projects.map((p) => (
+              <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="description">Descripción</Label>
+        <Input id="description" name="description" placeholder="Ej. Pago cuota proyecto X" defaultValue={income?.description ?? ""} />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="invoice_number">Número de factura</Label>
+        <Input id="invoice_number" name="invoice_number" placeholder="INV-001" defaultValue={income?.invoice_number ?? ""} />
+      </div>
+      <DialogFooter className="gap-2 sm:gap-0">
+        <Button type="button" variant="outline" onClick={() => onDone()}>Cancelar</Button>
+        <Button type="submit" disabled={loading}>
+          {loading ? "Guardando..." : income ? "Guardar" : "Registrar"}
+        </Button>
+      </DialogFooter>
+    </form>
   )
 }

@@ -94,6 +94,7 @@ grep-ear todo el repo desde cero.
 | [piloto-whatsapp.md](./piloto-whatsapp.md) | Extensión de Chrome — Piloto de WhatsApp Web (tipos de chat: clientes, prospectos, equipo, proveedores; tareas, bitácora, ventas y propuestas; bandeja) | 2026-12-28 |
 | [wp-bridge.md](./wp-bridge.md) | WP Bridge (`/bridge`, solo admin) — compuerta del plugin de WordPress, accesos por empleado, bitácora y versiones | 2026-12-30 |
 | [agentes-autonomos.md](./agentes-autonomos.md) | Agentes autónomos (Fase 1) — servicio en Railway, número de WhatsApp de agentes, cola, corridas, alta por script | 2026-12-17 |
+| [finanzas.md](./finanzas.md) | Finanzas (`/finances`) — mes, cuotas por cobrar, movimientos, gastos fijos | 2027-01-01 |
 | [equipo.md](./equipo.md) | Equipo — suspender, reactivar y eliminar personas (solo admin) | 2026-12-23 |
 
 Actualiza esta tabla cada vez que agregues un archivo nuevo.

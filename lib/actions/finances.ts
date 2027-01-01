@@ -4,7 +4,8 @@ import { requireSessionOrTrusted } from "@/lib/auth/guards"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { normalizeToMonthly } from "@/lib/types"
-import { recurringAppliesToMonth } from "@/lib/utils/recurring-in-month"
+import { monthBounds, recurringAppliesToMonth } from "@/lib/utils/recurring-in-month"
+import { todayMx } from "@/lib/finance/month"
 import { renewDomainCore } from "@/lib/finance/domains"
 import type { ExpenseFrequency, ExpenseCategory } from "@/lib/types"
 
@@ -72,6 +73,7 @@ export async function deleteRecurringExpense(id: string) {
   const { error } = await supabase.from("recurring_expenses").delete().eq("id", id)
   if (error) throw error
   revalidatePath("/finances/expenses")
+  revalidatePath("/finances")
 }
 
 // ============================================================
@@ -83,7 +85,7 @@ export async function getIncome(projectId?: string) {
   const supabase = await createClient()
   let query = supabase
     .from("income")
-    .select("*, project:projects(id, name)")
+    .select("*, project:projects(id, name, customer:customers(id, name, company))")
     .order("date", { ascending: false })
   if (projectId) query = query.eq("project_id", projectId)
   const { data, error } = await query
@@ -155,9 +157,8 @@ export async function deleteIncome(id: string) {
 export async function getPendingMonthlyFees() {
   await requireSessionOrTrusted()
   const supabase = await createClient()
-  const now = new Date()
-  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0]
-  const lastDay  = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0]
+  // Mes de México: collectMonthlyFee registra con esa fecha.
+  const { start: firstDay, end: lastDay } = monthBounds(todayMx().slice(0, 7))
 
   const [projectsRes, incomeRes] = await Promise.all([
     // "*" para no fallar si todavía no se corre la migración 122 (moneda del fee).
@@ -391,125 +392,4 @@ export async function getFinancialSummary() {
     prevNetMargin,
     marginPct: monthlyIncome > 0 ? (netMargin / monthlyIncome) * 100 : 0,
   }
-}
-
-// ============================================================
-// CHART DATA (12-month history)
-// ============================================================
-
-export async function getMonthlyChartData() {
-  await requireSessionOrTrusted()
-  const supabase = await createClient()
-
-  const twelveMonthsAgo = new Date()
-  twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 11)
-  twelveMonthsAgo.setDate(1)
-  const startDate = twelveMonthsAgo.toISOString().split("T")[0]
-
-  const [incomeRes, expensesRes, recurringRes] = await Promise.all([
-    supabase.from("income").select("amount, date").gte("date", startDate),
-    supabase.from("project_expenses").select("amount, date").gte("date", startDate),
-    supabase.from("recurring_expenses").select("*"),
-  ])
-
-  const months: Record<string, {
-    month: string; label: string; ingresos: number; gastos: number; margen: number
-    gastosBreakdown: Record<string, number>
-    // Mes en curso: parte de los gastos que aún no ocurre (fijos del mes).
-    gastosProyectados: number
-  }> = {}
-  const currentKey = new Date().toISOString().slice(0, 7)
-
-  for (let i = 11; i >= 0; i--) {
-    const d = new Date()
-    d.setDate(1)
-    d.setMonth(d.getMonth() - i)
-    const key = d.toISOString().slice(0, 7)
-    months[key] = {
-      month: key,
-      label: d.toLocaleDateString("es-MX", { month: "short", year: "2-digit" }),
-      ingresos: 0,
-      gastos: 0,
-      margen: 0,
-      gastosBreakdown: {},
-      gastosProyectados: 0,
-    }
-    // Fijos solo en los meses en que aplican (desde su inicio, hasta su baja).
-    for (const e of recurringRes.data ?? []) {
-      if (e.frequency === "One-time" || !recurringAppliesToMonth(e, key)) continue
-      const monthly = normalizeToMonthly(Number(e.amount), e.frequency as ExpenseFrequency)
-      months[key].gastos += monthly
-      months[key].gastosBreakdown[e.category] = (months[key].gastosBreakdown[e.category] ?? 0) + monthly
-      if (key === currentKey) months[key].gastosProyectados += monthly
-    }
-  }
-
-  for (const entry of incomeRes.data ?? []) {
-    const key = entry.date.slice(0, 7)
-    if (months[key]) months[key].ingresos += Number(entry.amount)
-  }
-
-  for (const entry of expensesRes.data ?? []) {
-    const key = entry.date.slice(0, 7)
-    if (months[key]) {
-      months[key].gastos += Number(entry.amount)
-      months[key].gastosBreakdown.Proyectos = (months[key].gastosBreakdown.Proyectos ?? 0) + Number(entry.amount)
-    }
-  }
-
-  for (const entry of recurringRes.data ?? []) {
-    if (entry.frequency !== "One-time" || !entry.expense_date || (!entry.is_active && !entry.ended_at)) continue
-    const key = entry.expense_date.slice(0, 7)
-    if (months[key]) {
-      months[key].gastos += Number(entry.amount)
-      months[key].gastosBreakdown[entry.category] = (months[key].gastosBreakdown[entry.category] ?? 0) + Number(entry.amount)
-    }
-  }
-
-  return Object.values(months).map((m) => ({
-    ...m,
-    ingresos: Math.round(m.ingresos),
-    gastos: Math.round(m.gastos),
-    margen: Math.round(m.ingresos - m.gastos),
-    gastosBreakdown: Object.fromEntries(
-      Object.entries(m.gastosBreakdown).map(([k, v]) => [k, Math.round(v)])
-    ),
-  }))
-}
-
-// ============================================================
-// TOP CLIENTS (last 12 months)
-// ============================================================
-
-export async function getTopClients() {
-  await requireSessionOrTrusted()
-  const supabase = await createClient()
-
-  const twelveMonthsAgo = new Date()
-  twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 11)
-  twelveMonthsAgo.setDate(1)
-  const startDate = twelveMonthsAgo.toISOString().split("T")[0]
-
-  const { data, error } = await supabase
-    .from("income")
-    .select("amount, project:projects(id, name, customer:customers(id, name, company))")
-    .gte("date", startDate)
-
-  if (error || !data) return []
-
-  const clientMap: Record<string, { id: string; name: string; company: string | null; total: number }> = {}
-
-  for (const entry of data) {
-    const project = (entry.project as unknown) as { id: string; name: string; customer: { id: string; name: string; company: string | null } | null } | null
-    const customer = project?.customer
-    if (!customer) continue
-    if (!clientMap[customer.id]) {
-      clientMap[customer.id] = { id: customer.id, name: customer.name, company: customer.company, total: 0 }
-    }
-    clientMap[customer.id].total += Number(entry.amount)
-  }
-
-  return Object.values(clientMap)
-    .sort((a, b) => b.total - a.total)
-    .slice(0, 8)
 }
